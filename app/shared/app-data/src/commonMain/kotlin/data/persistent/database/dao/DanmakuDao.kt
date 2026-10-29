@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -15,6 +15,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import me.him188.ani.danmaku.api.DanmakuContent
@@ -70,6 +71,19 @@ interface DanmakuDao {
 
     @Upsert
     suspend fun upsertAll(danmaku: List<DanmakuEntity>)
+
+    /** 原子替换已经成功获取的来源, 保留本次不可用的来源供离线播放. */
+    @Transaction
+    suspend fun replaceSources(
+        subjectId: Int,
+        episodeId: Int,
+        services: Set<DanmakuServiceId>,
+        items: List<DanmakuEntity>,
+    ) {
+        val retained = getDanmaku(subjectId, episodeId).filter { it.presentationServiceId !in services }
+        deleteBySubjectAndEpisode(subjectId, episodeId)
+        upsertAll(retained + items)
+    }
 
     @Query("DELETE FROM danmaku WHERE subjectId = :subjectId")
     suspend fun deleteBySubject(subjectId: Int)

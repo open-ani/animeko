@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -9,6 +9,8 @@
 
 package me.him188.ani.app.domain.danmaku
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,8 +69,6 @@ import me.him188.ani.danmaku.ui.DanmakuConfig
 import me.him188.ani.datasources.api.CachedMedia
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.utils.ktor.ApiInvoker
-import kotlin.test.Test
-import kotlin.test.assertEquals
 
 class DanmakuCacheTest {
     @Test
@@ -275,21 +275,55 @@ class DanmakuCacheTest {
         override val notificationSettings: Settings<NotificationSettings> by lazy { error("no implemented") }
     }
 
+    @Test
+    fun `successful empty source removes old items but preserves unavailable sources`() = runTest {
+        val dao = TestDanmakuDao()
+        val content = DanmakuContent(0, 0xFFFFFF, "cached", DanmakuLocation.NORMAL)
+        dao.entries = listOf(
+            DanmakuEntity(
+                "ani",
+                SUBJECT_ID,
+                EPISODE_ID,
+                DanmakuServiceId.Animeko,
+                DanmakuServiceId.Animeko,
+                "user",
+                content,
+            ),
+            DanmakuEntity(
+                "ddp",
+                SUBJECT_ID,
+                EPISODE_ID,
+                DanmakuServiceId.Dandanplay,
+                DanmakuServiceId.Baha,
+                "user",
+                content,
+            ),
+        )
+        dao.replaceSources(SUBJECT_ID, EPISODE_ID, setOf(DanmakuServiceId.Animeko), emptyList())
+        assertEquals(listOf("ddp"), dao.entries.map { it.id })
+        dao.replaceSources(SUBJECT_ID, EPISODE_ID, setOf(DanmakuServiceId.Baha), emptyList())
+        assertEquals(emptyList(), dao.entries)
+    }
+
     private class TestDanmakuDao : DanmakuDao {
         val upsertCalls = mutableListOf<List<DanmakuEntity>>()
+        var entries = emptyList<DanmakuEntity>()
 
         override fun countBySubjectAndEpisode(subjectId: Int, episodeId: Int): Flow<Int> = MutableStateFlow(0)
 
         override suspend fun getDanmaku(subjectId: Int, episodeId: Int): List<DanmakuEntity> {
-            error("getDanmaku not expected in tests")
+            return entries
         }
 
         override suspend fun upsertAll(danmaku: List<DanmakuEntity>) {
             upsertCalls += danmaku
+            entries = danmaku
         }
 
         override suspend fun deleteBySubject(subjectId: Int) = Unit
-        override suspend fun deleteBySubjectAndEpisode(subjectId: Int, episodeId: Int) = Unit
+        override suspend fun deleteBySubjectAndEpisode(subjectId: Int, episodeId: Int) {
+            entries = emptyList()
+        }
     }
 
     private object TestMediaCache : MediaCache {

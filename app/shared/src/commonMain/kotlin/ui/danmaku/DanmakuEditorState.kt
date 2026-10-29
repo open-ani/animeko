@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -14,17 +14,21 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import me.him188.ani.app.tools.MonoTasker
+import kotlinx.coroutines.flow.asStateFlow
+import me.him188.ani.danmaku.api.DanmakuContent
+import me.him188.ani.danmaku.api.DanmakuInfo
+import me.him188.ani.danmaku.api.canSendDanmaku
 
 @Stable
 class DanmakuEditorState(
-    private val onPost: suspend (me.him188.ani.danmaku.api.DanmakuContent) -> me.him188.ani.danmaku.api.DanmakuInfo,
-    private val onPostSuccess: suspend (me.him188.ani.danmaku.api.DanmakuInfo) -> Unit,
-    uiScope: CoroutineScope,
+    private val onPost: suspend (DanmakuContent) -> DanmakuInfo,
+    private val onPostSuccess: suspend (DanmakuInfo) -> Unit,
     initialStyle: DanmakuSendStyle = DanmakuSendStyle.Default,
     private val onStyleChange: (DanmakuSendStyle) -> Unit = {},
+    private val onPostFailure: suspend (Throwable) -> Unit = {},
 ) {
     var text: String by mutableStateOf("")
 
@@ -43,28 +47,28 @@ class DanmakuEditorState(
         onStyleChange(style)
     }
 
-    private val sendDanmakuTasker = MonoTasker(uiScope)
-    val isSending: StateFlow<Boolean> get() = sendDanmakuTasker.isRunning
+    private val sending = MutableStateFlow(false)
+    val isSending: StateFlow<Boolean> = sending.asStateFlow()
 
     @UiThread
     suspend fun post(
-        info: me.him188.ani.danmaku.api.DanmakuContent,
+        info: DanmakuContent,
     ) {
-        val deferred = sendDanmakuTasker.async {
-            onPost(info)
-        }
-
+        if (!canSendDanmaku(info.text) || isSending.value) return
+        sending.value = true
         val danmaku = try {
-            deferred.await().also {
-                text = ""
+            onPost(info).also {
+                if (text == info.text) text = ""
             }
-        } catch (e: Throwable) {
-            text = info.text
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onPostFailure(e)
             null
+        } finally {
+            sending.value = false
         }
 
-        danmaku?.let {
-            onPostSuccess(danmaku)
-        }
+        danmaku?.let { onPostSuccess(it) }
     }
 }

@@ -105,6 +105,7 @@ import me.him188.ani.app.ui.danmaku.DanmakuStylePanel
 import me.him188.ani.app.ui.danmaku.DummyDanmakuEditor
 import me.him188.ani.app.ui.danmaku.PlayerDanmakuEditor
 import me.him188.ani.app.ui.danmaku.PlayerDanmakuHost
+import me.him188.ani.app.ui.danmaku.danmakuSendErrorMessage
 import me.him188.ani.app.ui.episode.danmaku.MatchingDanmakuDialog
 import me.him188.ani.app.ui.external.placeholder.placeholder
 import me.him188.ani.app.ui.foundation.ImageViewer
@@ -360,7 +361,8 @@ private fun EpisodeScreenContent(
                     vm.collectDanmakuConfig()
                 }
 
-                val danmakuEditorState = remember(scope) {
+                val danmakuToaster = LocalToaster.current
+                val danmakuEditorState = remember(scope, danmakuToaster) {
                     DanmakuEditorState(
                         onPost = { vm.postDanmaku(it) },
                         onPostSuccess = { danmaku ->
@@ -370,8 +372,8 @@ private fun EpisodeScreenContent(
                                 vm.danmakuHostState.send(DanmakuPresentation(danmaku, isSelf = true))
                             }
                         },
-                        scope,
                         onStyleChange = { vm.setDanmakuSendStyle(it) },
+                        onPostFailure = { danmakuToaster.toast(danmakuSendErrorMessage(it)) },
                     )
                 }
                 LaunchedEffect(danmakuEditorState) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -9,6 +9,8 @@
 
 package me.him188.ani.danmaku.dandanplay
 
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.him188.ani.danmaku.api.DanmakuInfo
@@ -17,9 +19,9 @@ import me.him188.ani.danmaku.api.provider.DanmakuEpisode
 import me.him188.ani.danmaku.api.provider.DanmakuEpisodeWithSubject
 import me.him188.ani.danmaku.api.provider.DanmakuFetchRequest
 import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
-import me.him188.ani.danmaku.api.provider.DanmakuMatcher
 import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
 import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
+import me.him188.ani.danmaku.api.provider.DanmakuMatcher
 import me.him188.ani.danmaku.api.provider.DanmakuMatchers
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.danmaku.api.provider.DanmakuSplitSeasonMatcher
@@ -34,14 +36,13 @@ import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.thisLogger
 import me.him188.ani.utils.logging.warn
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.cancellation.CancellationException
 
 class DandanplayDanmakuProvider(
     dandanplayAppId: String,
     dandanplayAppSecret: String,
     client: ScopedHttpClient,
     private val defaultDispatcher: CoroutineContext = Dispatchers.Default,
+    private val poolSource: DandanplayPoolSource? = null,
 ) : MatchingDanmakuProvider {
     private val logger = thisLogger()
     override val providerId: DanmakuProviderId get() = DanmakuProviderId.Dandanplay
@@ -49,63 +50,47 @@ class DandanplayDanmakuProvider(
 
     private val dandanplayClient = DandanplayClient(client, dandanplayAppId, dandanplayAppSecret)
 
-    private enum class DanmakuOrigin(val serviceId: DanmakuServiceId) {
-        BiliBili(DanmakuServiceId.Bilibili),
-        AcFun(DanmakuServiceId.AcFun),
-        Tucao(DanmakuServiceId.Tucao),
-        Baha(DanmakuServiceId.Baha),
-        DanDanPlay(DanmakuServiceId.Dandanplay),
-    }
-
     override suspend fun fetchAutomatic(
         request: DanmakuFetchRequest,
     ): List<DanmakuFetchResult> = withContext(defaultDispatcher) {
-        val raw = fetchImpl(request)
-        categorizeByService(raw)
-    }
-
-    private fun categorizeByService(
-        raw: DanmakuFetchResult
-    ): List<DanmakuFetchResult> {
-        val rawList = raw.list.toList()
-        return rawList.groupBy { it.origin }.map { (origin, list) ->
-            DanmakuFetchResult(
-                providerId = providerId,
-                matchInfo = DanmakuMatchInfo(
-                    serviceId = origin.serviceId,
-                    count = list.size,
-                    method = raw.matchInfo.method,
-                ),
-                list = list,
+        when (val pool = poolSource?.byEpisode(request.episodeId)) {
+            is DandanplayPoolResult.Ready -> categorizePool(
+                pool.items, DanmakuMatchMethod.ExactId(request.subjectId, request.episodeId),
             )
-        }.let { results ->
-            if (results.none { it.matchInfo.serviceId == DanmakuServiceId.Dandanplay }) {
-                // 保证至少返回 DanDanPlay
-                results + DanmakuFetchResult(
-                    providerId = providerId,
-                    matchInfo = raw.matchInfo,
-                    list = rawList.filter { it.origin == DanmakuOrigin.DanDanPlay },
-                )
-            } else {
-                results
-            }
+
+            DandanplayPoolResult.Unmatched -> categorizeByService(fetchImpl(request, usePool = true))
+            null -> categorizeByService(fetchImpl(request, usePool = false))
         }
     }
 
-    private val DanmakuInfo.origin
-        get() = when {
-            senderId.startsWith("[BiliBili]") -> DanmakuOrigin.BiliBili // 这个是确定的, 其他的不确定
-            senderId.startsWith("[Acfun]") -> DanmakuOrigin.AcFun
-            senderId.startsWith("[Tucao]") -> DanmakuOrigin.Tucao
-
-            senderId.startsWith("[Gamer]", ignoreCase = true)
-                    || senderId.startsWith("[Gamers]", ignoreCase = true)
-                    || senderId.startsWith("[Baha]", ignoreCase = true) -> DanmakuOrigin.Baha
-
-            else -> DanmakuOrigin.DanDanPlay
+    private fun categorizePool(
+        items: List<DanmakuInfo>,
+        method: DanmakuMatchMethod,
+    ): List<DanmakuFetchResult> {
+        val groups = items.groupBy { it.serviceId }.toMutableMap()
+        groups.getOrPut(DanmakuServiceId.Dandanplay) { emptyList() }
+        return groups.map { (service, list) ->
+            DanmakuFetchResult(providerId, DanmakuMatchInfo(service, list.size, method), list)
         }
+    }
 
-    private suspend fun fetchImpl(request: DanmakuFetchRequest): DanmakuFetchResult {
+    private fun categorizeByService(raw: DanmakuFetchResult): List<DanmakuFetchResult> =
+        categorizePool(raw.list.toList(), raw.matchInfo.method)
+
+    private fun DanmakuInfo.withDirectOrigin(): DanmakuInfo = copy(
+        serviceId = when {
+            senderId.startsWith("[BiliBili]") -> DanmakuServiceId.Bilibili
+            senderId.startsWith("[Acfun]") -> DanmakuServiceId.AcFun
+            senderId.startsWith("[Tucao]") -> DanmakuServiceId.Tucao
+            senderId.startsWith("[Gamer]", ignoreCase = true) ||
+                    senderId.startsWith("[Gamers]", ignoreCase = true) ||
+                    senderId.startsWith("[Baha]", ignoreCase = true) -> DanmakuServiceId.Baha
+
+            else -> DanmakuServiceId.Dandanplay
+        },
+    )
+
+    private suspend fun fetchImpl(request: DanmakuFetchRequest, usePool: Boolean): DanmakuFetchResult {
         // 获取剧集流程:
         //
         // 1. 用 Bangumi subject id 请求弹弹 Play 的 Bangumi.tv 映射接口
@@ -131,12 +116,12 @@ class DandanplayDanmakuProvider(
         )
 
         val bgmtvEpisodes = getEpisodesByBgmtvSubjectIdOrNull(request.subjectId, request.subjectPrimaryName)
-        tryMatchEpisodes(request, bgmtvEpisodes, matcher, mappedToSelf = true)?.let { return it }
+        tryMatchEpisodes(request, bgmtvEpisodes, matcher, usePool, mappedToSelf = true)?.let { return it }
 
         // 弹弹常把拆分季合成一部番剧, 只关联到第一段的条目
         request.splitSeason?.previousPartSubjectIds?.forEach { subjectId ->
             val episodes = getEpisodesByBgmtvSubjectIdOrNull(subjectId, fallbackSubjectName = null)
-            tryMatchEpisodes(request, episodes, matcher)?.let { return it }
+            tryMatchEpisodes(request, episodes, matcher, usePool)?.let { return it }
         }
 
         val episodes: List<DanmakuEpisodeWithSubject>? =
@@ -151,7 +136,7 @@ class DandanplayDanmakuProvider(
                     if (it is CancellationException) throw it
                     logger.error(it) { "Failed to fetch episodes by fuzzy search" }
                 }.getOrNull()
-        tryMatchEpisodes(request, episodes, matcher)?.let { return it }
+        tryMatchEpisodes(request, episodes, matcher, usePool)?.let { return it }
 
         // 都不行, 那就用最不准的方法
 
@@ -194,6 +179,7 @@ class DandanplayDanmakuProvider(
             return createResult(
                 episodeId,
                 DanmakuMatchMethod.Fuzzy(match.animeTitle.orEmpty(), match.episodeTitle.orEmpty()),
+                usePool,
             )
         }
         return DanmakuFetchResult.noMatch(providerId, DanmakuServiceId.Dandanplay)
@@ -206,26 +192,27 @@ class DandanplayDanmakuProvider(
         request: DanmakuFetchRequest,
         episodes: List<DanmakuEpisodeWithSubject>?,
         matcher: DanmakuMatcher,
+        usePool: Boolean,
         mappedToSelf: Boolean = false,
     ): DanmakuFetchResult? {
         if (episodes == null) return null
-        request.splitSeason?.let { return tryMatchSplitSeasonEpisodes(request, it, episodes, mappedToSelf) }
+        request.splitSeason?.let { return tryMatchSplitSeasonEpisodes(request, it, episodes, mappedToSelf, usePool) }
 
         // 先用标题精确匹配. 弹弹 play 会把 Bangumi 拆成多个条目的分段放送合并为一个番剧并连续编号,
         // 此时 Bangumi 的 ep 与弹弹的集数对不上, 只有标题是可靠的.
         matchEpisodeByTitle(request, episodes)?.let {
             logger.info { "Matched episode by exact title: ${it.subjectName} - ${it.episodeName}" }
-            return createResult(it.id.toLong(), DanmakuMatchMethod.Exact(it.subjectName, it.episodeName))
+            return createResult(it.id.toLong(), DanmakuMatchMethod.Exact(it.subjectName, it.episodeName), usePool)
         }
 
         // 用剧集编号匹配. 先用系列的, 因为系列的更大.
         episodes.firstOrNull { it.epOrSort != null && it.epOrSort == request.episodeSort }?.let {
             logger.info { "Matched episode by exact episodeSort: ${it.subjectName} - ${it.episodeName}" }
-            return createResult(it.id.toLong(), DanmakuMatchMethod.Exact(it.subjectName, it.episodeName))
+            return createResult(it.id.toLong(), DanmakuMatchMethod.Exact(it.subjectName, it.episodeName), usePool)
         }
         episodes.firstOrNull { it.epOrSort != null && it.epOrSort == request.episodeEp }?.let {
             logger.info { "Matched episode by exact episodeEp: ${it.subjectName} - ${it.episodeName}" }
-            return createResult(it.id.toLong(), DanmakuMatchMethod.Exact(it.subjectName, it.episodeName))
+            return createResult(it.id.toLong(), DanmakuMatchMethod.Exact(it.subjectName, it.episodeName), usePool)
         }
 
         // 用名字不精确匹配.
@@ -235,6 +222,7 @@ class DandanplayDanmakuProvider(
                 return createResult(
                     it.id.toLong(),
                     DanmakuMatchMethod.ExactSubjectFuzzyEpisode(it.subjectName, it.episodeName),
+                    usePool,
                 )
             }
         }
@@ -253,13 +241,14 @@ class DandanplayDanmakuProvider(
         splitSeason: DanmakuSplitSeasonMatcher,
         episodes: List<DanmakuEpisodeWithSubject>,
         mappedToSelf: Boolean,
+        usePool: Boolean,
     ): DanmakuFetchResult? {
         val seasonEpisodes = episodes.filterNot { splitSeason.isOtherSeason(it.subjectName) }
 
         // 标题相同的不止一集时交给集号规则
         findEpisodesByTitle(request, seasonEpisodes).singleOrNull()?.let {
             logger.info { "Matched split season episode by exact title: ${it.subjectName} - ${it.episodeName}" }
-            return createResult(it.id.toLong(), DanmakuMatchMethod.Exact(it.subjectName, it.episodeName))
+            return createResult(it.id.toLong(), DanmakuMatchMethod.Exact(it.subjectName, it.episodeName), usePool)
         }
 
         for ((subjectName, subjectEpisodes) in seasonEpisodes.groupBy { it.subjectName }) {
@@ -269,7 +258,11 @@ class DandanplayDanmakuProvider(
                 splitSeason.isCurrentEpisode(subjectName, numbers, number, mappedToSelf)
             }?.second ?: continue
             logger.info { "Matched split season episode by season number: ${match.subjectName} - ${match.episodeName}" }
-            return createResult(match.id.toLong(), DanmakuMatchMethod.Exact(match.subjectName, match.episodeName))
+            return createResult(
+                match.id.toLong(),
+                DanmakuMatchMethod.Exact(match.subjectName, match.episodeName),
+                usePool,
+            )
         }
         return null
     }
@@ -440,13 +433,24 @@ class DandanplayDanmakuProvider(
     private suspend fun createResult(
         episodeId: Long,
         matchMethod: DanmakuMatchMethod,
+        usePool: Boolean,
     ): DanmakuFetchResult {
+        if (usePool) {
+            val pool = poolSource?.byDandanplayEpisode(episodeId)
+            if (pool is DandanplayPoolResult.Ready) {
+                return DanmakuFetchResult(
+                    providerId,
+                    DanmakuMatchInfo(DanmakuServiceId.Dandanplay, pool.items.size, matchMethod),
+                    pool.items,
+                )
+            }
+        }
         val list = dandanplayClient.getDanmakuList(episodeId = episodeId)
         logger.info { "${DanmakuServiceId.Dandanplay} Fetched danmaku list: ${list.size}" }
         return DanmakuFetchResult(
             providerId = providerId,
             matchInfo = DanmakuMatchInfo(DanmakuServiceId.Dandanplay, list.size, matchMethod),
-            list = list.mapNotNull { it.toDanmakuOrNull() },
+            list = list.mapNotNull { it.toDanmakuOrNull()?.withDirectOrigin() },
         )
     }
 
@@ -478,9 +482,13 @@ class DandanplayDanmakuProvider(
     ): List<DanmakuFetchResult> = withContext(defaultDispatcher) {
         val episodeId =
             episode.id.toLongOrNull() ?: throw IllegalArgumentException("Invalid episode id: ${episode.id}")
+        val pool = poolSource?.byDandanplayEpisode(episodeId)
+        if (pool is DandanplayPoolResult.Ready) {
+            return@withContext categorizePool(pool.items, DanmakuMatchMethod.Exact(subject.name, episode.name))
+        }
         val list = dandanplayClient.getDanmakuList(episodeId = episodeId)
 
-        list.mapNotNull { it.toDanmakuOrNull() }.let { list ->
+        list.mapNotNull { it.toDanmakuOrNull()?.withDirectOrigin() }.let { list ->
             categorizeByService(
                 DanmakuFetchResult(
                     providerId = providerId,

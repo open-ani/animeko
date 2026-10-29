@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -9,6 +9,10 @@
 
 package me.him188.ani.app.domain.danmaku
 
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -20,8 +24,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import me.him188.ani.app.data.models.preference.DanmakuCacheStrategy
+import me.him188.ani.app.data.network.danmaku.AniDandanplayPoolSource
 import me.him188.ani.app.data.network.danmaku.AniDanmakuProvider
 import me.him188.ani.app.data.network.danmaku.AniDanmakuSender
+import me.him188.ani.app.data.network.danmaku.SendDanmakuException
 import me.him188.ani.app.data.persistent.database.dao.DanmakuDao
 import me.him188.ani.app.data.persistent.database.dao.DanmakuEntity
 import me.him188.ani.app.data.persistent.database.dao.LocalDanmakuProvider
@@ -38,6 +44,7 @@ import me.him188.ani.app.ui.foundation.HasBackgroundScope
 import me.him188.ani.client.apis.DanmakuAniApi
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
+import me.him188.ani.danmaku.api.DanmakuServiceId
 import me.him188.ani.danmaku.api.provider.DanmakuFetchRequest
 import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
 import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
@@ -53,10 +60,6 @@ import me.him188.ani.utils.logging.debug
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * 管理多个弹幕源 [DanmakuProvider]
@@ -69,6 +72,7 @@ class DanmakuRepository(
     private val getMediaCacheUseCase: GetMediaCacheUseCase,
     private val getSubjectEpisodeInfoBundleFlowUseCase: GetSubjectEpisodeInfoBundleFlowUseCase,
     private val settingsRepository: SettingsRepository,
+    private val serverPoolEnabled: () -> Boolean = { false },
 ) : HasBackgroundScope by BackgroundScope(parentCoroutineContext) {
 
     private val sender by lazy { AniDanmakuSender(danmakuApi) }
@@ -80,6 +84,7 @@ class DanmakuRepository(
                 dandanplayAppId = currentAniBuildConfig.dandanplayAppId,
                 dandanplayAppSecret = currentAniBuildConfig.dandanplayAppSecret,
                 httpClientProvider.get(),
+                poolSource = AniDandanplayPoolSource(danmakuApi, serverPoolEnabled),
             ),
         )
     }
@@ -134,15 +139,25 @@ class DanmakuRepository(
         episodeId: Int,
         list: List<DanmakuFetchResult>
     ) {
-        val entriesWithoutLocalSource = list
-            .filter { it.providerId != DanmakuProviderId.Local }
-            .flatMap { it.toEntityList(subjectId, episodeId) }
-        logger.info { "saveToLocal, subjectId: $subjectId, episodeId: $episodeId, danmaku size: ${entriesWithoutLocalSource.size}" }
-
-        if (entriesWithoutLocalSource.isNotEmpty()) {
-            danmakuDao.upsertAll(entriesWithoutLocalSource)
-            // todo: db 里可能有已经被删除的弹幕, 可能需要清理一下
+        val successful = list.filter {
+            it.providerId != DanmakuProviderId.Local && it.matchInfo.method !is DanmakuMatchMethod.NoMatch
         }
+        if (successful.isEmpty()) return
+        val services = buildSet {
+            if (successful.any { it.providerId == DanmakuProviderId.Animeko }) add(DanmakuServiceId.Animeko)
+            if (successful.any { it.providerId == DanmakuProviderId.Dandanplay }) {
+                addAll(
+                    listOf(
+                        DanmakuServiceId.Dandanplay, DanmakuServiceId.Bilibili, DanmakuServiceId.Baha,
+                        DanmakuServiceId.AcFun, DanmakuServiceId.Tucao,
+                    ),
+                )
+            }
+        }
+        danmakuDao.replaceSources(
+            subjectId, episodeId, services,
+            successful.flatMap { it.toEntityList(subjectId, episodeId) },
+        )
     }
 
     /**
@@ -177,6 +192,8 @@ class DanmakuRepository(
     ): DanmakuInfo {
         return try {
             sender.send(episodeId, danmaku)
+        } catch (e: SendDanmakuException) {
+            throw e
         } catch (e: Throwable) {
             throw RepositoryException.wrapOrThrowCancellation(e)
         }
