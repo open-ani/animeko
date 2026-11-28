@@ -27,8 +27,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -127,14 +125,14 @@ class JellyfinMediaSourceAuthenticationTest {
 
     @Test
     fun `concurrent requests share one login session`() = runTest {
-        val loginCount = MutableStateFlow(0)
-        val itemsCount = MutableStateFlow(0)
+        var loginCount = 0
+        var itemsCount = 0
         val source = JellyfinMediaSource(
             config = passwordConfig(),
             client = mockClient { request ->
                 when (request.url.encodedPath) {
                     "/Users/AuthenticateByName" -> {
-                        loginCount.update { it + 1 }
+                        loginCount++
                         respondJson(
                             """
                             {
@@ -146,7 +144,7 @@ class JellyfinMediaSourceAuthenticationTest {
                     }
 
                     "/Items" -> {
-                        itemsCount.update { it + 1 }
+                        itemsCount++
                         respondJson("""{"Items":[]}""")
                     }
 
@@ -163,8 +161,8 @@ class JellyfinMediaSourceAuthenticationTest {
             }
         }
 
-        assertEquals(1, loginCount.value)
-        assertEquals(8, itemsCount.value)
+        assertEquals(1, loginCount)
+        assertEquals(8, itemsCount)
     }
 
     @Test
