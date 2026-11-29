@@ -73,13 +73,8 @@ class MediaProgressFramePreviewState(
      * 缓存命中立即显示; 加载成功前保留上一帧, 避免闪烁.
      */
     suspend fun requestFrame(positionMillis: Long) {
+        if (showCachedFrame(positionMillis)) return
         val key = gridKeyOf(positionMillis)
-        if (key == frameGridKey && frame != null) return
-        cache[key]?.let {
-            frame = it
-            frameGridKey = key
-            return
-        }
         isLoading = true
         try {
             delay(debounceMillis) // debounce: 快速滑动时, 更新的位置会取消本次请求
@@ -90,6 +85,22 @@ class MediaProgressFramePreviewState(
         } finally {
             isLoading = false
         }
+    }
+
+    /**
+     * 只从缓存显示 [positionMillis] 所在格子的帧, 不发起取帧.
+     *
+     * 目标位置的视频数据暂不可用 (例如在线源缓冲范围外) 时使用: 已解码过的帧不依赖视频数据, 仍可展示.
+     *
+     * @return 该格子的帧是否已在显示. 返回 `false` 时当前显示保持不变.
+     */
+    fun showCachedFrame(positionMillis: Long): Boolean {
+        val key = gridKeyOf(positionMillis)
+        if (key == frameGridKey && frame != null) return true
+        val cached = cache[key] ?: return false
+        frame = cached
+        frameGridKey = key
+        return true
     }
 
     /**
