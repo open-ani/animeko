@@ -90,6 +90,9 @@ APP 可能会有 50 个左右的 `MediaSource` 实例。
 
 ### iOS 容器兼容处理
 
+Emby、WebDAV 的原文件在 iOS 通过 VLCKit 播放，普通网页与明确的 m3u8 地址使用 AVKit。
+后端选择、原文件认证与验证边界见 [iOS 原文件播放](media/ios-original-playback.md)。
+
 AVKit 对网络 H.264、HEVC、AV1 Matroska（至多一条音轨），以及需要兼容处理的对应 MP4，使用本地 HLS EVENT 播放列表。
 上游认证和 Range 请求由 HTTP 客户端转发，FFmpeg 仅访问会话内的回环地址；H.264 视频复制到 MPEG-TS，
 HEVC 和 AV1 复制到分片 MP4，音频编码为 AAC。分片 MP4 在交给播放器前使用设备的 AVFoundation 验证首片解码，

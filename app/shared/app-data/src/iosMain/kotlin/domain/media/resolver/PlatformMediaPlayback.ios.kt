@@ -11,6 +11,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.ensureActive
 import kotlinx.io.buffered
 import kotlinx.io.files.SystemFileSystem
+import me.him188.ani.app.platform.IOS_ORIGINAL_FILE_PLAYBACK_OPTION
 import me.him188.ani.utils.io.absolutePath
 import me.him188.ani.utils.io.resolve
 import me.him188.ani.utils.ktor.createDefaultHttpClient
@@ -29,6 +30,9 @@ import platform.Foundation.NSURL
 /** AVKit 使用可解码的 Matroska 流式转封装或兼容 MP4；文件解码验证失败时软件转码，文本字幕通过 extraFiles 传递。 */
 @OptIn(ExperimentalForeignApi::class)
 internal actual suspend fun preparePlatformMediaPlayback(data: MediaData, startPositionMillis: Long): PlatformMediaPlayback {
+    if (data is UriMediaData && IOS_ORIGINAL_FILE_PLAYBACK_OPTION in data.options) {
+        return VlcOriginalPlaybackPreparer().prepare(data)
+    }
     if (data !is UriMediaData || !(data.uri.startsWith("http") || data.uri.startsWith("file:"))) return PlatformMediaPlayback(data)
     return createDefaultHttpClient().use { client ->
         AvkitPlaybackPreparer(

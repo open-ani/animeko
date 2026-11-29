@@ -13,6 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.delay
+import me.him188.ani.app.videoplayer.player.AniVlcMediampPlayer
+import me.him188.ani.app.videoplayer.player.AniIosMediampPlayer
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.features.PlaybackSpeed
 import kotlin.time.Duration.Companion.seconds
@@ -22,14 +24,16 @@ actual fun rememberPlayerStatsState(player: MediampPlayer): State<PlayerStatsSna
     return produceState<PlayerStatsSnapshot?>(initialValue = null, player) {
         while (true) {
             val properties = player.mediaProperties.value
+            val active = (player as? AniIosMediampPlayer)?.currentPlayer?.value ?: player
+            val vlc = (active as? AniVlcMediampPlayer)?.nativeSnapshot?.value
             value = PlayerStatsSnapshot(
-                backend = player.impl::class.simpleName ?: "iOS",
+                backend = if (vlc != null) "VLCKit 4.0-dev 20261109 / original media" else active.impl::class.simpleName ?: "iOS",
                 playbackState = player.state.value.toString(),
                 title = properties?.title,
                 positionMillis = player.currentPositionMillis.value,
                 durationMillis = properties?.durationMillis?.takeIf { it >= 0 },
-                playbackSpeed = player.features[PlaybackSpeed]?.value,
-                resolution = null,
+                playbackSpeed = vlc?.rate ?: player.features[PlaybackSpeed]?.value,
+                resolution = vlc?.takeIf { it.videoWidth > 0 }?.let { "${it.videoWidth} × ${it.videoHeight}" },
                 frameRate = null,
                 videoCodec = null,
                 videoBitrate = null,
@@ -39,10 +43,10 @@ actual fun rememberPlayerStatsState(player: MediampPlayer): State<PlayerStatsSna
                 audioChannels = null,
                 realtimeInputBitrate = null,
                 realtimeDemuxBitrate = null,
-                decodedVideoFrames = null,
-                decodedAudioFrames = null,
-                droppedVideoFrames = null,
-                droppedAudioBuffers = null,
+                decodedVideoFrames = vlc?.decodedVideoFrames,
+                decodedAudioFrames = vlc?.decodedAudioFrames,
+                droppedVideoFrames = vlc?.droppedVideoFrames,
+                droppedAudioBuffers = vlc?.droppedAudioBuffers,
             )
             delay(1.seconds)
         }

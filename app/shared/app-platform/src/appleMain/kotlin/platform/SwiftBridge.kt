@@ -16,6 +16,7 @@ import platform.UIKit.UIViewController
 
 // This interface is implemented in Swift.
 interface ISwiftBridge {
+    fun createVlcPlayer(): ISwiftVlcPlayer = error("VLC is unavailable in this Swift host")
     fun createEnhancedPlayerView(player: AVPlayer, onUnavailable: () -> Unit): UIView
     /** mode: off=0, performance=1, quality=2; aspect: fit=0, stretch=1, crop=2. */
     fun updateEnhancedPlayerView(view: UIView, mode: Int, aspect: Int)
@@ -27,6 +28,10 @@ interface ISwiftBridge {
         uiViewController: AniHostingUIViewController,
         fullscreen: Boolean
     )
+}
+
+interface ISwiftVlcPlayer : VlcPlayback {
+    val view: UIView
 }
 
 lateinit var SwiftBridge: ISwiftBridge // set from Swift

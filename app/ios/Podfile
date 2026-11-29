@@ -6,6 +6,7 @@ target 'Animeko' do
   pod 'application', :path => '../shared/application'
 
   pod 'Sentry', '~> 8.49.0'
+  pod 'VLCKit', :podspec => 'podspecs/VLCKit.podspec.json'
 end
 
 post_install do |installer|
