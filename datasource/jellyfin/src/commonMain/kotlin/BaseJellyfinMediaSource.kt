@@ -12,10 +12,11 @@ package me.him188.ani.datasources.jellyfin
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.request
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asFlow
@@ -623,9 +624,25 @@ abstract class BaseJellyfinMediaSource(
         configure: HttpRequestBuilder.() -> Unit = {},
     ): JsonObject = authorizedGet(url, configure)
 
+    protected suspend fun authorizedPostJson(
+        url: String,
+        configure: HttpRequestBuilder.() -> Unit,
+    ): JsonObject = authorizedRequest(url, HttpMethod.Post, configure)
+
+    protected suspend fun authorizedDelete(
+        url: String,
+        configure: HttpRequestBuilder.() -> Unit,
+    ): Unit = authorizedRequest(url, HttpMethod.Delete, configure)
+
     private suspend inline fun <reified T> authorizedGet(
         url: String,
         crossinline configure: HttpRequestBuilder.() -> Unit = {},
+    ): T = authorizedRequest(url, HttpMethod.Get, configure)
+
+    private suspend inline fun <reified T> authorizedRequest(
+        url: String,
+        method: HttpMethod,
+        crossinline configure: HttpRequestBuilder.() -> Unit,
     ): T {
         var authorization = getAuthorization()
         var hasRetried = false
@@ -633,7 +650,8 @@ abstract class BaseJellyfinMediaSource(
         while (true) {
             try {
                 return client.use {
-                    val response = get(url) {
+                    val response = request(url) {
+                        this.method = method
                         header(HttpHeaders.Authorization, authorization.headerValue)
                         parameter(apiParameterName("userId"), authorization.userId)
                         configure()
