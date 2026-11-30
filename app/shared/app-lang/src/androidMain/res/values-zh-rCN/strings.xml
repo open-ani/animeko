@@ -1566,7 +1566,7 @@
     <string name="comment_image_limit_reached">最多只能添加 %1$d 张图片</string>
     <string name="comment_send_blocked_failed_images">有图片上传失败，请重试或删除</string>
     <string name="foundation_browser_open_failed_copied">无法打开链接，已将链接复制到剪贴板，请打开浏览器访问</string>
-    <string name="foundation_richtext_external_app_link_warning_prefix">此链接可能会打开其他应用，ani 将不会打开此链接：\n</string>
+    <string name="foundation_richtext_external_app_link_warning_prefix">此链接可能会打开其他应用，Ani 将不会打开此链接：\n</string>
     <string name="foundation_richtext_open_failed_prefix">无法打开此链接：\n</string>
     <string name="foundation_nsfw_hidden">此内容不适合展示</string>
     <string name="foundation_nsfw_temporary_display">临时展示</string>
