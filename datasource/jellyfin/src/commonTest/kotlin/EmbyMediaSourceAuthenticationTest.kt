@@ -40,6 +40,47 @@ import kotlin.test.assertTrue
 
 class EmbyMediaSourceAuthenticationTest {
     @Test
+    fun `remote direct play uses the media path with only its required headers`() = runTest {
+        mockClient { request ->
+            if (request.url.encodedPath.endsWith("PlaybackInfo")) {
+                jsonResponse("""{"MediaSources":[{"Protocol":"Http","IsRemote":true,"SupportsDirectPlay":true,
+                    "Path":"https://cdn.test/视频.mkv?signature=abc","DirectStreamUrl":"/Videos/123/stream?static=true",
+                    "RequiredHttpHeaders":{"User-Agent":"VideoClient"},"AddApiKeyToDirectStreamUrl":true}]}""")
+            } else {
+                jsonResponse("""{"Items":[{"Name":"Movie","Id":"123","Type":"Movie"}]}""")
+            }
+        }.use { client ->
+            val source = EmbyMediaSource(apiKeyConfig(), client.asScopedHttpClient())
+            val media = source.fetch(movieRequest()).results.toList().single().media
+            val video = source.resolveApiVideo(media)!!
+            val url = Url(video.m3u8Url)
+            assertEquals("cdn.test", url.host)
+            assertEquals("/视频.mkv", url.segments.joinToString("/", prefix = "/"))
+            assertEquals("abc", url.parameters["signature"])
+            assertFalse(url.parameters.contains("api_key"))
+            assertEquals(mapOf(HttpHeaders.UserAgent to "VideoClient"), video.headers)
+        }
+    }
+
+    @Test
+    fun `local paths and unsupported remote paths use the server stream`() = runTest {
+        for (path in listOf("/library/video.mkv", "file:///library/video.mkv", "ftp://cdn.test/video.mkv")) {
+            mockClient { request ->
+                if (request.url.encodedPath.endsWith("PlaybackInfo")) {
+                    jsonResponse("""{"MediaSources":[{"Protocol":"File","Path":"$path","SupportsDirectPlay":true,
+                        "DirectStreamUrl":"/Videos/123/stream?static=true"}]}""")
+                } else {
+                    jsonResponse("""{"Items":[{"Name":"Movie","Id":"123","Type":"Movie"}]}""")
+                }
+            }.use { client ->
+                val source = EmbyMediaSource(apiKeyConfig(), client.asScopedHttpClient())
+                val media = source.fetch(movieRequest()).results.toList().single().media
+                assertEquals("example.test", Url(source.resolveApiVideo(media)!!.m3u8Url).host)
+            }
+        }
+    }
+
+    @Test
     fun `password playback authenticates with a token header without login metadata`() = runTest {
         mockClient { request ->
             when {

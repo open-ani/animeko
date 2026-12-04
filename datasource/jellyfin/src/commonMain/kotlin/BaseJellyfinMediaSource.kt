@@ -70,6 +70,8 @@ abstract class BaseJellyfinMediaSource(
 
     protected open fun apiParameterName(name: String): String = name
 
+    protected open val searchUsingBaseTitle: Boolean = false
+
     protected open fun getDownloadLocation(itemId: String, accessToken: String): ResourceLocation =
         ResourceLocation.HttpStreamingFile(getDownloadUri(itemId, accessToken))
 
@@ -113,21 +115,25 @@ abstract class BaseJellyfinMediaSource(
      */
     private suspend fun findBySubjectNames(query: MediaFetchRequest): List<MatchedItem> {
         val fallbackMatches = linkedMapOf<String, MatchedItem>()
+        val discovery = DiscoveryCache()
+        val searches = createSubjectSearches(query.subjectNames)
 
-        for (subjectSearch in createSubjectSearches(query.subjectNames)) {
-            val searchResults = searchByTitle(subjectSearch.name)
+        for (subjectSearch in searches) {
+            val searchTerm = if (searchUsingBaseTitle) parseSubjectName(subjectSearch.name).baseName else subjectSearch.name
+            val searchResults = discovery.titles.getOrPut(searchTerm) { searchByTitle(searchTerm) }
 
             if (searchResults.isEmpty()) {
                 continue
             }
 
-            val preferredCandidates = searchResults.preferredCandidatesFor(subjectSearch.name)
+            val preferredCandidates = searchResults.preferredCandidatesFor(subjectSearch.name, searches.map { it.name })
             val preferredMatches = findRequestedItems(
                 preferredCandidates,
                 query,
                 subjectSearch.targetSeason,
                 subjectSearch.name,
                 subjectSearch.isExplicitSeasonTitle,
+                discovery,
             )
             val matches = if (preferredMatches.isNotEmpty()) {
                 preferredMatches
@@ -140,6 +146,7 @@ abstract class BaseJellyfinMediaSource(
                     subjectSearch.targetSeason,
                     subjectSearch.name,
                     subjectSearch.isExplicitSeasonTitle,
+                    discovery,
                 )
             }
 
@@ -196,8 +203,10 @@ abstract class BaseJellyfinMediaSource(
     /**
      * Prefer the narrowest exact container so a season title does not expand the whole series.
      */
-    private fun List<Item>.preferredCandidatesFor(subjectName: String): List<Item> {
-        val exactMatches = filter { it.hasExactTitle(subjectName) }
+    private fun List<Item>.preferredCandidatesFor(subjectName: String, subjectNames: List<String>): List<Item> {
+        val exactMatches = filter { it.hasExactTitle(subjectName) }.ifEmpty {
+            filter { item -> subjectNames.any { item.hasExactTitle(it) } }
+        }
         if (exactMatches.isEmpty()) return this
 
         return exactMatches.filter { it.Type == TYPE_SEASON }
@@ -206,12 +215,21 @@ abstract class BaseJellyfinMediaSource(
             .ifEmpty { exactMatches.filter { it.Type == TYPE_EPISODE } }
     }
 
+    /** One fetch shares container responses across aliases; subsequent fetches read the server again. */
+    private class DiscoveryCache {
+        val titles = mutableMapOf<String, List<Item>>()
+        val seasons = mutableMapOf<String, List<Item>>()
+        val episodes = mutableMapOf<Pair<String, Int>, List<Item>>()
+        val children = mutableMapOf<String, List<Item>>()
+    }
+
     private suspend fun findRequestedItems(
         candidates: List<Item>,
         query: MediaFetchRequest,
         targetSeason: Int?,
         searchName: String,
         isExplicitSeasonTitle: Boolean,
+        discovery: DiscoveryCache,
     ): List<MatchedItem> {
         return buildList {
             for (candidate in candidates) {
@@ -241,7 +259,9 @@ abstract class BaseJellyfinMediaSource(
 
                 val requestedItems: List<RequestedItem> = when (candidate.Type) {
                     TYPE_SERIES -> {
-                        val seasons = doGetSeasons(seriesId = candidate.Id).Items
+                        val seasons = discovery.seasons.getOrPut(candidate.Id) {
+                            doGetSeasons(seriesId = candidate.Id).Items
+                        }
                         val seriesSubjectMatch = candidate.seriesSubjectIdMatch(query)
                         val matchesExplicitSeasonTitle =
                             isExplicitSeasonTitle && candidate.hasExactContainerTitle(searchName)
@@ -281,15 +301,16 @@ abstract class BaseJellyfinMediaSource(
                             buildList {
                                 for ((season, inheritedSubjectMatch) in matchedSeasons) {
                                     val episodeItems = season.IndexNumber?.let { seasonNumber ->
-                                        doGetEpisodes(
-                                            seriesId = candidate.Id,
-                                            seasonNum = seasonNumber,
+                                        discovery.episodes.getOrPut(candidate.Id to seasonNumber) {
+                                            doGetEpisodes(seriesId = candidate.Id, seasonNum = seasonNumber).Items
+                                        }
+                                    } ?: discovery.children.getOrPut(season.Id) {
+                                        doSearch(
+                                            parentId = season.Id,
+                                            fields = FIELD_PROVIDER_IDS,
+                                            enableTotalRecordCount = false,
                                         ).Items
-                                    } ?: doSearch(
-                                        parentId = season.Id,
-                                        fields = FIELD_PROVIDER_IDS,
-                                        enableTotalRecordCount = false,
-                                    ).Items
+                                    }
                                     episodeItems
                                         .filter(Item::isPlayableSearchResult)
                                         .forEach { item ->
@@ -304,11 +325,13 @@ abstract class BaseJellyfinMediaSource(
                                 }
                             }
                         } else {
-                            doSearch(
-                                parentId = candidate.Id,
-                                fields = FIELD_PROVIDER_IDS,
-                                enableTotalRecordCount = false,
-                            ).Items
+                            discovery.children.getOrPut(candidate.Id) {
+                                doSearch(
+                                    parentId = candidate.Id,
+                                    fields = FIELD_PROVIDER_IDS,
+                                    enableTotalRecordCount = false,
+                                ).Items
+                            }
                                 .filter(Item::isPlayableSearchResult)
                                 .filter { item ->
                                     val itemSubjectMatch = item.containerSubjectIdMatch(query)
@@ -328,11 +351,13 @@ abstract class BaseJellyfinMediaSource(
                     }
 
                     TYPE_SEASON -> {
-                        doSearch(
-                            parentId = candidate.Id,
-                            fields = FIELD_PROVIDER_IDS,
-                            enableTotalRecordCount = false,
-                        ).Items
+                        discovery.children.getOrPut(candidate.Id) {
+                            doSearch(
+                                parentId = candidate.Id,
+                                fields = FIELD_PROVIDER_IDS,
+                                enableTotalRecordCount = false,
+                            ).Items
+                        }
                             .filter(Item::isPlayableSearchResult)
                             .map {
                                 RequestedItem(
@@ -543,12 +568,13 @@ abstract class BaseJellyfinMediaSource(
 
     private fun parseSubjectName(name: String): ParsedSubjectName {
         // Chinese: "无职转生 第三季 ～到了异世界就拿出真本事～" → base="无职转生", season=3
-        val chineseSeasonRegex = Regex("[第]([一二三四五六七八九十]+)季")
+        val chineseSeasonRegex = Regex("第\\s*([0-9]+|[一二三四五六七八九十]+)\\s*季")
         val chineseMatch = chineseSeasonRegex.find(name)
         if (chineseMatch != null) {
             val baseName = name.substring(0, chineseMatch.range.first).trim()
             if (baseName.isNotEmpty()) {
-                return ParsedSubjectName(baseName, chineseToNumber(chineseMatch.groupValues[1]))
+                val number = chineseMatch.groupValues[1]
+                return ParsedSubjectName(baseName, number.toIntOrNull() ?: chineseToNumber(number))
             }
         }
         // English: "Mushoku Tensei Season 2", "Mushoku Tensei S2"

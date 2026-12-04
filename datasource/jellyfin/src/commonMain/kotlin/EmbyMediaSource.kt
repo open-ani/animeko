@@ -185,6 +185,9 @@ class EmbyMediaSource(
 
     override fun apiParameterName(name: String): String = name.replaceFirstChar { it.uppercaseChar() }
 
+    // Emby keyword matching can treat a generic season suffix as a separate search term.
+    override val searchUsingBaseTitle: Boolean = true
+
     override fun getDownloadLocation(itemId: String, accessToken: String): ResourceLocation =
         ResourceLocation.WebVideo(
             uri = URLBuilder(baseUrl).apply { appendPathSegments("Items", itemId) }.buildString(),
@@ -318,9 +321,12 @@ class EmbyMediaSource(
             if (e.response.status != HttpStatusCode.NotFound && e.response.status != HttpStatusCode.MethodNotAllowed) throw e
             EmbyPlaybackInfo()
         }
-        val source = playback.MediaSources.firstOrNull { !it.DirectStreamUrl.isNullOrBlank() }
+        val source = playback.MediaSources.firstOrNull { it.directPlayUrl != null }
+            ?: playback.MediaSources.firstOrNull { !it.DirectStreamUrl.isNullOrBlank() }
+            ?: playback.MediaSources.firstOrNull()
         val authorization = getAuthorization()
-        val target = source?.DirectStreamUrl ?: getDownloadUri(itemId, authorization.accessToken)
+        val target = source?.directPlayUrl ?: source?.DirectStreamUrl
+            ?: getDownloadUri(itemId, authorization.accessToken)
         val url = URLBuilder("$baseUrl/").apply { takeFrom(target) }.build()
         require(url.protocol.name == "http" || url.protocol.name == "https") { "Emby playback URL must use HTTP or HTTPS" }
         require(url.user.isNullOrEmpty() && url.password.isNullOrEmpty()) { "Emby playback URL must not contain credentials" }
@@ -347,10 +353,19 @@ private data class EmbyPlaybackInfo(val MediaSources: List<EmbyPlaybackSource> =
 @Serializable
 @Suppress("PropertyName")
 private data class EmbyPlaybackSource(
+    val Protocol: String? = null,
+    val Path: String? = null,
+    val SupportsDirectPlay: Boolean = false,
     val DirectStreamUrl: String? = null,
     val RequiredHttpHeaders: Map<String, String> = emptyMap(),
     val AddApiKeyToDirectStreamUrl: Boolean = false,
-)
+) {
+    val directPlayUrl: String?
+        get() = Path?.takeIf { path ->
+            SupportsDirectPlay && Protocol.equals("Http", ignoreCase = true) &&
+                    (path.startsWith("https://", ignoreCase = true) || path.startsWith("http://", ignoreCase = true))
+        }
+}
 
 @Serializable
 @Suppress("PropertyName")
