@@ -15,6 +15,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.openani.mediamp.InternalForInheritanceMediampApi
@@ -28,6 +29,44 @@ import org.openani.mediamp.source.UriMediaData
 import org.openani.mediamp.test.TestMediampPlayer
 
 class ExternalSubtitleControllerTest {
+    @Test
+    fun `saved subtitles are restored for the same video and remain off when disabled`() = runTest {
+        val records = mutableMapOf<String, RememberedSubtitles>()
+        val memory = object : ExternalSubtitleMemory {
+            override suspend fun load(key: String) = records[key]
+            override suspend fun save(key: String, subtitles: RememberedSubtitles) { records[key] = subtitles }
+        }
+        val player = TestMediampPlayer(backgroundScope.coroutineContext)
+        val binding = MutableStateFlow<ExternalSubtitleBinding?>(null)
+        val controller = ExternalSubtitleController(player, backgroundScope, memory, binding, StandardTestDispatcher(testScheduler))
+        suspend fun open(key: String): UriMediaData {
+            val media = UriMediaData("https://test/video/$key")
+            player.setMediaData(media)
+            binding.value = ExternalSubtitleBinding(media, key)
+            runCurrent()
+            return media
+        }
+
+        val first = open("first")
+        controller.select("local.srt", caption.encodeToByteArray(), first)
+        controller.select("downloaded.srt", caption.encodeToByteArray(), first)
+        controller.setOffsetMillis(300)
+        open("other")
+        assertNull(controller.selected.value)
+        assertEquals(emptyList(), controller.tracks.candidates.first())
+
+        open("first")
+        assertEquals("downloaded.srt", controller.selected.value?.name)
+        assertEquals(300L, controller.offsetMillis.value)
+        assertEquals(2, controller.tracks.candidates.first().size)
+        controller.clear()
+        open("other")
+        open("first")
+        assertNull(controller.selected.value)
+        assertEquals(2, controller.tracks.candidates.first().size)
+        player.close()
+    }
+
     @Test
     fun `each subtitle remembers its delay and media changes clear calibration`() = runTest {
         val player = TestMediampPlayer(backgroundScope.coroutineContext)

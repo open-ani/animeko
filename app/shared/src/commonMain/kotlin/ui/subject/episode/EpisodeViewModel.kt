@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import me.him188.ani.app.data.models.comment.CommentReportTargetType
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
 import me.him188.ani.app.data.models.episode.EpisodeInfo
@@ -146,6 +147,7 @@ import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowMediaSelectorListe
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowUserAction
 import me.him188.ani.app.ui.subject.episode.analytics.recordUserAction
 import me.him188.ani.app.videoplayer.subtitle.ExternalSubtitleController
+import me.him188.ani.app.videoplayer.subtitle.ExternalSubtitleBinding
 import me.him188.ani.app.videoplayer.subtitle.SubtitleAppearance
 import me.him188.ani.utils.analytics.Analytics
 import me.him188.ani.utils.analytics.AnalyticsEvent.Companion.EpisodeEnter
@@ -155,6 +157,7 @@ import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
 import me.him188.ani.app.navigation.EpisodeNavigationGuardRegistry
 import me.him188.ani.app.platform.Context
+import me.him188.ani.app.platform.files
 import me.him188.ani.app.ui.comment.BangumiCommentSticker
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentMapperContext
@@ -238,6 +241,7 @@ import me.him188.ani.utils.coroutines.flows.restartable
 import me.him188.ani.utils.coroutines.flows.shareTransparentlyIn
 import me.him188.ani.utils.coroutines.sampleWithInitial
 import me.him188.ani.utils.io.SystemPath
+import me.him188.ani.utils.io.resolve
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.annotations.TestOnly
@@ -460,7 +464,15 @@ open class EpisodeViewModel(
 
     val mediaResolver: MediaResolver get() = fetchPlayState.playerSession.mediaResolver
 
-    val externalSubtitles = ExternalSubtitleController(player, backgroundScope)
+    val externalSubtitles = ExternalSubtitleController(
+        player, backgroundScope,
+        FileExternalSubtitleMemory(context.files.dataDir.resolve("external-subtitles")),
+        fetchPlayState.playerSession.loadedVideo.map { video ->
+            video?.let {
+                ExternalSubtitleBinding(it.data, Json.encodeToString(listOf(it.episodeId.toString(), it.sourceId, it.mediaId)))
+            }
+        },
+    )
     val openSubtitlesSettings = settingsRepository.openSubtitlesSettings.flow
 
     suspend fun searchOpenSubtitles(query: String, episode: Int?, season: Int?, page: Int): OpenSubtitlePage =

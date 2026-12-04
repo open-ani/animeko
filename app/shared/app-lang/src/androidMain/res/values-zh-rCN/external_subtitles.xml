@@ -11,7 +11,7 @@
     <string name="external_subtitle_season">季（可选）</string>
     <string name="external_subtitle_episode">集（可选）</string>
     <string name="external_subtitle_search">搜索字幕</string>
-    <string name="external_subtitle_auth_error">OpenSubtitles 认证失败，请检查 API Key 和账号设置</string>
+    <string name="external_subtitle_auth_error">OpenSubtitles 认证失败，请核对站内用户名、密码和已配置的 API Key</string>
     <string name="external_subtitle_quota_error">OpenSubtitles 下载配额已用尽</string>
     <string name="external_subtitle_rate_error">OpenSubtitles 请求过于频繁，请稍后重试</string>
     <string name="external_subtitle_read_error">无法读取字幕，请检查网络、配置及字幕文件格式</string>
@@ -23,7 +23,9 @@
     <string name="opensubtitles_description">可匿名搜索；下载使用账号密码或自填 API Key，应用不内置密钥</string>
     <string name="opensubtitles_not_configured">未配置</string>
     <string name="opensubtitles_key_description">可选：填写 OpenSubtitles.com 的 API Key。不填时可匿名搜索，也可使用账号密码下载</string>
-    <string name="opensubtitles_username">用户名（可选）</string>
+    <string name="opensubtitles_username">OpenSubtitles 用户名（可选）</string>
+    <string name="opensubtitles_email_login">用邮箱登录 OpenSubtitles 官网</string>
+    <string name="opensubtitles_email_login_description">在官网查看站内用户名，再回到这里填写用户名和密码。</string>
     <string name="opensubtitles_anonymous">未登录（可匿名搜索）</string>
     <string name="opensubtitles_password">密码（可选）</string>
     <string name="opensubtitles_languages">搜索语言</string>

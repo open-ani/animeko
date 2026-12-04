@@ -32,6 +32,35 @@ import me.him188.ani.app.data.models.preference.OpenSubtitlesSettings
 
 class OpenSubtitlesClientTest {
     @Test
+    fun `official service invalid credentials are reported as an authentication failure`() = runTest {
+        val client = mockClient {
+            """{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"The OpenSubtitles API rejected the request: Error, invalid username/password - remember to use your username and not your email to authenticate."}]}}"""
+        }
+        try {
+            val failure = assertFailsWith<OpenSubtitlesException> {
+                OpenSubtitlesClient(client, OpenSubtitlesSettings(username = "user", password = "wrong"))
+                    .download(OpenSubtitleFile(12, "caption.srt", "zh-TW", ""))
+            }
+            assertEquals(401, failure.status)
+        } finally { client.close() }
+    }
+
+    @Test
+    fun `REST login bad request for credentials is reported as an authentication failure`() = runTest {
+        val client = mockClient(HttpStatusCode.BadRequest) { request ->
+            assertEquals("/api/v1/login", request.url.encodedPath)
+            """{"message":"Error, invalid username/password","status":400}"""
+        }
+        try {
+            val failure = assertFailsWith<OpenSubtitlesException> {
+                OpenSubtitlesClient(client, OpenSubtitlesSettings(apiKey = "key", username = "user", password = "wrong"))
+                    .download(OpenSubtitleFile(12, "caption.srt", "en", ""))
+            }
+            assertEquals(401, failure.status)
+        } finally { client.close() }
+    }
+
+    @Test
     fun `anonymous search uses the official service without an API key or account credentials`() = runTest {
         val client = mockClient { request ->
             assertEquals("mcp.opensubtitles.com", request.url.host)

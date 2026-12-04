@@ -62,6 +62,8 @@ class MediaFetchSelectBundle(
     val mediaSelector: MediaSelector,
 )
 
+data class LoadedVideo(val data: MediaData, val episodeId: Int, val sourceId: String, val mediaId: String)
+
 // episodeId 改变, 需要全部清空
 // 如果 episodeId 不变, 但是 EpisodeCollectionInfo 变了, 只需要更新一些信息.
 
@@ -80,6 +82,8 @@ class PlayerSession(
     private val getMediaSourceInstancesUseCase: GetMediaSourceInstancesUseCase by koin.inject()
 
     private var platformMediaPlayback: PlatformMediaPlayback? = null
+    private val _loadedVideo = MutableStateFlow<LoadedVideo?>(null)
+    val loadedVideo = _loadedVideo.asStateFlow()
 
     private val hlsPlaybackProxySessionFlow = MutableStateFlow<HlsPlaybackProxySession?>(null)
     private var hlsPlaybackProxySession: HlsPlaybackProxySession?
@@ -131,6 +135,7 @@ class PlayerSession(
         episodeInfo: EpisodeMetadata,
         startPositionMillis: Long = 0L,
         listener: MediaLoadListener = MediaLoadListener.Noop,
+        episodeId: Int? = null,
     ) = coroutineScope {
         val backgroundScope = this
         _videoLoadingStateFlow.value = VideoLoadingState.Initial // 避免一直显示已取消 (.Cancelled)
@@ -199,9 +204,10 @@ class PlayerSession(
             }.data
 
             phase = MediaLoadPhase.SET_MEDIA_DATA
-            logger.info { "Set media data to player at ${startPositionMillis}ms: $preparedData" }
+            logger.info { "Set media data to player at ${startPositionMillis}ms" }
             // v2: setMediaData 挂起直到媒体真正打开, 播放意图和起播位置随打开一并生效.
             player.setMediaData(preparedData, playWhenReady = true, startPositionMillis = startPositionMillis)
+            _loadedVideo.value = episodeId?.let { LoadedVideo(preparedData, it, media.mediaSourceId, media.mediaId) }
             platformMediaPlayback = preparedPlatformPlayback
             preparedPlatformPlayback = null
             hlsPlaybackProxySession = preparedHlsPlaybackProxySession
@@ -276,6 +282,7 @@ class PlayerSession(
 
     private suspend fun stopPlayer() {
         withContext(mainDispatcher) {
+            _loadedVideo.value = null
             player.stopPlayback()
         }
     }

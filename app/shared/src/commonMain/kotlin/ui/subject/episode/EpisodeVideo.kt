@@ -977,7 +977,7 @@ internal fun EpisodeVideoTopBarActions(
             style = subtitleStyle,
             onStyleChange = onSubtitleStyleChange,
             delayMillis = externalSubtitles?.offsetMillis?.collectAsState()?.value ?: 0L,
-            onDelayChange = externalSubtitles?.let { controller -> { controller.offsetMillis.value = it } },
+            onDelayChange = externalSubtitles?.let { controller -> controller::setOffsetMillis },
         )
     }
 

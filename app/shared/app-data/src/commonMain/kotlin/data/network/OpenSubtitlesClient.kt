@@ -170,7 +170,12 @@ class OpenSubtitlesClient(private val baseClient: HttpClient, private val settin
         val envelope = Json.parseToJsonElement(data) as? JsonObject ?: throw OpenSubtitlesException(502)
         val result = envelope["result"] as? JsonObject ?: throw OpenSubtitlesException(502)
         if (result["isError"]?.jsonPrimitive?.booleanOrNull == true) {
-            val status = Regex("""\b(401|403|406|429)\b""").find(result.toString())?.value?.toInt() ?: 502
+            val message = (result["content"] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonObject)?.text("text") }.joinToString("\n")
+            val status = when {
+                message.isInvalidOpenSubtitlesCredentials() -> 401
+                else -> Regex("""\b(401|403|406|429)\b""").find(message)?.value?.toInt() ?: 502
+            }
             throw OpenSubtitlesException(status)
         }
         return result["structuredContent"] as? JsonObject ?: throw OpenSubtitlesException(502)
@@ -242,6 +247,7 @@ class OpenSubtitlesClient(private val baseClient: HttpClient, private val settin
     }
 
     private suspend fun HttpResponse.readObject(): JsonObject {
+        if (status.value == 400 && bodyAsText().isInvalidOpenSubtitlesCredentials()) throw OpenSubtitlesException(401)
         if (status.value !in 200..299) throw OpenSubtitlesException(status.value)
         return Json.parseToJsonElement(bodyAsText()) as? JsonObject ?: error("Invalid OpenSubtitles response")
     }
@@ -255,6 +261,8 @@ class OpenSubtitlesClient(private val baseClient: HttpClient, private val settin
 }
 
 private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
+
+private fun String.isInvalidOpenSubtitlesCredentials() = contains("invalid username/password", ignoreCase = true)
 
 internal fun normalizeOpenSubtitlesLanguages(languages: String): String = languages.split(',')
     .flatMap {
