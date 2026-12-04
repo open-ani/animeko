@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import me.him188.ani.app.videoplayer.player.AniAVKitMediampPlayer
-import me.him188.ani.app.videoplayer.player.AniIosMediampPlayer
 import me.him188.ani.app.videoplayer.ui.IosVideoLayerRegistry
 import me.him188.ani.app.videoplayer.ui.findIosVideoLayer
 import org.openani.mediamp.MediampPlayer
@@ -47,10 +46,6 @@ import platform.darwin.dispatch_get_main_queue
 
 @Composable
 actual fun rememberPictureInPictureController(player: MediampPlayer): PictureInPictureController {
-    if (player is AniIosMediampPlayer) {
-        val active by player.currentPlayer.collectAsState()
-        return rememberPictureInPictureController(active)
-    }
     // AVKit 在不支持 PiP 的设备上初始化控制器会返回 nil.
     if (!remember { AVPictureInPictureController.isPictureInPictureSupported() }) {
         return NoOpPictureInPictureController

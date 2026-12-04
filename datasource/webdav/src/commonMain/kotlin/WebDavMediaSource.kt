@@ -229,6 +229,6 @@ class WebDavMediaSource(
     override suspend fun resolveApiVideo(media: Media): WebVideo? {
         if (media.mediaSourceId != mediaSourceId) return null
         val url = dav.requireOwnedUrl(media.download.uri).toString()
-        return WebVideo(url, dav.playbackHeaders, preferOriginalFilePlayback = !url.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
+        return WebVideo(url, dav.playbackHeaders)
     }
 }

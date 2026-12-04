@@ -74,8 +74,6 @@ struct ContentView: View {
 }
 
 class SwiftBridgeImpl : ISwiftBridge {
-    func createVlcPlayer() -> ISwiftVlcPlayer { VlcPlayerBridge() }
-
     func createEnhancedPlayerView(player: AVPlayer, onUnavailable: @escaping () -> Void) -> UIView {
         EnhancedPlayerView(player: player, onUnavailable: onUnavailable)
     }

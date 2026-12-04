@@ -223,15 +223,12 @@
 iOS 的 `AvkitPlaybackPreparer` 处理 Matroska、WebM、AVI、WMV、MPEG-TS、RealMedia 等文件容器。
 扩展名不能确定格式时，使用有界 Range 请求检查 EBML 和 MP4 标记。MP4 按 box 长度跳过视频数据，
 在最多 4 MiB 的 moov 元数据中读取 sample entry；兼容的 MP4 与 HLS 使用原地址播放。
-`ApiVideoMediaResolver` 将 Emby 和 WebDAV 的原文件标记传给 iOS 播放准备流程。
-`VlcOriginalPlaybackPreparer` 为需要额外认证请求头的原文件提供会话内字节中继，
-`AniIosMediampPlayer` 根据标记选择 VLCKit 或 AVKit。API 视频携带的服务端会话释放回调由
-`HttpStreamingMediaDataProvider` 交给 `PlayerSession`，在换源、停止、加载失败和取消时释放。
+`EmbyMediaSource` 在 iOS 上向服务器提交 AVKit 设备能力，优先使用服务器为不兼容媒体签发的 HLS。
+服务器未提供兼容流时才进入本地容器兼容处理。API 视频携带的服务端会话释放回调由
+`HttpStreamingMediaDataProvider` 交给 `PlayerSession`，在换源、停止、加载失败和取消时释放，
+其生命周期不受 HLS 代理替换播放器输入的影响。
 
-可流式处理的网络资源由 FFmpeg 生成本地 HLS 分片。播放器在续播位置缓冲完成后起播，
-选中的内封文本字幕随分片生成进度刷新。分片封装和 I-frame 快进见 [AVKit 流式兼容验证](avkit-streaming.md)。
-
-文件兼容路径按块复制媒体到临时目录，再通过已打包的 FFmpeg 生成 MP4。Matroska 直接读取 Tracks；
+需要兼容处理的媒体按块复制到临时目录，然后通过已打包的 FFmpeg 生成 MP4。Matroska 直接读取 Tracks；
 其他文件容器先复制码流到 Matroska，以获取统一的编码和字幕元数据。H.264、HEVC 和 MPEG-4 Part 2
 优先保留视频码流；HEVC 使用 `hvc1` sample entry。AAC、AC-3、E-AC-3 和 ALAC 保留音轨，
 其他音频转码为双声道 AAC。不兼容的视频转码为 8-bit YUV420 MPEG-4 Part 2，尺寸限制为 1920×1080。

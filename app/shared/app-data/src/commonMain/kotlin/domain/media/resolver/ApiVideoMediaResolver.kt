@@ -18,14 +18,11 @@ import me.him188.ani.app.data.repository.RepositoryRequestError
 import me.him188.ani.app.data.repository.RepositoryServiceUnavailableException
 import me.him188.ani.app.data.repository.RepositoryUnknownException
 import me.him188.ani.app.domain.media.player.data.MediaDataProvider
-import me.him188.ani.app.platform.IOS_ORIGINAL_FILE_PLAYBACK_OPTION
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.matcher.MediaSourceApiVideoResolverLoader
 import me.him188.ani.datasources.api.topic.ResourceLocation
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
-import me.him188.ani.utils.platform.currentPlatform
-import me.him188.ani.utils.platform.isIos
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -37,7 +34,6 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class ApiVideoMediaResolver(
     private val resolverLoader: MediaSourceApiVideoResolverLoader,
-    private val preferNativeOriginalFiles: Boolean = currentPlatform().isIos(),
 ) : MediaResolver {
     private companion object {
         private val logger = logger<ApiVideoMediaResolver>()
@@ -83,7 +79,6 @@ class ApiVideoMediaResolver(
             video.headers,
             media.extraFiles.toMediampMediaExtraFiles(),
             onClose = video.onClose,
-            playbackOptions = if (!forDownload && video.preferOriginalFilePlayback && preferNativeOriginalFiles) listOf(IOS_ORIGINAL_FILE_PLAYBACK_OPTION) else emptyList(),
         )
     }
 

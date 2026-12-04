@@ -43,7 +43,6 @@ import me.him188.ani.app.domain.mediasource.MediaSourceTags
 import me.him188.ani.app.domain.mediasource.instance.GetMediaSourceInstancesUseCase
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
-import me.him188.ani.app.platform.IOS_ORIGINAL_FILE_PLAYBACK_OPTION
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
@@ -203,10 +202,6 @@ class PlayerSession(
             logger.info { "Set media data to player at ${startPositionMillis}ms: $preparedData" }
             // v2: setMediaData 挂起直到媒体真正打开, 播放意图和起播位置随打开一并生效.
             player.setMediaData(preparedData, playWhenReady = true, startPositionMillis = startPositionMillis)
-            logger.info {
-                "Player media ready: state=${player.state.value}, position=${player.currentPositionMillis.value}ms, " +
-                        "duration=${player.mediaProperties.value?.durationMillis}ms"
-            }
             platformMediaPlayback = preparedPlatformPlayback
             preparedPlatformPlayback = null
             hlsPlaybackProxySession = preparedHlsPlaybackProxySession
@@ -290,7 +285,7 @@ class PlayerSession(
         media: Media,
         startPositionHintMillis: Long?,
     ): PreparedMediaData {
-        if (data !is UriMediaData || IOS_ORIGINAL_FILE_PLAYBACK_OPTION in data.options) {
+        if (data !is UriMediaData) {
             return PreparedMediaData(data)
         }
         val config = getVideoScaffoldConfigUseCase.invoke().first()

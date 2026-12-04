@@ -94,7 +94,6 @@ class WebDavMediaSourceTest {
             assertTrue(location.isResolvedByApi)
             assertFalse(location.uri.contains("user"))
             val video = source.resolveApiVideo(manual)!!
-            assertEquals(true, video.preferOriginalFilePlayback)
             assertEquals("https://nas.test/dav/Anime/01.mkv", video.m3u8Url)
             assertEquals("Basic dXNlcjo=", video.headers[HttpHeaders.Authorization])
         }

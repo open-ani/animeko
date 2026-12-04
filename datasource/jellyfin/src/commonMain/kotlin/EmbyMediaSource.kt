@@ -146,7 +146,7 @@ class EmbyMediaSource(
             config: MediaSourceConfig,
             client: ScopedHttpClient
         ): MediaSource = EmbyMediaSource(
-            config, client, instanceId = mediaSourceId,
+            config, client, instanceId = mediaSourceId, avkitPlayback = currentPlatform().isIos(),
         )
     }
 
@@ -394,7 +394,7 @@ class EmbyMediaSource(
             if (sameOrigin) {
                 // Playback clients authenticate with the token; device metadata belongs to API requests.
                 headers["X-Emby-Token"] = authorization.accessToken
-                if ((source?.AddApiKeyToDirectStreamUrl == true || currentPlatform().isIos()) && parameters["api_key"] == null) {
+                if (source?.AddApiKeyToDirectStreamUrl == true && parameters["api_key"] == null) {
                     parameters.append("api_key", authorization.accessToken)
                 }
             }
@@ -402,7 +402,6 @@ class EmbyMediaSource(
         val playSessionId = playback.PlaySessionId
         return WebVideo(
             resolvedUrl, headers,
-            preferOriginalFilePlayback = !avkitPlayback && !url.encodedPath.endsWith(".m3u8", ignoreCase = true),
             onClose = if (hlsSource != null && !playSessionId.isNullOrBlank()) {
                 suspend {
                     try {
