@@ -100,4 +100,6 @@ data class WebVideo(
     val headers: Map<String, String>,
     /** Releases server playback resources when the media is closed. */
     val onClose: (suspend () -> Unit)? = null,
+    /** The source supplies an original file for a native container reader. Web streams use the platform default. */
+    val preferOriginalFilePlayback: Boolean = false,
 )

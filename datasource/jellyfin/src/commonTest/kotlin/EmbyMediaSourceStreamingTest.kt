@@ -65,7 +65,9 @@ class EmbyMediaSourceStreamingTest {
             ).results.toList().single().media
             val location = assertIs<ResourceLocation.WebVideo>(media.download)
             assertEquals("123", location.apiParameters?.get("itemId"))
-            val url = Url(source.resolveApiVideo(media)!!.m3u8Url)
+            val video = source.resolveApiVideo(media)!!
+            assertEquals(true, video.preferOriginalFilePlayback)
+            val url = Url(video.m3u8Url)
             assertEquals("/emby/Videos/123/stream", url.encodedPath)
             assertEquals("true", url.parameters["static"])
             assertEquals(token, url.parameters["api_key"])

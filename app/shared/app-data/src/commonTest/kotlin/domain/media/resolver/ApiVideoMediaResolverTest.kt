@@ -32,6 +32,7 @@ import me.him188.ani.datasources.api.source.MediaSourceLocation
 import me.him188.ani.datasources.api.topic.EpisodeRange
 import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.datasources.api.topic.ResourceLocation
+import me.him188.ani.app.platform.IOS_ORIGINAL_FILE_PLAYBACK_OPTION
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -101,8 +102,24 @@ class ApiVideoMediaResolverTest {
 
     private val episode = EpisodeMetadata("第1集", EpisodeSort(1), EpisodeSort(1))
 
-    private fun resolverOf(vararg sources: MediaSource) =
-        ApiVideoMediaResolver(MediaSourceApiVideoResolverLoader(flowOf(sources.toList())))
+    private fun resolverOf(vararg sources: MediaSource, preferNativeOriginalFiles: Boolean = false) =
+        ApiVideoMediaResolver(MediaSourceApiVideoResolverLoader(flowOf(sources.toList())), preferNativeOriginalFiles)
+
+    @Test
+    fun `native original playback requires source opt in and an enabled platform`() = runTest {
+        for (preferred in listOf(false, true)) {
+            for (enabled in listOf(false, true)) {
+                val source = FakeSource("json-api-1") {
+                    WebVideo("https://cdn.test/video.mkv", emptyMap(), preferOriginalFilePlayback = preferred)
+                }
+                val resolver = resolverOf(source, preferNativeOriginalFiles = enabled)
+                val data = (resolver.resolve(apiVideoMedia(), episode) as HttpStreamingMediaDataProvider).open(backgroundScope)
+                assertEquals(preferred && enabled, IOS_ORIGINAL_FILE_PLAYBACK_OPTION in data.options)
+                val download = (resolver.resolveForDownload(apiVideoMedia(), episode) as HttpStreamingMediaDataProvider).open(backgroundScope)
+                assertFalse(IOS_ORIGINAL_FILE_PLAYBACK_OPTION in download.options)
+            }
+        }
+    }
 
     @Test
     fun `supports only web videos resolved by api`() {

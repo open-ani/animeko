@@ -21,7 +21,10 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import me.him188.ani.app.platform.SwiftBridge
+import me.him188.ani.app.platform.ISwiftMpvPlayer
 import me.him188.ani.app.videoplayer.player.AniAVKitMediampPlayer
+import me.him188.ani.app.videoplayer.player.AniMpvMediampPlayer
+import me.him188.ani.app.videoplayer.player.AniIosMediampPlayer
 import me.him188.ani.app.videoplayer.subtitle.LocalSubtitleAppearance
 import me.him188.ani.app.videoplayer.subtitle.LocalSubtitleSafeArea
 import org.openani.mediamp.MediampPlayer
@@ -42,6 +45,16 @@ actual fun VideoPlayer(
     player: MediampPlayer,
     modifier: Modifier
 ) {
+    if (player is AniIosMediampPlayer) {
+        val active by player.currentPlayer.collectAsState()
+        VideoPlayer(active, modifier)
+        return
+    }
+    if (player is AniMpvMediampPlayer) {
+        val native = player.impl as ISwiftMpvPlayer
+        UIKitView(factory = { native.view }, modifier = modifier)
+        return
+    }
     check(player is AniAVKitMediampPlayer) { "MediampPlayer in iOS must be AniAVKitMediampPlayer, but got $player" }
 
     val avPlayer = player.impl
