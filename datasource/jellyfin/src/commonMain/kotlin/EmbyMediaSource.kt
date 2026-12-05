@@ -212,6 +212,9 @@ class EmbyMediaSource(
 
     override fun apiParameterName(name: String): String = name.replaceFirstChar { it.uppercaseChar() }
 
+    // Emby keyword matching can treat a generic season suffix as a separate search term.
+    override val searchUsingBaseTitle: Boolean = true
+
     override fun getDownloadLocation(itemId: String, accessToken: String): ResourceLocation =
         ResourceLocation.WebVideo(
             uri = URLBuilder(baseUrl).apply { appendPathSegments("Items", itemId) }.buildString(),
