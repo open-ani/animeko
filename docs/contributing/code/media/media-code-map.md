@@ -204,7 +204,7 @@ SRT、WebVTT、ASS/SSA，支持 UTF-8 和带 BOM 的 UTF-16，文件大小限制
 由播放器字幕菜单统一选择与关闭。`FileExternalSubtitleMemory` 在本机按剧集和片源保存已成功读取的文件、选中状态及延迟，
 再次打开同一资源时从该记录恢复。字幕关闭时文件仍可从菜单重新选择。
 内封字幕与外挂字幕互斥显示。ASS/SSA 以文本对白显示，不应用脚本的样式、定位或绘图效果。
-`ExternalSubtitleOverlay` 在视频层显示对白，避开系统安全区和播放器控制栏。
+`ExternalSubtitleOverlay` 在视频层的系统安全区内显示对白，默认位置避开播放器控制栏。
 
 OpenSubtitles 的设备本地配置位于“设置 → 数据源与播放 → 播放器 → OpenSubtitles”。API Key 默认空，
 应用不携带内置 Key。配置支持启用开关、可选账号密码与搜索语言。下载接口的登录凭据为站内用户名和密码，
@@ -266,8 +266,8 @@ SRT/WebVTT 文本根据播放器当前位置显示，seek、切换和关闭字�
 
 iOS 播放器右上角菜单的“字幕设置”提供 75% 至 200% 字号倍率、双行预览及恢复默认，倍率保存到
 `VideoScaffoldConfig.subtitleFontScale`。`IosSubtitleOverlay` 使用单个 UILabel 排版当前对白，去除重复重叠文本，
-按视口、系统安全区和播放器控制栏计算显示区域。区域最多占视频高度的 35%，长文本先缩小到可读字号，
-仍超出时限制最多六行并截断，避免覆盖控件或越过画面边缘。`IosNativeSubtitleStyle` 将相同字号和底部避让位置
+按视口和系统安全区计算显示区域，默认位置避开播放器控制栏。区域最多占视频高度的 35%，长文本先缩小到可读字号，
+仍超出时限制最多六行并截断。`IosNativeSubtitleStyle` 将相同字号和底部避让位置
 应用到 AVKit 原生文本轨道。
 
 ### Web 播放的重要细节

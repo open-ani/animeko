@@ -53,6 +53,11 @@ class SubtitleSettingsDialogTest {
         runOnIdle { assertEquals(-1500L, delay) }
         onNodeWithTag("SubtitlePosition").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(0.25f) }
         runOnIdle { assertEquals(0.25f, style.verticalPosition) }
+        onNodeWithTag("SubtitlePosition").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+        runOnIdle {
+            assertEquals(1f, style.verticalPosition)
+            assertEquals(true, style.overrideVerticalPosition)
+        }
         onNodeWithTag("SubtitleTextColor").performScrollTo().performClick()
         onNodeWithTag("SubtitleColorHex").performTextReplacement("FFFF00")
         runOnIdle { assertEquals(0xFFFFFF00, style.textColor); assertEquals(true, style.overrideEmbeddedStyle) }

@@ -20,7 +20,7 @@ class VideoScaffoldConfigTest {
     fun `subtitle appearance defaults and all controls survive serialization`() {
         assertEquals(SubtitleStyle.Default, DataStoreJson.decodeFromString(VideoScaffoldConfig.serializer(), "{}").subtitleStyle)
         val config = VideoScaffoldConfig.Default.copy(subtitleStyle = SubtitleStyle(
-            verticalPosition = 0.25f, textColor = 0xFFFFFF00, outlineColor = 0xFF123456, outlineWidth = 4f,
+            verticalPosition = 1f, overrideVerticalPosition = true, textColor = 0xFFFFFF00, outlineColor = 0xFF123456, outlineWidth = 4f,
             backgroundEnabled = true, backgroundColor = 0xFF654321, backgroundOpacity = 0.8f, overrideEmbeddedStyle = true,
         ))
         assertEquals(config, DataStoreJson.decodeFromString(VideoScaffoldConfig.serializer(), DataStoreJson.encodeToString(VideoScaffoldConfig.serializer(), config)))

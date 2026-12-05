@@ -38,6 +38,25 @@ class IosSubtitleOverlayTest {
     }
 
     @Test
+    fun `manual subtitle position spans a compact video with visible controls`() {
+        val overlay = IosSubtitleOverlay().apply { setFrame(CGRectMake(0.0, 0.0, 320.0, 180.0)) }
+        val safeArea = SubtitleSafeArea(top = 10.0, bottom = 12.0, topControls = 64.0, bottomControls = 72.0)
+
+        fun placeSubtitle(position: Float) {
+            val style = SubtitleStyle(verticalPosition = position, overrideVerticalPosition = true)
+            overlay.update("Caption", SubtitleAppearance(style = style), safeArea)
+            overlay.layoutIfNeeded()
+        }
+
+        placeSubtitle(0f)
+        assertEquals(10.0, overlay.label.frame.useContents { origin.y }, 0.01)
+        placeSubtitle(0.5f)
+        assertEquals(89.0, overlay.label.frame.useContents { origin.y + size.height / 2 }, 0.01)
+        placeSubtitle(1f)
+        assertEquals(168.0, overlay.label.frame.useContents { origin.y + size.height }, 0.01)
+    }
+
+    @Test
     fun `native subtitle tracks receive the selected size and safe line position`() {
         val item = AVPlayerItem(uRL = NSURL.fileURLWithPath("/missing-native-style-test.mp4"))
         val style = IosNativeSubtitleStyle(AVPlayer(playerItem = item))

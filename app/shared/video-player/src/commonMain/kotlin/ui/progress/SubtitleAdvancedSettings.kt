@@ -92,8 +92,12 @@ internal fun SubtitleAdvancedSettings(
         Text(stringResource(Lang.subtitle_style_delay_hint), style = MaterialTheme.typography.bodySmall)
         ResetSubtitleSetting { onDelayChange(0) }
     }
-    SubtitleStyleSlider(stringResource(Lang.subtitle_style_position), "${(current.verticalPosition * 100).roundToInt()}%",
-        current.verticalPosition, 0f..1f, "SubtitlePosition", { change(current.copy(verticalPosition = it)) }, { change(current.copy(verticalPosition = 1f)) })
+    SubtitleStyleSlider(
+        stringResource(Lang.subtitle_style_position), "${(current.verticalPosition * 100).roundToInt()}%",
+        current.verticalPosition, 0f..1f, "SubtitlePosition",
+        onChange = { change(current.copy(verticalPosition = it, overrideVerticalPosition = true)) },
+        onReset = { change(current.copy(verticalPosition = SubtitleStyle.Default.verticalPosition, overrideVerticalPosition = false)) },
+    )
     SubtitleColorSetting(stringResource(Lang.subtitle_style_text_color), current.textColor, "SubtitleTextColor",
         { change(current.copy(textColor = it)) }, { change(current.copy(textColor = SubtitleStyle.Default.textColor)) })
     SubtitleColorSetting(stringResource(Lang.subtitle_style_outline_color), current.outlineColor, "SubtitleOutlineColor",

@@ -45,22 +45,23 @@ fun ExternalSubtitleOverlay(controller: ExternalSubtitleController, modifier: Mo
     SubtitleTextOverlay(text, modifier)
 }
 
-/** 所选文本字幕共用简繁转换、字号与控制栏避让；原始对白用于每次转换。 */
+/** 所选文本字幕共用简繁转换、字号与位置设置；原始对白用于每次转换。 */
 @Composable
 internal fun SubtitleTextOverlay(rawText: String, modifier: Modifier = Modifier) {
     val text = rememberConvertedSubtitleText(rawText)
     if (text.isEmpty()) return
     val safeArea = LocalSubtitleSafeArea.current
     val appearance = LocalSubtitleAppearance.current
+    val style = appearance.effectiveStyle
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize()) {
         // 与 mpv 的默认文本字幕一致，以播放器高度 720 时字号 38 为基准。
         // 字幕相对画面的大小由字幕设置决定，界面字体缩放不参与视频内排版。
         val fontSize = with(density) { (maxHeight * (SubtitleAppearance.DefaultFontSize / 720f) * appearance.effectiveFontScale).toSp() }
-        val region = subtitleRegion(maxWidth.value.toDouble(), maxHeight.value.toDouble(), safeArea, appearance.effectiveStyle.verticalPosition)
+        val region = subtitleRegion(maxWidth.value.toDouble(), maxHeight.value.toDouble(), safeArea, style)
         Box(
             Modifier.offset(region.left.dp, region.top.dp).size(region.width.dp, region.height.dp).clipToBounds(),
-            contentAlignment = BiasAlignment(0f, appearance.effectiveStyle.verticalPosition * 2 - 1),
+            contentAlignment = BiasAlignment(0f, style.verticalPosition * 2 - 1),
         ) {
             SubtitleStyledText(text, fontSize, appearance, Modifier.testTag("ExternalSubtitleText"))
         }

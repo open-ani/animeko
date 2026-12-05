@@ -14,14 +14,16 @@ import me.him188.ani.app.data.models.preference.SubtitleStyle
 class SubtitleAppearanceTest {
     @Test
     fun `position changes preserve bounds and native styling is kept for defaults`() {
-        val top = subtitleRegion(1280.0, 720.0, SubtitleSafeArea(), 0f)
-        val middle = subtitleRegion(1280.0, 720.0, SubtitleSafeArea(), 0.5f)
-        val bottom = subtitleRegion(1280.0, 720.0, SubtitleSafeArea(), 1f)
+        val top = subtitleRegion(1280.0, 720.0, SubtitleSafeArea(), SubtitleStyle(verticalPosition = 0f))
+        val middle = subtitleRegion(1280.0, 720.0, SubtitleSafeArea(), SubtitleStyle(verticalPosition = 0.5f))
+        val bottom = subtitleRegion(1280.0, 720.0, SubtitleSafeArea(), SubtitleStyle(overrideVerticalPosition = true))
         assertTrue(top.top < middle.top && middle.top < bottom.top)
+        assertEquals(0.0, top.top)
+        assertEquals(720.0, bottom.bottom)
         assertEquals(top.height, bottom.height)
         assertTrue(!SubtitleAppearance().requiresTextOverlay)
+        assertTrue(SubtitleAppearance(style = SubtitleStyle(overrideVerticalPosition = true)).requiresTextOverlay)
         assertTrue(SubtitleAppearance(style = SubtitleStyle(textColor = 0xFFFFFF00)).requiresTextOverlay)
-        assertEquals(bottom, subtitleRegion(1280.0, 720.0, SubtitleSafeArea(), Float.NaN))
     }
 
     @Test

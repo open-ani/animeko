@@ -30,7 +30,7 @@ import platform.UIKit.UIFont
 import platform.UIKit.UILabel
 import platform.UIKit.UIView
 
-/** 单个多行文本层统一排版所有当前对白，尺寸受可见视频和控制栏边界约束。 */
+/** 单个多行文本层按视频可用区域和所选位置排版当前对白。 */
 internal class IosSubtitleOverlay : UIView(CGRectMake(0.0, 0.0, 0.0, 0.0)) {
     internal val label = UILabel().apply {
         textAlignment = NSTextAlignmentCenter
@@ -63,7 +63,7 @@ internal class IosSubtitleOverlay : UIView(CGRectMake(0.0, 0.0, 0.0, 0.0)) {
         super.layoutSubviews()
         val height = bounds.useContents { size.height }
         val style = appearance.effectiveStyle
-        val region = bounds.useContents { subtitleRegion(size.width, size.height, safeArea, style.verticalPosition) }
+        val region = bounds.useContents { subtitleRegion(size.width, size.height, safeArea, style) }
         label.hidden = label.text.isNullOrEmpty() || region.width <= 0 || region.height <= 0
         if (label.hidden) return
         label.numberOfLines = 0

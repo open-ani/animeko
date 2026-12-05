@@ -27,13 +27,18 @@ val LocalSubtitleAppearance = compositionLocalOf { SubtitleAppearance() }
 val LocalSubtitleTextConversion = compositionLocalOf { SubtitleTextConversion.ORIGINAL }
 val LocalSubtitleDelayMillis = compositionLocalOf { 0L }
 
-/** 以逻辑像素表示视频边缘被系统栏和播放器控制栏占用的空间。 */
+/** 系统安全区及播放器控制栏分别在视频边缘占用的空间，单位为逻辑像素。 */
 internal data class SubtitleSafeArea(
     val left: Double = 0.0,
     val top: Double = 0.0,
     val right: Double = 0.0,
     val bottom: Double = 0.0,
-)
+    val topControls: Double = 0.0,
+    val bottomControls: Double = 0.0,
+) {
+    val topWithControls: Double get() = maxOf(top, topControls)
+    val bottomWithControls: Double get() = maxOf(bottom, bottomControls)
+}
 
 internal val LocalSubtitleSafeArea = compositionLocalOf { SubtitleSafeArea() }
 
@@ -41,16 +46,23 @@ internal data class SubtitleRegion(val left: Double, val top: Double, val width:
     val bottom: Double get() = top + height
 }
 
-/** 字幕区域避开控件，最多占据视频高度的 35%，窄小视口也不越界。 */
-internal fun subtitleRegion(width: Double, height: Double, safeArea: SubtitleSafeArea, verticalPosition: Float = 1f): SubtitleRegion {
+/** 字幕区域最多占视频高度的 35%。手动位置覆盖系统安全区内的全高，默认位置避开控制栏。 */
+internal fun subtitleRegion(
+    width: Double,
+    height: Double,
+    safeArea: SubtitleSafeArea,
+    style: SubtitleStyle = SubtitleStyle.Default,
+): SubtitleRegion {
     val w = width.coerceAtLeast(0.0)
     val h = height.coerceAtLeast(0.0)
     val left = maxOf(16.0, safeArea.left + 8.0).coerceIn(0.0, w)
     val right = maxOf(16.0, safeArea.right + 8.0).coerceIn(0.0, (w - left).coerceAtLeast(0.0))
-    val top = maxOf(12.0, safeArea.top + 8.0).coerceIn(0.0, h)
-    val bottom = (h - maxOf(24.0, safeArea.bottom + 12.0)).coerceIn(top, h)
+    val manual = style.overrideVerticalPosition || style.verticalPosition != SubtitleStyle.Default.verticalPosition
+    val topInset = if (manual) safeArea.top else maxOf(12.0, safeArea.topWithControls + 8.0)
+    val bottomInset = if (manual) safeArea.bottom else maxOf(24.0, safeArea.bottomWithControls + 12.0)
+    val top = topInset.coerceIn(0.0, h)
+    val bottom = (h - bottomInset).coerceIn(top, h)
     val regionHeight = minOf(h * 0.35, bottom - top)
-    val position = if (verticalPosition.isFinite()) verticalPosition.coerceIn(0f, 1f) else 1f
-    val regionTop = top + (bottom - top - regionHeight) * position
+    val regionTop = top + (bottom - top - regionHeight) * style.verticalPosition
     return SubtitleRegion(left, regionTop, w - left - right, regionHeight)
 }

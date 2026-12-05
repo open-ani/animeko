@@ -155,10 +155,10 @@ fun VideoScaffold(
         SubtitleSafeArea(
             left = contentWindowInsets.getLeft(this, direction).toDp().value.toDouble(),
             right = contentWindowInsets.getRight(this, direction).toDp().value.toDouble(),
-            top = maxOf(contentWindowInsets.getTop(this), if (controllerVisibility.topBar) topControllerHeightPx else 0)
-                .toDp().value.toDouble(),
-            bottom = maxOf(contentWindowInsets.getBottom(this), if (layout == VideoScaffoldLayout.Overlay) bottomControllerHeightPx else 0)
-                .toDp().value.toDouble(),
+            top = contentWindowInsets.getTop(this).toDp().value.toDouble(),
+            bottom = contentWindowInsets.getBottom(this).toDp().value.toDouble(),
+            topControls = if (controllerVisibility.topBar && !videoOnly) topControllerHeightPx.toDp().value.toDouble() else 0.0,
+            bottomControls = if (layout == VideoScaffoldLayout.Overlay && !videoOnly) bottomControllerHeightPx.toDp().value.toDouble() else 0.0,
         )
     }
 
