@@ -81,6 +81,8 @@ final class MpvPlayer {
             ("sub-use-margins", "no"),
             ("vo", "gpu-next"), ("gpu-api", "vulkan"), ("gpu-context", "moltenvk"),
             ("hwdec", "auto-safe"), ("ao", "audiounit"), ("hr-seek", "yes"),
+            // Limit queued audio at the previous rate and smooth video timing corrections as it drains.
+            ("audio-buffer", "0.08"), ("autosync", "30"),
             ("cache", "yes"), ("demuxer-max-bytes", "32MiB"), ("demuxer-max-back-bytes", "32MiB"),
             ("pause", playWhenReady ? "no" : "yes"), ("idle", "yes"), ("keep-open", "yes"),
         ]
