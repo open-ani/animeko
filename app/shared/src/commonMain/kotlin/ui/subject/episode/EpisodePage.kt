@@ -399,7 +399,7 @@ private fun EpisodeScreenContent(
                     MatchingDanmakuDialog(
                         onDismissRequest = { vm.cancelMatchingDanmaku() },
                         initialQuery = uiState.initialQuery,
-                        page.matchingDanmakuUiState,
+                        uiState,
                         onSubmitQuery = {
                             page.matchingDanmakuPresenter?.submitQuery(it)
                         },
@@ -408,11 +408,6 @@ private fun EpisodeScreenContent(
                         },
                         onSelectEpisode = {
                             page.matchingDanmakuPresenter?.selectEpisode(it)
-                        },
-                        onComplete = { list ->
-                            page.matchingDanmakuPresenter?.providerId?.let {
-                                vm.onMatchingDanmakuComplete(it, list)
-                            }
                         },
                     )
                 }

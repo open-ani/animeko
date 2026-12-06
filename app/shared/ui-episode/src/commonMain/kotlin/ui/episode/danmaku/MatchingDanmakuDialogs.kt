@@ -46,7 +46,6 @@ import me.him188.ani.app.ui.lang.exploration_search
 import me.him188.ani.app.ui.lang.settings_mediasource_cancel
 import me.him188.ani.app.ui.lang.settings_mediasource_test_keyword
 import me.him188.ani.danmaku.api.provider.DanmakuEpisode
-import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
 import me.him188.ani.danmaku.api.provider.DanmakuSubject
 import org.jetbrains.compose.resources.stringResource
 
@@ -58,7 +57,6 @@ fun MatchingDanmakuDialog(
     onSubmitQuery: (String) -> Unit,
     onSelectSubject: (DanmakuSubject) -> Unit,
     onSelectEpisode: (DanmakuEpisode) -> Unit,
-    onComplete: (List<DanmakuFetchResult>) -> Unit,
 ) {
     val changeDanmakuText = stringResource(Lang.episode_danmaku_match_change)
     val cancelText = stringResource(Lang.settings_mediasource_cancel)
@@ -76,7 +74,6 @@ fun MatchingDanmakuDialog(
                 onSubmitQuery = onSubmitQuery,
                 onSelectSubject = onSelectSubject,
                 onSelectEpisode = onSelectEpisode,
-                onComplete = onComplete,
             )
         },
         dismissButton = {
@@ -95,16 +92,11 @@ fun MatchingDanmakuScreen(
     onSubmitQuery: (String) -> Unit,
     onSelectSubject: (DanmakuSubject) -> Unit,
     onSelectEpisode: (DanmakuEpisode) -> Unit,
-    onComplete: (List<DanmakuFetchResult>) -> Unit,
 ) {
     val keywordText = stringResource(Lang.settings_mediasource_test_keyword)
     val searchText = stringResource(Lang.exploration_search)
     val loadingEpisodesText = stringResource(Lang.episode_danmaku_match_loading_subjects)
     val loadingDanmakuText = stringResource(Lang.episode_danmaku_match_loading_danmaku)
-    if (uiState.isFlowComplete) {
-        onComplete(uiState.danmakuFetchResults)
-        return
-    }
 
     // Track whether to show the dialogs
     var showSubjectDialog by rememberSaveable { mutableStateOf(false) }

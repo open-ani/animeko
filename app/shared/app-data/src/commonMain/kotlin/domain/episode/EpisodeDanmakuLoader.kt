@@ -17,15 +17,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
@@ -36,6 +32,8 @@ import me.him188.ani.app.domain.danmaku.DanmakuLoadingState
 import me.him188.ani.app.domain.danmaku.DanmakuRepository
 import me.him188.ani.app.domain.danmaku.DanmakuTextConversionSettings
 import me.him188.ani.app.domain.danmaku.DanmakuTextConverter
+import me.him188.ani.app.domain.danmaku.sourceProvider
+import me.him188.ani.app.domain.danmaku.toFetchRequest
 import me.him188.ani.app.domain.media.player.data.filenameOrNull
 import me.him188.ani.app.domain.settings.GetDanmakuRegexFilterListFlowUseCase
 import me.him188.ani.danmaku.api.DanmakuCollection
@@ -49,16 +47,12 @@ import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
 import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.datasources.api.Media
-import me.him188.ani.utils.logging.info
-import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.platform.annotations.TestOnly
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.metadata.duration
 import org.openani.mediamp.source.SeekableInputMediaData
-import org.openani.mediamp.source.UriMediaData
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Connects episode data, the player, and the danmaku loader.
@@ -68,7 +62,7 @@ import kotlin.time.Duration.Companion.seconds
 class EpisodeDanmakuLoader(
     player: MediampPlayer,
     private val selectedMedia: Flow<Media?>,
-    private val bundleFlow: Flow<SubjectEpisodeInfoBundle>,
+    private val bundleFlow: Flow<SubjectEpisodeInfoBundle?>,
     private val danmakuRepository: DanmakuRepository,
     getDanmakuRegexFilterListFlowUseCase: GetDanmakuRegexFilterListFlowUseCase,
     backgroundScope: CoroutineScope,
@@ -87,42 +81,33 @@ class EpisodeDanmakuLoader(
 //    }
 
     private val danmakuLoader = DanmakuLoaderImpl(
-        combine(
-            bundleFlow,
-            player.mediaData,
-            selectedMedia,
-            player.mediaProperties.filter { it != null }.map { it?.duration ?: 0.milliseconds },
-        ) { info, mediaData, selectedMedia, duration ->
-            if (mediaData == null) {
-                null
-            } else {
-                SearchDanmakuRequest(
-                    info.subjectInfo,
-                    info.episodeInfo,
-                    info.episodeId,
-                    filename = mediaData.filenameOrNull ?: selectedMedia?.originalTitle,
-                    fileLength = when (mediaData) {
-                        is SeekableInputMediaData -> mediaData.fileLength()
-                        is UriMediaData -> null
-                    },
-                    videoDuration = duration,
-                    splitSeason = info.seriesInfo.splitSeason,
-                )
-            }
-        }.distinctUntilChanged()
-            .debounce {
-                if (it == null) {
-                    0.milliseconds // 立即清空
-                } else {
-                    1.seconds
-                }
-            }
-            .onEach {
-                logger.info { "New SearchDanmakuRequest: $it" }
-            },
-        backgroundScope,
-        danmakuRepository,
-        sharingStarted,
+        requestFlow = bundleFlow.map { info ->
+            if (info == null) return@map null
+            SearchDanmakuRequest(
+                info.subjectInfo,
+                info.episodeInfo,
+                info.episodeId,
+                splitSeason = info.seriesInfo.splitSeason,
+            )
+        },
+        flowScope = backgroundScope,
+        fetchUpdates = { request ->
+            danmakuRepository.fetchUpdates(
+                request.toFetchRequest(),
+                fileMatchRequest = {
+                    val media = player.mediaData.first { it != null }
+                    request.copy(
+                        filename = media?.filenameOrNull ?: selectedMedia.first()?.originalTitle,
+                        fileLength = (media as? SeekableInputMediaData)?.fileLength(),
+                        videoDuration = player.mediaProperties.first { it != null }?.duration ?: 0.milliseconds,
+                    ).toFetchRequest()
+                },
+            )
+        },
+        cacheManualResults = { subjectId, episodeId, results ->
+            danmakuRepository.cacheDanmakuIfNeeded(subjectId, episodeId, results, isAutomatic = false)
+        },
+        sharingStarted = sharingStarted,
     )
 
     private val config = MutableStateFlow(persistentMapOf<DanmakuServiceId, DanmakuOriginConfig>())
@@ -241,8 +226,8 @@ class EpisodeDanmakuLoader(
         return result
     }
 
-    fun overrideResults(provider: DanmakuProviderId, result: List<DanmakuFetchResult>) {
-        danmakuLoader.overrideResults(provider, result)
+    fun overrideResults(subjectId: Int, episodeId: Int, provider: DanmakuProviderId, result: List<DanmakuFetchResult>) {
+        danmakuLoader.overrideResults(subjectId, episodeId, provider, result)
     }
 
     /**
@@ -276,9 +261,6 @@ class EpisodeDanmakuLoader(
         } ?: emptyList()
     }.shareIn(flowScope, started = SharingStarted.WhileSubscribed(5000), replay = 1)
 
-    private companion object {
-        private val logger = logger<EpisodeDanmakuLoader>()
-    }
 }
 
 /**
