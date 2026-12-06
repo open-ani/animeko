@@ -25,6 +25,8 @@ class DanmakuFetchResult(
     val providerId: DanmakuProviderId,
     val matchInfo: DanmakuMatchInfo,
     val list: List<DanmakuInfo>,
+    /** 服务端已完成过滤的弹弹play 剧集 ID。确认没有弹幕的池也带有此 ID。 */
+    val filteredDandanplayEpisodeId: Long? = null,
 ) {
     companion object {
         @JvmStatic

@@ -46,6 +46,9 @@ import me.him188.ani.app.data.models.subject.SubjectSeriesInfo
 import me.him188.ani.app.data.models.subject.TestSubjectCollections
 import me.him188.ani.app.data.persistent.database.dao.DanmakuDao
 import me.him188.ani.app.data.persistent.database.dao.DanmakuEntity
+import me.him188.ani.app.data.persistent.database.dao.FilteredDanmakuItemEntity
+import me.him188.ani.app.data.persistent.database.dao.FilteredDanmakuPool
+import me.him188.ani.app.data.persistent.database.dao.FilteredDanmakuPoolEntity
 import me.him188.ani.app.data.repository.user.Settings
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.domain.episode.GetSubjectEpisodeInfoBundleFlowUseCase
@@ -317,12 +320,28 @@ class DanmakuCacheTest {
 
         override suspend fun upsertAll(danmaku: List<DanmakuEntity>) {
             upsertCalls += danmaku
-            entries = danmaku
+            entries = entries.filterNot { old -> danmaku.any { it.id == old.id } } + danmaku
         }
 
-        override suspend fun deleteBySubject(subjectId: Int) = Unit
-        override suspend fun deleteBySubjectAndEpisode(subjectId: Int, episodeId: Int) {
-            entries = emptyList()
+        override suspend fun deleteSources(subjectId: Int, episodeId: Int, services: Set<DanmakuServiceId>) {
+            entries = entries.filterNot {
+                it.subjectId == subjectId && it.episodeId == episodeId && it.presentationServiceId in services
+            }
+        }
+
+        override suspend fun getAutomaticPool(subjectId: Int, episodeId: Int): FilteredDanmakuPool? = null
+        override suspend fun getPoolByDandanplayId(dandanplayEpisodeId: Long): FilteredDanmakuPool? = null
+        override suspend fun getAutomaticPoolId(subjectId: Int, episodeId: Int): Long? = null
+        override suspend fun clearAutomaticMapping(subjectId: Int, episodeId: Int) = error("Unexpected pool write")
+        override suspend fun replacePool(pool: FilteredDanmakuPoolEntity): Long = error("Unexpected pool write")
+        override suspend fun insertPoolItems(items: List<FilteredDanmakuItemEntity>) = error("Unexpected pool write")
+        override suspend fun deletePoolsBySubject(subjectId: Int) = Unit
+        override suspend fun deletePoolsByEpisode(subjectId: Int, episodeId: Int) = Unit
+        override suspend fun deleteOrdinaryBySubject(subjectId: Int) {
+            entries = entries.filterNot { it.subjectId == subjectId }
+        }
+        override suspend fun deleteOrdinaryByEpisode(subjectId: Int, episodeId: Int) {
+            entries = entries.filterNot { it.subjectId == subjectId && it.episodeId == episodeId }
         }
     }
 
