@@ -430,6 +430,61 @@ fun AbstractJPackageTask.restoreLinuxRuntimeExecutables() {
 }
 
 /**
+ * Makes the launcher itself depend on `libcef.so`, so CEF is mapped at process start.
+ *
+ * JCEF loads CEF only after the JVM has been running for a while, and a late `dlopen` of libcef can
+ * fail on distributions newer than the build machine for two independent reasons:
+ *
+ * - the static TLS surplus is a small, fixed budget, and by that point it may be too small for
+ *   libcef's initial-exec TLS (`cannot allocate memory in static TLS block`);
+ * - the mpv runtime (`libmpv -> libass -> libharfbuzz`) may have loaded the bundled GLib from
+ *   `lib/app/native` already, after which libcef's system `libgobject` cannot resolve symbols added
+ *   after GLib 2.80 (`g_string_copy`, `g_sort_array`, `g_variant_builder_init_static`).
+ *
+ * Both failures happen inside JCEF's asynchronous initialization and are reported nowhere, so the
+ * web engine simply never becomes available. A `DT_NEEDED` entry on the launcher puts libcef into
+ * the initial link map: its TLS is laid out at startup, and its dependencies bind to the system
+ * GLib before the bundled copy is loaded. Child processes are separate executables, so they are
+ * not affected.
+ */
+fun AbstractJPackageTask.linkLinuxLauncherToCef() {
+    if (getOsTriple() != "linux-x64") {
+        return
+    }
+
+    val appDir = destinationDir.get().asFile
+        .walk()
+        .firstOrNull { it.isDirectory && it.name == "app" && it.parentFile.name == "lib" }
+        ?: throw FileNotFoundException(
+            "app runtime directory doesn't exist after compose jpackage task.",
+        )
+    val launcher = appDir.parentFile.parentFile.resolve("bin").resolve("Ani")
+    check(launcher.isFile) { "launcher doesn't exist at $launcher." }
+
+    requirePatchelf()
+
+    // --add-needed appends unconditionally, and the task can run again on an existing output directory.
+    val alreadyLinked = runCommandOrNull("patchelf", "--print-needed", launcher.absolutePath)
+        .orEmpty()
+        .lineSequence()
+        .any { it.trim() == "libcef.so" }
+    if (alreadyLinked) {
+        return
+    }
+
+    checkNotNull(
+        runCommandOrNull(
+            "patchelf",
+            "--add-needed", "libcef.so",
+            "--set-rpath", "\$ORIGIN/../lib/runtime/lib",
+            launcher.absolutePath,
+        ),
+    ) { "patchelf failed to make the launcher depend on libcef.so." }
+
+    logger.lifecycle("Launcher now depends on libcef.so for startup CEF loading.")
+}
+
+/**
  * Whether [file] is an ELF program rather than a shared library. Only programs carry `PT_INTERP`.
  */
 private fun isElfProgram(file: File): Boolean {
