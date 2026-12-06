@@ -360,6 +360,7 @@ afterEvaluate {
             reconstructLinuxSolink()
             isolateLinuxBundledLibraries()
             restoreLinuxRuntimeExecutables()
+            linkLinuxLauncherToCef()
             // 上面的步骤会重打包 jar.
             normalizeJarsForReproducibility()
             // zip 发布包不保存符号链接, 签名之前把它们换成普通文件.
