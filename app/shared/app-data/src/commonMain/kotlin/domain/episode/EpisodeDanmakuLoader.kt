@@ -37,6 +37,7 @@ import me.him188.ani.app.domain.danmaku.toFetchRequest
 import me.him188.ani.app.domain.media.player.data.filenameOrNull
 import me.him188.ani.app.domain.settings.GetDanmakuRegexFilterListFlowUseCase
 import me.him188.ani.danmaku.api.DanmakuCollection
+import me.him188.ani.danmaku.api.DanmakuTimeline
 import me.him188.ani.danmaku.api.DanmakuEvent
 import me.him188.ani.danmaku.api.DanmakuInfo
 import me.him188.ani.danmaku.api.DanmakuServiceId
@@ -178,9 +179,11 @@ class EpisodeDanmakuLoader(
         config: Map<DanmakuServiceId, DanmakuOriginConfig>,
         textConversion: DanmakuTextConversionSettings,
     ): DanmakuCollection {
-        return TimeBasedDanmakuSession.create(
-            danmakuListFlow.map {
-                it?.flatMap { result ->
+        return TimeBasedDanmakuSession.createWithUpdates(
+            danmakuListFlow.map { snapshot ->
+                val results = snapshot.orEmpty()
+                val dandanplay = results.filter { it.providerId == DanmakuProviderId.Dandanplay }
+                val items = results.flatMap { result ->
                     val config = config[result.matchInfo.serviceId] ?: DanmakuOriginConfig.Default
 
                     if (!config.enabled) {
@@ -204,7 +207,12 @@ class EpisodeDanmakuLoader(
                                 textConversion,
                             )
                         }
-                } ?: emptyList()
+                }
+                DanmakuTimeline(
+                    items, sourceRevision = dandanplay.firstOrNull()?.matchInfo,
+                    continuesFrom = dandanplay.firstOrNull()?.continuesFrom,
+                    services = dandanplay.mapTo(mutableSetOf()) { it.matchInfo.serviceId },
+                )
             },
         )
     }

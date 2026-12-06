@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
+import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.utils.coroutines.runCatchingCancellable
 
 /**
@@ -49,12 +50,21 @@ internal fun dandanplayPoolUpdates(
                 pool.onJoin { false }
                 fallback.onJoin { true }
             }
-            if (fallbackFirst) fallback.await().getOrNull()?.let { emit(it) }
+            val provisional = if (fallbackFirst) fallback.await().getOrNull() else null
+            if (provisional != null) emit(provisional)
 
             val fresh = pool.await()
             if (fresh != null) {
                 fallback.cancel()
-                emit(fresh)
+                val direct = provisional?.takeIf { groups -> groups.any { it.list.isNotEmpty() } }?.firstOrNull()
+                    ?.takeIf { it.providerId == DanmakuProviderId.Dandanplay }
+                if (direct == null) {
+                    emit(fresh)
+                } else {
+                    emit(fresh.map {
+                        DanmakuFetchResult(it.providerId, it.matchInfo, it.list, it.filteredDandanplayEpisodeId, direct.matchInfo)
+                    })
+                }
             } else {
                 val result = fallback.await().getOrThrow()
                 if (!fallbackFirst && result != null) emit(result)

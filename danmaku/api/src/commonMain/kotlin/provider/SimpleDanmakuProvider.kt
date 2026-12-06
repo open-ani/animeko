@@ -27,6 +27,8 @@ class DanmakuFetchResult(
     val list: List<DanmakuInfo>,
     /** 服务端已完成过滤的弹弹play 剧集 ID。确认没有弹幕的池也带有此 ID。 */
     val filteredDandanplayEpisodeId: Long? = null,
+    /** 此快照接替同一次加载中已发布的直连分组, 其在屏弹幕可继续播放. */
+    val continuesFrom: DanmakuMatchInfo? = null,
 ) {
     companion object {
         @JvmStatic

@@ -20,6 +20,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import me.him188.ani.danmaku.api.DanmakuContent
+import me.him188.ani.danmaku.api.DanmakuInfo
+import me.him188.ani.danmaku.api.DanmakuLocation
 import me.him188.ani.danmaku.api.DanmakuServiceId
 import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
 import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
@@ -33,8 +36,11 @@ class DandanplayPoolUpdatesTest {
 
     private fun snapshot(provider: DanmakuProviderId, filteredEpisodeId: Long?) = listOf(
         DanmakuFetchResult(
-            provider, DanmakuMatchInfo(DanmakuServiceId.Dandanplay, 0, DanmakuMatchMethod.ExactId(1, 1)),
-            emptyList(), filteredEpisodeId,
+            provider, DanmakuMatchInfo(DanmakuServiceId.Dandanplay, if (filteredEpisodeId == null) 1 else 0, DanmakuMatchMethod.ExactId(1, 1)),
+            if (filteredEpisodeId == null) listOf(
+                DanmakuInfo("direct", DanmakuServiceId.Dandanplay, "", DanmakuContent(0, 0, "direct", DanmakuLocation.NORMAL))
+            ) else emptyList(),
+            filteredEpisodeId,
         ),
     )
 
@@ -75,7 +81,8 @@ class DandanplayPoolUpdatesTest {
         val values = dandanplayPoolUpdates(
             { delay(1500); null }, { delay(4000); ready }, { direct },
         ).onEach { times += testScheduler.currentTime }.toList()
-        assertEquals(listOf(direct, ready), values)
+        assertEquals(listOf(direct.single().matchInfo, ready.single().matchInfo), values.map { it.single().matchInfo })
+        assertEquals(direct.single().matchInfo, values.last().single().continuesFrom)
         assertEquals(listOf(2000L, 4000L), times)
     }
 
