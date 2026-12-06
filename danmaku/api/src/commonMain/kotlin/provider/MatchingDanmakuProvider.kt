@@ -9,6 +9,9 @@
 
 package me.him188.ani.danmaku.api.provider
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+
 /**
  * 通过请求, 查询出一些结果, 可能需要手动选择的 [DanmakuProvider].
  */
@@ -21,6 +24,12 @@ interface MatchingDanmakuProvider : DanmakuProvider {
         subject: DanmakuSubject,
         episode: DanmakuEpisode,
     ): List<DanmakuFetchResult>
+
+    /** 每次发射所选剧集在此来源下的完整快照. */
+    fun fetchDanmakuListUpdates(
+        subject: DanmakuSubject,
+        episode: DanmakuEpisode,
+    ): Flow<List<DanmakuFetchResult>> = flow { emit(fetchDanmakuList(subject, episode)) }
 }
 
 data class DanmakuSubject(

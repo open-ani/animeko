@@ -20,12 +20,17 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import me.him188.ani.danmaku.api.DanmakuContent
@@ -34,7 +39,10 @@ import me.him188.ani.danmaku.api.DanmakuLocation
 import me.him188.ani.danmaku.api.DanmakuServiceId
 import me.him188.ani.danmaku.api.provider.DanmakuEpisode
 import me.him188.ani.danmaku.api.provider.DanmakuFetchRequest
+import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
+import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
 import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
+import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.danmaku.api.provider.DanmakuSplitSeasonMatcher
 import me.him188.ani.danmaku.api.provider.DanmakuSubject
 import me.him188.ani.danmaku.dandanplay.data.DandanplayMatchVideoResponse
@@ -622,7 +630,7 @@ class DandanplayDanmakuProviderTest {
             "123",
             DanmakuContent(0, 0xFFFFFF, "hello", DanmakuLocation.NORMAL),
         )
-        val pool = FakePool(DandanplayPoolResult.Ready(listOf(item)))
+        val pool = FakePool(DandanplayPoolResult.Ready(99, listOf(item)))
         val provider = createProvider(pool) { error("must not request direct") }
         val results = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
         assertEquals(
@@ -631,12 +639,13 @@ class DandanplayDanmakuProviderTest {
         )
         assertEquals(listOf(item), results.first { it.matchInfo.serviceId == DanmakuServiceId.Baha }.list.toList())
         assertIs<DanmakuMatchMethod.ExactId>(results.first().matchInfo.method)
+        assertEquals(setOf(99L), results.map { it.filteredDandanplayEpisodeId }.toSet())
     }
 
     @Test
     fun `empty server ready does not fall back`() = runTest {
         val provider =
-            createProvider(FakePool(DandanplayPoolResult.Ready(emptyList()))) { error("must not request direct") }
+            createProvider(FakePool(DandanplayPoolResult.Ready(99, emptyList()))) { error("must not request direct") }
         val result = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode")).single()
         assertEquals(0, result.list.size)
         assertEquals(0, result.matchInfo.count)
@@ -645,7 +654,7 @@ class DandanplayDanmakuProviderTest {
 
     @Test
     fun `unmatched uses client mapping then server pool`() = runTest {
-        val pool = FakePool(DandanplayPoolResult.Unmatched, DandanplayPoolResult.Ready(emptyList()))
+        val pool = FakePool(DandanplayPoolResult.Unmatched, DandanplayPoolResult.Ready(99, emptyList()))
         val paths = mutableListOf<String>()
         val provider = createProvider(pool) { path ->
             paths += path
@@ -677,7 +686,7 @@ class DandanplayDanmakuProviderTest {
     fun `manual choice uses pool and falls back if unavailable`() = runTest {
         val subject = DanmakuSubject("1", "name")
         val episode = DanmakuEpisode("99", "episode")
-        val ready = FakePool(null, DandanplayPoolResult.Ready(emptyList()))
+        val ready = FakePool(null, DandanplayPoolResult.Ready(99, emptyList()))
         createProvider(ready) { error("must not request direct") }.fetchDanmakuList(subject, episode)
         assertEquals(listOf(99L), ready.byIdCalls)
         var calls = 0
@@ -686,12 +695,89 @@ class DandanplayDanmakuProviderTest {
         assertEquals(1, calls)
     }
 
+    @Test
+    fun `direct fallback uses server episode id while the pool is pending`() = runTest {
+        val paths = mutableListOf<String>()
+        val directStarted = CompletableDeferred<Unit>()
+        val pool = object : DandanplayPoolSource {
+            override suspend fun byEpisode(bangumiEpisodeId: Int, onEpisodeMatched: (Long) -> Unit): DandanplayPoolResult? {
+                onEpisodeMatched(99)
+                directStarted.await()
+                return null
+            }
+
+            override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): Nothing = error("Unexpected pool lookup")
+        }
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            paths += path
+            directStarted.complete(Unit)
+            respondJson("""{"count":0,"comments":[]}""")
+        }
+        val results = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
+        assertEquals(listOf("/api/v2/comment/99"), paths)
+        assertIs<DanmakuMatchMethod.ExactId>(results.single().matchInfo.method)
+    }
+
+    @Test
+    fun `unmatched and timed direct fallback share episode lookup`() = runTest {
+        val directStarted = CompletableDeferred<Unit>()
+        val pool = object : DandanplayPoolSource {
+            override suspend fun byEpisode(bangumiEpisodeId: Int, onEpisodeMatched: (Long) -> Unit) = DandanplayPoolResult.Unmatched
+            override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): DandanplayPoolResult {
+                directStarted.await()
+                return DandanplayPoolResult.Ready(dandanplayEpisodeId, emptyList())
+            }
+        }
+        val paths = mutableListOf<String>()
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            paths += path
+            when (path) {
+                "/api/v2/bangumi/bgmtv/1" -> respondJson("""{"success":true,"errorCode":0,"bangumi":{"type":"tvseries","animeTitle":"name","episodes":[{"episodeId":99,"episodeTitle":"episode","episodeNumber":"1","lastWatched":null,"airDate":null}]}}""")
+                "/api/v2/comment/99" -> {
+                    directStarted.complete(Unit)
+                    respondJson("""{"count":0,"comments":[]}""")
+                }
+                else -> error(path)
+            }
+        }
+        val snapshots = provider.fetchAutomaticUpdates(request(1, "name", EpisodeSort(1), "episode"),
+            fileMatchRequest = { error("File matching is unnecessary after exact episode match") },
+        ).toList()
+        assertEquals(99L, snapshots.last().single().filteredDandanplayEpisodeId)
+        assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/99"), paths)
+    }
+
+    @Test
+    fun `manual selection prefers filtered cache for selected id on pool failure`() = runTest {
+        val cached = listOf(
+            DanmakuFetchResult(
+                DanmakuProviderId.Local, DanmakuMatchInfo(DanmakuServiceId.Dandanplay, 0, DanmakuMatchMethod.Exact("name", "ep")),
+                emptyList(), 99,
+            ),
+        )
+        val pool = FakePool(null)
+        val cachedIds = mutableListOf<Long>()
+        var directRequests = 0
+        val provider = createProvider(pool, getFilteredCacheById = { id ->
+            cachedIds += id
+            cached
+        }) {
+            directRequests++
+            respondJson("""{"count":0,"comments":[]}""")
+        }
+        val updates = provider.fetchDanmakuListUpdates(DanmakuSubject("1", "name"), DanmakuEpisode("99", "ep")).toList()
+        assertEquals(listOf(cached), updates)
+        assertEquals(listOf(99L), pool.byIdCalls)
+        assertEquals(listOf(99L), cachedIds)
+        assertEquals(0, directRequests)
+    }
+
     private class FakePool(
         val automatic: DandanplayPoolResult?,
         val byId: DandanplayPoolResult? = null,
     ) : DandanplayPoolSource {
         val byIdCalls = mutableListOf<Long>()
-        override suspend fun byEpisode(bangumiEpisodeId: Int) = automatic
+        override suspend fun byEpisode(bangumiEpisodeId: Int, onEpisodeMatched: (Long) -> Unit) = automatic
         override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): DandanplayPoolResult? {
             byIdCalls += dandanplayEpisodeId
             return byId
@@ -700,6 +786,8 @@ class DandanplayDanmakuProviderTest {
 
     private fun createProvider(
         poolSource: DandanplayPoolSource? = null,
+        dispatcher: CoroutineContext = Dispatchers.Default,
+        getFilteredCacheById: suspend (Long) -> List<DanmakuFetchResult>? = { null },
         handler: MockRequestHandleScope.(path: String) -> HttpResponseData,
     ): DandanplayDanmakuProvider {
         val engine = MockEngine { request ->
@@ -716,6 +804,8 @@ class DandanplayDanmakuProviderTest {
             dandanplayAppSecret = "app-secret",
             client = client.asScopedHttpClient(),
             poolSource = poolSource,
+            defaultDispatcher = dispatcher,
+            getFilteredCacheById = getFilteredCacheById,
         )
     }
 

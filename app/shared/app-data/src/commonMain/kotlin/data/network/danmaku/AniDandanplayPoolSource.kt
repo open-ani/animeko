@@ -22,15 +22,21 @@ import me.him188.ani.utils.ktor.ApiInvoker
 import me.him188.ani.utils.logging.thisLogger
 import me.him188.ani.utils.logging.warn
 
-/** 开关每次请求时读取. 包含请求及退避的总时限为 15 秒, 失败或超时交给客户端直连. */
+/** 开关每次请求时读取. 每次查池的请求和退避共用 30 秒时限. */
 class AniDandanplayPoolSource(
     private val api: ApiInvoker<DanmakuAniApi>,
     private val isEnabled: () -> Boolean,
 ) : DandanplayPoolSource {
     private val logger = thisLogger()
+    override val enabled: Boolean get() = isEnabled()
 
-    override suspend fun byEpisode(bangumiEpisodeId: Int): DandanplayPoolResult? = fetch {
-        api { getDandanplayDanmaku(bangumiEpisodeId.toLong()).body() }
+    override suspend fun byEpisode(
+        bangumiEpisodeId: Int,
+        onEpisodeMatched: (Long) -> Unit,
+    ): DandanplayPoolResult? = fetch {
+        val pool = api { getDandanplayDanmaku(bangumiEpisodeId.toLong()).body() }
+        pool.dandanplayEpisodeId?.takeIf { it > 0 }?.let(onEpisodeMatched)
+        pool
     }
 
     override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): DandanplayPoolResult? =
@@ -44,10 +50,10 @@ class AniDandanplayPoolSource(
     ): DandanplayPoolResult? {
         if (!isEnabled()) return null
         return try {
-            withTimeoutOrNull(15.seconds) {
+            withTimeoutOrNull(30.seconds) {
                 var pool = request()
                 while (pool.status == AniDanmakuPoolStatus.PENDING) {
-                    delay((pool.retryAfterSeconds ?: 5).coerceIn(1, 15).seconds)
+                    delay((pool.retryAfterSeconds ?: 5).coerceAtLeast(1).seconds)
                     pool = request()
                 }
                 when (pool.status) {
@@ -55,11 +61,7 @@ class AniDandanplayPoolSource(
                         val episodeId = pool.dandanplayEpisodeId ?: requestedEpisodeId
                         // 弹弹play的条目ID只在一集内唯一, 无剧集ID时不能安全缓存.
                         if (episodeId == null) null else DandanplayPoolResult.Ready(
-                            pool.items.map {
-                                it.toDanmakuInfo(
-                                    episodeId,
-                                )
-                            },
+                            episodeId, pool.items.map { it.toDanmakuInfo(episodeId) },
                         )
                     }
 
@@ -70,7 +72,7 @@ class AniDandanplayPoolSource(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.warn(e) { "Server danmaku pool unavailable, using direct connection" }
+            logger.warn(e) { "Server danmaku pool unavailable" }
             null
         }
     }

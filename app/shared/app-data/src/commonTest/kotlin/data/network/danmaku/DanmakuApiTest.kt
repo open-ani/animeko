@@ -179,6 +179,27 @@ class DanmakuApiTest {
     }
 
     @Test
+    fun `matched episode is available during pending and unavailable responses`() = runTest {
+        for (status in listOf("PENDING", "UNAVAILABLE")) {
+            val reported = mutableListOf<Long>()
+            var calls = 0
+            val source = AniDandanplayPoolSource(
+                api {
+                    calls++
+                    if (calls > 1) {
+                        assertEquals(listOf(99L), reported)
+                        HttpStatusCode.TooManyRequests to ""
+                    } else {
+                        HttpStatusCode.OK to """{"status":"$status","dandanplayEpisodeId":99,"items":[]}"""
+                    }
+                }, { true },
+            )
+            assertNull(source.byEpisode(1) { reported.add(it) })
+            assertEquals(listOf(99L), reported)
+        }
+    }
+
+    @Test
     fun `pending and slow requests respect total deadline`() = runTest {
         val pending = AniDandanplayPoolSource(
             api {
@@ -187,10 +208,10 @@ class DanmakuApiTest {
             { true },
         )
         assertNull(pending.byEpisode(1))
-        assertEquals(15000, testScheduler.currentTime)
+        assertEquals(30000, testScheduler.currentTime)
         val slow = AniDandanplayPoolSource(api { delay(60000); error("timeout") }, { true })
         assertNull(slow.byEpisode(1))
-        assertEquals(30000, testScheduler.currentTime)
+        assertEquals(60000, testScheduler.currentTime)
     }
 
     @Test
