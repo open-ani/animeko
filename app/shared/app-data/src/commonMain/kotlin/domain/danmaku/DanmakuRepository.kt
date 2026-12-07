@@ -99,7 +99,7 @@ class DanmakuRepository(
     /** 每次发出一个来源的快照。本地读取与两个后端请求可以独立完成。 */
     internal fun fetchUpdates(
         request: DanmakuFetchRequest,
-        fileMatchRequest: suspend () -> DanmakuFetchRequest = { request },
+        fileMatchRequests: Flow<DanmakuFetchRequest> = flowOf(request),
         cacheAllowed: suspend () -> Boolean = { shouldCache(request.subjectId, request.episodeId) },
     ): Flow<List<DanmakuFetchResult>> = channelFlow {
         val local = async {
@@ -117,7 +117,7 @@ class DanmakuRepository(
             filteredCache = {
                 local.await().filter { it.filteredDandanplayEpisodeId != null }.takeIf { it.isNotEmpty() }
             },
-            fileMatchRequest = fileMatchRequest,
+            fileMatchRequests = fileMatchRequests,
         ).catch { error ->
             if (error is CancellationException) throw error
             logger.error(error) { "Failed to fetch Dandanplay danmaku" }

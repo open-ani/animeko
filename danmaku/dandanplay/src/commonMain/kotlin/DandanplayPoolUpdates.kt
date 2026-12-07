@@ -28,11 +28,12 @@ import me.him188.ani.utils.coroutines.runCatchingCancellable
 internal fun dandanplayPoolUpdates(
     filteredCache: suspend () -> List<DanmakuFetchResult>?,
     fetchPool: suspend () -> List<DanmakuFetchResult>?,
+    awaitDirectDeadline: suspend () -> Unit = { delay(2.seconds) },
     fetchDirect: suspend () -> List<DanmakuFetchResult>,
 ): Flow<List<DanmakuFetchResult>> = flow {
     coroutineScope {
         val pool = async { runCatchingCancellable { fetchPool() }.getOrNull() }
-        val deadline = launch { delay(2.seconds) }
+        val deadline = launch { awaitDirectDeadline() }
         try {
             val fallback = async {
                 runCatchingCancellable {

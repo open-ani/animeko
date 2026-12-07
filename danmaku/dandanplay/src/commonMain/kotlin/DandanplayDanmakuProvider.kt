@@ -11,15 +11,23 @@ package me.him188.ani.danmaku.dandanplay
 
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import me.him188.ani.danmaku.api.DanmakuInfo
@@ -40,6 +48,7 @@ import me.him188.ani.danmaku.dandanplay.data.SearchEpisodesAnime
 import me.him188.ani.danmaku.dandanplay.data.toDanmakuOrNull
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.seasonMonth
+import me.him188.ani.utils.coroutines.runCatchingCancellable
 import me.him188.ani.utils.ktor.ScopedHttpClient
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
@@ -67,31 +76,87 @@ class DandanplayDanmakuProvider(
     fun fetchAutomaticUpdates(
         request: DanmakuFetchRequest,
         filteredCache: suspend () -> List<DanmakuFetchResult>? = { null },
-        fileMatchRequest: suspend () -> DanmakuFetchRequest = { request },
-    ): Flow<List<DanmakuFetchResult>> = flow {
-        val source = poolSource
-        if (source == null || !source.enabled) {
-            emit(fetchDirect(matchEpisode(request, fileMatchRequest)))
-            return@flow
+        fileMatchRequests: Flow<DanmakuFetchRequest> = flowOf(request),
+    ): Flow<List<DanmakuFetchResult>> = channelFlow {
+        val source = poolSource?.takeIf { it.enabled }
+        val exact = DanmakuMatchMethod.ExactId(request.subjectId, request.episodeId)
+        val serverMatch = MutableStateFlow<EpisodeMatch?>(null)
+        val primaryPool = async {
+            runCatchingCancellable {
+                source?.byEpisode(request.episodeId) { serverMatch.value = EpisodeMatch(it, exact) }
+            }.getOrNull()
         }
-        supervisorScope {
-            // 服务端匹配不到和直连兜底可能同时需要弹弹play剧集 ID, 共用一次匹配.
-            val match = async(start = CoroutineStart.LAZY) { matchEpisode(request, fileMatchRequest) }
-            val exact = DanmakuMatchMethod.ExactId(request.subjectId, request.episodeId)
-            val serverMatch = MutableStateFlow<EpisodeMatch?>(null)
+        val titleMatcher = DanmakuMatchers.mostRelevant(
+            request.subjectPrimaryName,
+            "第${(request.episodeEp ?: request.episodeSort).toString().removePrefix("0")}话 ${request.episodeName}",
+        )
+        val byTitle = async(start = CoroutineStart.LAZY) { runCatchingCancellable { matchEpisode(request, titleMatcher) } }
+        val directDeadline = launch { delay(2.seconds) }
+        val changes = Channel<DanmakuFetchRequest>(Channel.CONFLATED)
+        val firstFile = CompletableDeferred<DanmakuFetchRequest>()
+        // 只有标题等匹配均失败时才订阅播放器。第一份文件信息供已在等待的匹配使用。
+        val observeFiles = launch(start = CoroutineStart.LAZY) {
             try {
-                emitAll(dandanplayPoolUpdates(filteredCache, fetchPool = {
-                    val pool = source.byEpisode(request.episodeId) { serverMatch.value = EpisodeMatch(it, exact) }
-                    when (pool) {
-                        is DandanplayPoolResult.Ready -> pool.toResults(exact)
-
-                        DandanplayPoolResult.Unmatched -> match.await()?.let { source.fetchMatchedPool(it) }
-                        null -> null
-                    }
-                }, fetchDirect = { fetchDirect(serverMatch.value ?: match.await()) }))
+                fileMatchRequests.collect { file -> if (!firstFile.complete(file)) changes.send(file) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(e) { "Could not read video file information" }
             } finally {
-                match.cancel()
+                firstFile.complete(request)
+                changes.close()
             }
+        }
+        try {
+            flow {
+                emit(null)
+                for (file in changes) emit(file)
+            }.collectLatest { file ->
+                supervisorScope {
+                    val match = async(start = CoroutineStart.LAZY) {
+                        byTitle.await().getOrThrow() ?: run {
+                            observeFiles.start()
+                            val media = file ?: firstFile.await()
+                            runCatchingCancellable { matchFile(media, titleMatcher) }
+                                .onFailure { logger.warn(it) { "Failed to match danmaku by file" } }.getOrNull()
+                        }
+                    }
+                    try {
+                        if (source == null) {
+                            send(fetchDirect(match.await()))
+                        } else {
+                            dandanplayPoolUpdates(filteredCache, fetchPool = {
+                                when (val pool = primaryPool.await()) {
+                                    is DandanplayPoolResult.Ready -> pool.toResults(exact)
+                                    DandanplayPoolResult.Unmatched -> match.await()?.let { source.fetchMatchedPool(it) }
+                                    null -> null
+                                }
+                            }, awaitDirectDeadline = { directDeadline.join() }, fetchDirect = {
+                                fetchDirect(serverMatch.value ?: match.await())
+                            }).collect { send(it) }
+                        }
+                        // 按集或标题确定的匹配与所选文件无关。
+                        if (!firstFile.isCompleted || primaryPool.await() is DandanplayPoolResult.Ready ||
+                            serverMatch.value != null
+                        ) {
+                            observeFiles.cancel()
+                            changes.close()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (!firstFile.isCompleted) throw e
+                        logger.warn(e) { "Could not fetch danmaku for the selected file" }
+                        send(listOf(DanmakuFetchResult.noMatch(providerId, mainServiceId)))
+                    } finally {
+                        match.cancel()
+                    }
+                }
+            }
+        } finally {
+            directDeadline.cancel()
+            observeFiles.cancel()
+            byTitle.cancel()
         }
     }.flowOn(defaultDispatcher)
 
@@ -130,7 +195,7 @@ class DandanplayDanmakuProvider(
 
     private suspend fun matchEpisode(
         request: DanmakuFetchRequest,
-        fileMatchRequest: suspend () -> DanmakuFetchRequest,
+        matcher: DanmakuMatcher,
     ): EpisodeMatch? {
         // 获取剧集流程:
         //
@@ -148,13 +213,6 @@ class DandanplayDanmakuProvider(
         // 4. 用剧集名字模糊匹配
         //
         // 拆分季的后半不用 2-4, 按季内序号匹配, 见 [tryMatchSplitSeasonEpisodes].
-
-        val prefixedExpectedEpisodeName =
-            "第${(request.episodeEp ?: request.episodeSort).toString().removePrefix("0")}话 " + request.episodeName
-        val matcher = DanmakuMatchers.mostRelevant(
-            request.subjectPrimaryName,
-            prefixedExpectedEpisodeName,
-        )
 
         val bgmtvEpisodes = getEpisodesByBgmtvSubjectIdOrNull(request.subjectId, request.subjectPrimaryName)
         tryMatchEpisodes(request, bgmtvEpisodes, matcher, mappedToSelf = true)?.let { return it }
@@ -179,9 +237,10 @@ class DandanplayDanmakuProvider(
                 }.getOrNull()
         tryMatchEpisodes(request, episodes, matcher)?.let { return it }
 
-        // 都不行, 那就用最不准的方法
+        return null
+    }
 
-        val media = fileMatchRequest()
+    private suspend fun matchFile(media: DanmakuFetchRequest, matcher: DanmakuMatcher): EpisodeMatch? {
         media.filename?.let { filename ->
             val resp = dandanplayClient.matchVideo(
                 filename = filename,
@@ -199,7 +258,7 @@ class DandanplayDanmakuProvider(
             val matches = resp.matches.orEmpty()
             val match = if (resp.isMatched) {
                 matches.firstOrNull() ?: return null
-            } else if (request.splitSeason != null) {
+            } else if (media.splitSeason != null) {
                 // 拆分季的后半按集名模糊匹配会选到合并番剧上前半的同号集
                 return null
             } else {

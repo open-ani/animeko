@@ -191,6 +191,26 @@ class DanmakuLoaderTest {
         }
     }
 
+    @Test
+    fun `unmatched new file clears the previous file result and retains Ani`() = runTest {
+        val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
+        val loader = createLoader(MutableSharedFlow(), remote)
+        loader.fetchResultFlow.test {
+            awaitItem()
+            remote.emit(listOf(remoteResult()))
+            awaitResultIds(listOf("remote"))
+            remote.emit(listOf(DanmakuFetchResult(
+                DanmakuProviderId.Dandanplay,
+                DanmakuMatchInfo(DanmakuServiceId.Dandanplay, 1, DanmakuMatchMethod.Fuzzy("release A", "episode")),
+                listOf(danmakuInfo("file A", DanmakuServiceId.Dandanplay)),
+            )))
+            awaitResultIds(listOf("remote", "file A"))
+            remote.emit(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Dandanplay, DanmakuServiceId.Dandanplay)))
+            awaitResultIds(listOf("remote"))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private fun TestScope.createLoader(
         localResults: Flow<List<DanmakuFetchResult>>,
         remoteResults: Flow<List<DanmakuFetchResult>>,

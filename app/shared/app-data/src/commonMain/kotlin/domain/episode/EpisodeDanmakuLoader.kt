@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -95,14 +97,13 @@ class EpisodeDanmakuLoader(
         fetchUpdates = { request ->
             danmakuRepository.fetchUpdates(
                 request.toFetchRequest(),
-                fileMatchRequest = {
-                    val media = player.mediaData.first { it != null }
-                    request.copy(
-                        filename = media?.filenameOrNull ?: selectedMedia.first()?.originalTitle,
+                fileMatchRequests = combine(player.mediaData, selectedMedia, player.mediaProperties) { media, selected, props ->
+                    if (media == null || props == null) null else request.copy(
+                        filename = media.filenameOrNull ?: selected?.originalTitle,
                         fileLength = (media as? SeekableInputMediaData)?.fileLength(),
-                        videoDuration = player.mediaProperties.first { it != null }?.duration ?: 0.milliseconds,
-                    ).toFetchRequest()
-                },
+                        videoDuration = props.duration ?: 0.milliseconds,
+                    )
+                }.filterNotNull().distinctUntilChanged().map { it.toFetchRequest() },
             )
         },
         cacheManualResults = { subjectId, episodeId, results ->

@@ -84,7 +84,9 @@ class DanmakuLoaderImpl internal constructor(
                         val current = sources[provider]
                         val isLocal = results.first().providerId == DanmakuProviderId.Local
                         if (current != null && current.any { it.isMatch }) {
-                            if (results.none { it.isMatch }) continue
+                            // 文件匹配只对所选视频有效。切换到无匹配的文件时清除上一个文件的弹幕。
+                            val wasFileMatch = current.first().matchInfo.method is DanmakuMatchMethod.Fuzzy
+                            if (results.none { it.isMatch } && !wasFileMatch) continue
                             if (isLocal && current.first().providerId != DanmakuProviderId.Local) continue
                         }
                         sources[provider] = results
