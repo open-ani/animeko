@@ -10,6 +10,7 @@
 package me.him188.ani.app.data.network.danmaku
 
 import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.uuid.Uuid
@@ -69,8 +70,8 @@ class AniDanmakuSender(
                     ).body().toDanmakuInfo()
                 }
             } catch (e: ClientRequestException) {
-                // 仅接口不存在时兼容 v1. 内容拒绝、限流和不确定的网络结果不能重发.
-                if (e.response.status != HttpStatusCode.NotFound) throw e
+                // 旧服务端缺少 v2 路由时返回空的 404；剧集不存在时响应体包含错误原因。
+                if (e.response.status != HttpStatusCode.NotFound || e.response.bodyAsText().isNotBlank()) throw e
                 aniDanmakuApi {
                     postDanmaku(
                         episodeId.toString(),

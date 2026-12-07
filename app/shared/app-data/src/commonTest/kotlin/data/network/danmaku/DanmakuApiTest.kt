@@ -90,6 +90,18 @@ class DanmakuApiTest {
     }
 
     @Test
+    fun `sending to a missing episode does not retry the post on v1`() = runTest {
+        val paths = mutableListOf<String>()
+        val sender = AniDanmakuSender(api {
+            paths += it.url.encodedPath
+            HttpStatusCode.NotFound to "Episode not found"
+        })
+
+        assertFailsWith<RequestFailedException> { sender.send(1, content) }
+        assertEquals(listOf("/v2/danmaku/episodes/1/ani"), paths)
+    }
+
+    @Test
     fun `rejections map to typed errors without retry`() = runTest {
         for ((code, type) in listOf(
             400 to DanmakuRejectedException::class,
