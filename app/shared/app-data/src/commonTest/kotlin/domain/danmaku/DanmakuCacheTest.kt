@@ -18,6 +18,7 @@ import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -26,10 +27,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
@@ -63,6 +67,7 @@ import me.him188.ani.app.data.persistent.database.dao.FilteredDanmakuPool
 import me.him188.ani.app.data.persistent.database.dao.FilteredDanmakuPoolEntity
 import me.him188.ani.app.data.repository.user.Settings
 import me.him188.ani.app.data.repository.user.SettingsRepository
+import me.him188.ani.app.domain.episode.EpisodeDanmakuLoader
 import me.him188.ani.app.domain.episode.GetSubjectEpisodeInfoBundleFlowUseCase
 import me.him188.ani.app.domain.episode.SubjectEpisodeInfoBundle
 import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider
@@ -91,6 +96,7 @@ import me.him188.ani.datasources.api.PackedDate
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.utils.ktor.ApiInvoker
 import me.him188.ani.utils.ktor.asScopedHttpClient
+import org.openani.mediamp.test.TestMediampPlayer
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -183,6 +189,37 @@ class DanmakuCacheTest {
         repository.cacheDanmakuIfNeeded(SUBJECT_ID, EPISODE_ID, createFetchResults()).join()
 
         assertEquals(0, dao.upsertCalls.size)
+    }
+
+    @Test
+    fun `cached filtered sources can open manual matching while the pool is offline`() = runTest {
+        val dao = TestDanmakuDao().apply {
+            automaticPool = FilteredDanmakuPool(
+                FilteredDanmakuPoolEntity(SUBJECT_ID, EPISODE_ID, 42, isAutomatic = true, snapshotId = 1),
+                emptyList(),
+            )
+        }
+        val repository = createRepository(
+            DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE, true, UnifiedCollectionType.WISH, dao,
+            serverPoolEnabled = { true },
+        )
+        val player = TestMediampPlayer(StandardTestDispatcher(testScheduler))
+        try {
+            val loader = EpisodeDanmakuLoader(
+                player, flowOf(null), flowOf(createBundle(UnifiedCollectionType.WISH, SUBJECT_ID, EPISODE_ID)),
+                repository, { flowOf(emptyList()) }, backgroundScope,
+            )
+            val sources = loader.fetchResults.first { results ->
+                results.any { it.serviceId == DanmakuServiceId.Dandanplay } &&
+                        results.any { it.serviceId == DanmakuServiceId.Animeko }
+            }
+            val cached = sources.single { it.serviceId == DanmakuServiceId.Dandanplay }
+            assertEquals(0, cached.matchInfo.count)
+            assertEquals(DanmakuProviderId.Dandanplay, loader.getInteractiveDanmakuFetcherOrNull(cached.providerId)?.providerId)
+            assertNull(loader.getInteractiveDanmakuFetcherOrNull(sources.single { it.serviceId == DanmakuServiceId.Animeko }.providerId))
+        } finally {
+            player.close()
+        }
     }
 
     @Test
@@ -393,6 +430,7 @@ class DanmakuCacheTest {
     }
 
     private class TestDanmakuDao : DanmakuDao {
+        var automaticPool: FilteredDanmakuPool? = null
         val upsertCalls = mutableListOf<List<DanmakuEntity>>()
         var entries = emptyList<DanmakuEntity>()
 
@@ -413,7 +451,8 @@ class DanmakuCacheTest {
             }
         }
 
-        override suspend fun getAutomaticPool(subjectId: Int, episodeId: Int): FilteredDanmakuPool? = null
+        override suspend fun getAutomaticPool(subjectId: Int, episodeId: Int): FilteredDanmakuPool? =
+            automaticPool?.takeIf { it.pool.subjectId == subjectId && it.pool.episodeId == episodeId }
         override suspend fun getPoolByDandanplayId(dandanplayEpisodeId: Long): FilteredDanmakuPool? = null
         override suspend fun getAutomaticPoolId(subjectId: Int, episodeId: Int): Long? = null
         override suspend fun clearAutomaticMapping(subjectId: Int, episodeId: Int) = error("Unexpected pool write")

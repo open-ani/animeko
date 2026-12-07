@@ -135,7 +135,7 @@ class EpisodeDanmakuLoader(
     ) { results, configs ->
         results.orEmpty().map {
             DanmakuFetchResultWithConfig(
-                it.providerId,
+                it.sourceProvider,
                 it.matchInfo.serviceId,
                 it.matchInfo,
                 configs[it.matchInfo.serviceId] ?: DanmakuOriginConfig.Default,
