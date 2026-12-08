@@ -44,3 +44,4 @@ kls_database.db
 /app/ios/12.4.0
 /app/ios/xcb2.log
 /app/ios/xcodebuild.log
+android-device-test-reports-api36-x86_64-android-tv/logcat-api36-x86_64-android-tv.txt
