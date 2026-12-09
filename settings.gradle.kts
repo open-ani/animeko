@@ -16,6 +16,13 @@ pluginManagement {
     includeBuild("build-logic")
 
     repositories {
+        // GitHub 托管 runner 与大量项目共用出口 IP, Maven Central 会对它们限流 (HTTP 429), Gradle 把 429 视为解析失败.
+        // Gradle Plugin Portal 也会把自己没有的构件重定向到 Maven Central. 在这些机器上先查 Google Maven 和
+        // Maven Central 的 Google 镜像, 两者都没有的构件才按下面的顺序继续查找.
+        if (System.getenv("RUNNER_ENVIRONMENT") == "github-hosted") {
+            google()
+            maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         gradlePluginPortal()
         mavenCentral()
         google()
@@ -28,6 +35,11 @@ dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     @Suppress("UnstableApiUsage")
     repositories {
+        // GitHub 托管 runner 上先查 Google Maven 和 Maven Central 的 Google 镜像, 原因见 pluginManagement.
+        if (System.getenv("RUNNER_ENVIRONMENT") == "github-hosted") {
+            google()
+            maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         // mavenLocal 的位置不能动: 本地 mediamp / anitorrent 调试构建依赖它排在这里.
         mavenCentral()
         google()
