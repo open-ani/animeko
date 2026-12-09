@@ -597,6 +597,31 @@ class EpisodeVideoControllerTest {
     }
 
     @Test
+    fun `player stats overlay toggles with I key and shows current playback info`() = runAniComposeUiTest {
+        lateinit var playerState: TestMediampPlayer
+        setContent {
+            Player(GestureFamily.MOUSE, onPlayerStateCreated = { playerState = it })
+        }
+        waitForIdle()
+        runOnIdle {
+            assertEquals(MediaStatus.Ready, playerState.state.value.mediaStatus)
+            playerState.injectPosition(20_000L)
+        }
+        waitForIdle() // let the state machine process the injected position
+
+        // 这个格式的进度文本只出现在播放信息面板里
+        val statsProgress = onNodeWithText("0:20 / 1:40")
+        statsProgress.assertDoesNotExist()
+
+        // 播放信息在 UI 线程之外采集, 面板内容异步到达
+        videoGestureHost.performKeyInput { pressKey(Key.I) }
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { statsProgress.exists() }
+
+        videoGestureHost.performKeyInput { pressKey(Key.I) }
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { statsProgress.doesNotExist() }
+    }
+
+    @Test
     fun `watch together popup follows controller while video fills page`() = runAniComposeUiTest {
         val visibleControllerState = PlayerControllerState(NORMAL_VISIBLE)
         val watchTogetherPlayerController = WatchTogetherPlayerController()
