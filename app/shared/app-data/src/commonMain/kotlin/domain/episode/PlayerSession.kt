@@ -9,9 +9,11 @@
 
 package me.him188.ani.app.domain.episode
 
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,9 +33,11 @@ import me.him188.ani.app.domain.media.resolver.MediaResolutionException
 import me.him188.ani.app.domain.media.resolver.MediaResolver
 import me.him188.ani.app.domain.media.resolver.MediaSourceOpenException
 import me.him188.ani.app.domain.media.resolver.OpenFailures
+import me.him188.ani.app.domain.media.resolver.PlatformMediaPlayback
 import me.him188.ani.app.domain.media.resolver.ResolutionFailures
 import me.him188.ani.app.domain.media.resolver.TorrentBackedMediaDataProvider
 import me.him188.ani.app.domain.media.resolver.UnsupportedMediaException
+import me.him188.ani.app.domain.media.resolver.preparePlatformMediaPlayback
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.mediasource.MediaSourceTags
 import me.him188.ani.app.domain.mediasource.instance.GetMediaSourceInstancesUseCase
@@ -58,6 +62,8 @@ class MediaFetchSelectBundle(
     val mediaSelector: MediaSelector,
 )
 
+data class LoadedVideo(val data: MediaData, val episodeId: Int, val sourceId: String, val mediaId: String)
+
 // episodeId 改变, 需要全部清空
 // 如果 episodeId 不变, 但是 EpisodeCollectionInfo 变了, 只需要更新一些信息.
 
@@ -74,6 +80,10 @@ class PlayerSession(
     private val hlsPlaybackPreparer: HlsPlaybackPreparer by koin.inject()
     private val getVideoScaffoldConfigUseCase: GetVideoScaffoldConfigUseCase by koin.inject()
     private val getMediaSourceInstancesUseCase: GetMediaSourceInstancesUseCase by koin.inject()
+
+    private var platformMediaPlayback: PlatformMediaPlayback? = null
+    private val _loadedVideo = MutableStateFlow<LoadedVideo?>(null)
+    val loadedVideo = _loadedVideo.asStateFlow()
 
     private val hlsPlaybackProxySessionFlow = MutableStateFlow<HlsPlaybackProxySession?>(null)
     private var hlsPlaybackProxySession: HlsPlaybackProxySession?
@@ -125,6 +135,7 @@ class PlayerSession(
         episodeInfo: EpisodeMetadata,
         startPositionMillis: Long = 0L,
         listener: MediaLoadListener = MediaLoadListener.Noop,
+        episodeId: Int? = null,
     ) = coroutineScope {
         val backgroundScope = this
         _videoLoadingStateFlow.value = VideoLoadingState.Initial // 避免一直显示已取消 (.Cancelled)
@@ -140,7 +151,9 @@ class PlayerSession(
             listener.onFailed(phase, state, start.elapsedNow())
         }
 
+        var preparedPlatformPlayback: PlatformMediaPlayback? = null
         var preparedHlsPlaybackProxySession: HlsPlaybackProxySession? = null
+        var pendingMediaCleanup: (() -> Unit)? = null
         try {
             _videoLoadingStateFlow.value = VideoLoadingState.ResolvingSource
             listener.onResolveStart(mediaResolver.resolverFor(media)?.let { it::class.simpleName })
@@ -148,6 +161,14 @@ class PlayerSession(
                 media,
                 episodeInfo,
             )
+            source.onClose?.let { close ->
+                val closed = atomic(false)
+                pendingMediaCleanup = {
+                    if (closed.compareAndSet(false, true)) {
+                        backgroundScope.launch(NonCancellable) { close() }
+                    }
+                }
+            }
             val resolvedEngineKey = (source as? TorrentBackedMediaDataProvider)?.engineKey
             _videoLoadingStateFlow.compareAndSet(
                 VideoLoadingState.ResolvingSource,
@@ -162,8 +183,20 @@ class PlayerSession(
             val openedEngineKey = (data as? TorrentMediaData)?.engineKey ?: resolvedEngineKey
             listener.onOpened(openedEngineKey, start.elapsedNow())
 
+            val platformPlayback = preparePlatformMediaPlayback(data, startPositionMillis)
+            val mediaCleanup = pendingMediaCleanup
+            preparedPlatformPlayback = if (mediaCleanup == null) platformPlayback else {
+                PlatformMediaPlayback(platformPlayback.data) {
+                    try {
+                        platformPlayback.close()
+                    } finally {
+                        mediaCleanup()
+                    }
+                }
+            }
+            pendingMediaCleanup = null
             val preparedData = prepareHlsPlaybackIfEnabled(
-                data,
+                preparedPlatformPlayback.data,
                 media,
                 startPositionHintMillis = startPositionMillis.takeIf { it > 0L },
             ).also {
@@ -171,9 +204,12 @@ class PlayerSession(
             }.data
 
             phase = MediaLoadPhase.SET_MEDIA_DATA
-            logger.info { "Set media data to player at ${startPositionMillis}ms: $preparedData" }
+            logger.info { "Set media data to player at ${startPositionMillis}ms" }
             // v2: setMediaData 挂起直到媒体真正打开, 播放意图和起播位置随打开一并生效.
             player.setMediaData(preparedData, playWhenReady = true, startPositionMillis = startPositionMillis)
+            _loadedVideo.value = episodeId?.let { LoadedVideo(preparedData, it, media.mediaSourceId, media.mediaId) }
+            platformMediaPlayback = preparedPlatformPlayback
+            preparedPlatformPlayback = null
             hlsPlaybackProxySession = preparedHlsPlaybackProxySession
             preparedHlsPlaybackProxySession = null
 
@@ -229,21 +265,24 @@ class PlayerSession(
             stopPlayback()
         } finally {
             preparedHlsPlaybackProxySession?.close()
+            preparedPlatformPlayback?.close()
+            pendingMediaCleanup?.invoke()
         }
     }
 
     suspend fun stopPlayback() {
         stopPlayer()
-        closeHlsPlaybackProxySession()
+        closePlaybackResources()
     }
 
     fun close() {
-        closeHlsPlaybackProxySession()
         player.close()
+        closePlaybackResources()
     }
 
     private suspend fun stopPlayer() {
         withContext(mainDispatcher) {
+            _loadedVideo.value = null
             player.stopPlayback()
         }
     }
@@ -280,9 +319,11 @@ class PlayerSession(
             .orEmpty()
     }
 
-    private fun closeHlsPlaybackProxySession() {
+    private fun closePlaybackResources() {
         hlsPlaybackProxySession?.close()
         hlsPlaybackProxySession = null
+        platformMediaPlayback?.close()
+        platformMediaPlayback = null
     }
 
     companion object {
