@@ -18,11 +18,14 @@ import me.him188.ani.app.data.repository.RepositoryRequestError
 import me.him188.ani.app.data.repository.RepositoryServiceUnavailableException
 import me.him188.ani.app.data.repository.RepositoryUnknownException
 import me.him188.ani.app.domain.media.player.data.MediaDataProvider
+import me.him188.ani.app.platform.IOS_ORIGINAL_FILE_PLAYBACK_OPTION
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.matcher.MediaSourceApiVideoResolverLoader
 import me.him188.ani.datasources.api.topic.ResourceLocation
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
+import me.him188.ani.utils.platform.currentPlatform
+import me.him188.ani.utils.platform.isIos
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -34,6 +37,7 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class ApiVideoMediaResolver(
     private val resolverLoader: MediaSourceApiVideoResolverLoader,
+    private val preferNativeOriginalFiles: Boolean = currentPlatform().isIos(),
 ) : MediaResolver {
     private companion object {
         private val logger = logger<ApiVideoMediaResolver>()
@@ -43,6 +47,13 @@ class ApiVideoMediaResolver(
         (media.download as? ResourceLocation.WebVideo)?.isResolvedByApi == true
 
     override suspend fun resolve(media: Media, episode: EpisodeMetadata): MediaDataProvider<*> {
+        return resolve(media, forDownload = false)
+    }
+
+    override suspend fun resolveForDownload(media: Media, episode: EpisodeMetadata): MediaDataProvider<*> =
+        resolve(media, forDownload = true)
+
+    private suspend fun resolve(media: Media, forDownload: Boolean): MediaDataProvider<*> {
         if (!supports(media)) throw UnsupportedMediaException(media)
 
         val resolver = resolverLoader.loadResolver(media.mediaSourceId)
@@ -52,7 +63,7 @@ class ApiVideoMediaResolver(
             )
 
         val video = try {
-            resolver.resolveApiVideo(media)
+            if (forDownload) resolver.resolveApiVideoForDownload(media) else resolver.resolveApiVideo(media)
         } catch (e: CancellationException) {
             throw e
         } catch (e: MediaResolutionException) {
@@ -65,12 +76,14 @@ class ApiVideoMediaResolver(
             throw MediaResolutionException(ResolutionFailures.ENGINE_ERROR, e)
         } ?: throw MediaResolutionException(ResolutionFailures.NO_MATCHING_RESOURCE)
 
-        logger.info { "Resolved ApiVideo of ${media.mediaId} to ${video.m3u8Url}" }
+        logger.info { "Resolved ApiVideo of ${media.mediaId}" }
         return HttpStreamingMediaDataProvider(
             video.m3u8Url,
             media.originalTitle,
             video.headers,
             media.extraFiles.toMediampMediaExtraFiles(),
+            onClose = video.onClose,
+            playbackOptions = if (!forDownload && video.preferOriginalFilePlayback && preferNativeOriginalFiles) listOf(IOS_ORIGINAL_FILE_PLAYBACK_OPTION) else emptyList(),
         )
     }
 
