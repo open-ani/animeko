@@ -199,6 +199,11 @@ data class MatrixInstance(
     val gradleHeap: String = "4g",
     val kotlinCompilerHeap: String = "4g",
     /**
+     * 在 Gradle daemon 进程内运行 Kotlin 编译器, 不另起 Kotlin daemon. 编译器与 Gradle 共用 [gradleHeap],
+     * [kotlinCompilerHeap] 不起作用.
+     */
+    val kotlinCompilerInProcess: Boolean = false,
+    /**
      * 只能在内存比较大的时候用.
      */
     private val gradleParallel: Boolean = selfHosted,
@@ -245,8 +250,13 @@ data class MatrixInstance(
             add(quote("-DBoost_INCLUDE_DIR=C:/vcpkg/installed/x64-windows/include"))
         }
 
-        add(quote("-Dorg.gradle.jvmargs=-Xmx${gradleHeap} -Dkotlin.daemon.jvm.options=-Xmx${kotlinCompilerHeap}"))
-        add(quote("-Dkotlin.daemon.jvm.options=-Xmx${kotlinCompilerHeap}"))
+        if (kotlinCompilerInProcess) {
+            add(quote("-Dorg.gradle.jvmargs=-Xmx${gradleHeap}"))
+            add(quote("-Pkotlin.compiler.execution.strategy=in-process"))
+        } else {
+            add(quote("-Dorg.gradle.jvmargs=-Xmx${gradleHeap} -Dkotlin.daemon.jvm.options=-Xmx${kotlinCompilerHeap}"))
+            add(quote("-Dkotlin.daemon.jvm.options=-Xmx${kotlinCompilerHeap}"))
+        }
 
         if (gradleParallel) {
             add(quote("--parallel"))
@@ -473,8 +483,12 @@ run {
         extraGradleArgs = listOf(
         ),
         buildAllAndroidAbis = true,
+        // 机器只有 16 GB 内存, 构建用到的内存必须全部放得进去: 内存耗尽或者开始换页时 runner 会失联,
+        // job 以 "The hosted runner lost communication with the server" 失败, 连日志都没有.
+        // Gradle daemon 的常驻内存比堆上限多 3 到 4 GB. 单独的 Kotlin daemon 即使空闲也占着自己的堆,
+        // build-logic 的编译器版本不同还会再起一个, 所以让编译器在 Gradle 进程内运行, 共用一个堆.
         gradleHeap = "8g",
-        kotlinCompilerHeap = "6g",
+        kotlinCompilerInProcess = true,
     )
     val ghMac15Intel = MatrixInstance(
         runner = Runner.GithubMacOS15Intel,
@@ -566,7 +580,7 @@ fun getBuildJobBody(matrix: MatrixInstance): JobBuilder<BuildJobOutputs>.() -> U
 
     with(WithMatrix(matrix)) {
         freeSpace()
-        enableSwap()
+        installEarlyOom()
         deleteLocalProperties()
         writeLocalProperties()
         setupAndroidSdkForWindowsArm64()
@@ -716,7 +730,7 @@ fun WorkflowBuilder.addAndroidInstrumentedTestJobs(matrix: MatrixInstance) {
             uses(action = Checkout(submodules_Untyped = "recursive"))
             with(WithMatrix(matrix)) {
                 freeSpace()
-                enableSwap()
+                installEarlyOom()
                 deleteLocalProperties()
                 writeLocalProperties()
                 installJbr21()
@@ -1297,7 +1311,7 @@ workflow(
             val gitTag = getGitTag()
 
             freeSpace()
-            enableSwap()
+            installEarlyOom()
             deleteLocalProperties()
             writeLocalProperties()
             updateJvmArgsInGradleProperties()
@@ -1464,7 +1478,29 @@ class WithMatrix(
                     android_Untyped = "false",
                     largePackages_Untyped = "false",
                     // others are true
+                    // swap-storage 也保持开启: 它会关掉镜像自带的 swap 文件. 这些机器一旦开始换页就可能失联,
+                    // 所以不使用 swap, 内存预算见 ghUbuntu2404.
                 ),
+            )
+        }
+    }
+
+    /**
+     * GitHub 托管的 Ubuntu 机器内存耗尽时, runner 进程会一起失联: job 卡到超时, 没有日志, 步骤也无从重试.
+     * earlyoom 在可用内存见底前结束占用内存最多的进程 (Gradle daemon), 让当前步骤立即失败并留下日志.
+     *
+     * 装不上时不影响构建, 只是少了这层保护.
+     */
+    fun JobBuilder<*>.installEarlyOom() {
+        if (matrix.isUbuntu && !matrix.selfHosted) {
+            run(
+                name = "Install earlyoom",
+                command = """
+                    sudo apt-get install -y earlyoom
+                    echo 'EARLYOOM_ARGS="-m 4 -r 0"' | sudo tee /etc/default/earlyoom
+                    sudo systemctl restart earlyoom
+                """.trimIndent(),
+                continueOnError = true,
             )
         }
     }
@@ -1836,22 +1872,6 @@ class WithMatrix(
         )
     }
 
-    fun JobBuilder<*>.enableSwap() {
-        if (matrix.selfHosted) return
-
-        if (matrix.isUbuntu) {
-            run(
-                name = "Enable Swap",
-                command = """
-                sudo fallocate -l 10G /swapfile
-                sudo chmod 600 /swapfile
-                sudo mkswap /swapfile
-                sudo swapon /swapfile
-            """.trimIndent(),
-            )
-        }
-    }
-
     fun JobBuilder<*>.compileAndAssemble() {
         runGradle(
             name = "Compile Kotlin",
@@ -2192,6 +2212,17 @@ class WithMatrix(
                 name = "Install patchelf",
                 command = "sudo apt-get install -y patchelf",
             )
+            if (!matrix.selfHosted) {
+                // 打完 Android 包的 Gradle daemon 占着十多 GB, 桌面打包还要另起 ProGuard 进程.
+                // 先停掉 daemon 腾出内存, 并记录内存余量便于排查.
+                run(
+                    name = "Stop Gradle daemons before desktop packaging",
+                    command = """
+                        ./gradlew --stop
+                        free -h
+                    """.trimIndent(),
+                )
+            }
             runGradle(
                 name = "Package Desktop",
                 tasks = arrayOf("createReleaseDistributable"),
