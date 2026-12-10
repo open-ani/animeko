@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,9 @@ import me.him188.ani.app.videoplayer.ui.PlayerControllerState
 import me.him188.ani.app.videoplayer.ui.progress.PlayerControllerDefaults
 import me.him188.ani.app.videoplayer.ui.rememberAlwaysOnRequester
 import me.him188.ani.danmaku.api.DanmakuContent
+import me.him188.ani.danmaku.api.MAX_DANMAKU_CODE_POINTS
+import me.him188.ani.danmaku.api.canSendDanmaku
+import me.him188.ani.danmaku.api.danmakuCodePointCount
 import org.jetbrains.compose.resources.stringResource
 import org.openani.mediamp.MediampPlayer
 
@@ -107,7 +113,6 @@ fun PlayerDanmakuEditor(
             isSending = isSending,
             placeholderText = danmakuTextPlaceholder,
             onSend = { text ->
-                onTextChange("")
                 scope.launch {
                     onSend(
                         DanmakuContent(
@@ -164,6 +169,8 @@ fun PlayerDanmakuEditor(
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val focusManager = LocalFocusManager.current
+    val count = danmakuCodePointCount(text)
+    val sendEnabled = canSendDanmaku(text) && !isSending()
     PlayerControllerDefaults.DanmakuTextField(
         text,
         onValueChange = onTextChange,
@@ -172,10 +179,34 @@ fun PlayerDanmakuEditor(
         },
         leadingIcon = leadingIcon,
         onSend = {
-            if (text.isEmpty()) return@DanmakuTextField
+            if (!canSendDanmaku(text) || isSending()) return@DanmakuTextField
             onSend(text)
         },
         isSending = isSending,
+        sendEnabled = sendEnabled,
+        isError = count > MAX_DANMAKU_CODE_POINTS,
+        trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (count >= 80) {
+                    Text(
+                        "$count/$MAX_DANMAKU_CODE_POINTS",
+                        color = if (count > MAX_DANMAKU_CODE_POINTS) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.testTag("danmaku-length"),
+                    )
+                }
+                if (isSending()) {
+                    CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp))
+                } else {
+                    PlayerControllerDefaults.DanmakuSendButton(
+                        onClick = { if (sendEnabled) onSend(text) },
+                        enabled = sendEnabled,
+                        modifier = Modifier.testTag("danmaku-send"),
+                    )
+                }
+            }
+        },
         placeholder = {
             Text(
                 placeholderText,

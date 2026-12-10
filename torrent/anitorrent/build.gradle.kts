@@ -46,8 +46,8 @@ fun getAnitorrentTriple(): String? {
     return when (getOs()) {
         Os.MacOS -> {
             when (getArch()) {
-                Arch.X86_64 -> "macos-x64"
                 Arch.AARCH64 -> "macos-aarch64"
+                else -> error("Unsupported architecture: ${getArch()}")
             }
         }
 

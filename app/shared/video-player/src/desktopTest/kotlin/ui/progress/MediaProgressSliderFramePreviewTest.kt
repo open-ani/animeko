@@ -10,9 +10,14 @@
 package me.him188.ani.app.videoplayer.ui.progress
 
 import androidx.collection.floatListOf
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -65,11 +70,13 @@ class MediaProgressSliderFramePreviewTest {
             debounceMillis = 0,
         )
         setContent {
-            MediaProgressSlider(
-                createSliderState(),
-                cacheProgressInfoFlow = { null },
-                framePreview = framePreview,
-            )
+            ProgressSliderAtWindowBottom {
+                MediaProgressSlider(
+                    createSliderState(),
+                    cacheProgressInfoFlow = { null },
+                    framePreview = framePreview,
+                )
+            }
         }
 
         waitForIdle()
@@ -99,11 +106,13 @@ class MediaProgressSliderFramePreviewTest {
             debounceMillis = 0,
         )
         setContent {
-            MediaProgressSlider(
-                createSliderState(),
-                cacheProgressInfoFlow = { null },
-                framePreview = framePreview,
-            )
+            ProgressSliderAtWindowBottom {
+                MediaProgressSlider(
+                    createSliderState(),
+                    cacheProgressInfoFlow = { null },
+                    framePreview = framePreview,
+                )
+            }
         }
 
         waitForIdle()
@@ -145,11 +154,13 @@ class MediaProgressSliderFramePreviewTest {
             chunkStates = listOf(ChunkState.NONE),
         )
         setContent {
-            MediaProgressSlider(
-                createSliderState(),
-                cacheProgressInfoFlow = { uncachedInfo },
-                framePreview = framePreview,
-            )
+            ProgressSliderAtWindowBottom {
+                MediaProgressSlider(
+                    createSliderState(),
+                    cacheProgressInfoFlow = { uncachedInfo },
+                    framePreview = framePreview,
+                )
+            }
         }
 
         onNodeWithTag(TAG_PROGRESS_SLIDER).performMouseInput {
@@ -178,11 +189,13 @@ class MediaProgressSliderFramePreviewTest {
         )
         var cacheProgressInfo by mutableStateOf(cachedProgressInfo())
         setContent {
-            MediaProgressSlider(
-                createSliderState(),
-                cacheProgressInfoFlow = { cacheProgressInfo },
-                framePreview = framePreview,
-            )
+            ProgressSliderAtWindowBottom {
+                MediaProgressSlider(
+                    createSliderState(),
+                    cacheProgressInfoFlow = { cacheProgressInfo },
+                    framePreview = framePreview,
+                )
+            }
         }
 
         onNodeWithTag(TAG_PROGRESS_SLIDER).performMouseInput {
@@ -223,11 +236,13 @@ class MediaProgressSliderFramePreviewTest {
         )
         var cacheProgressInfo by mutableStateOf(uncachedProgressInfo())
         setContent {
-            MediaProgressSlider(
-                createSliderState(),
-                cacheProgressInfoFlow = { cacheProgressInfo },
-                framePreview = framePreview,
-            )
+            ProgressSliderAtWindowBottom {
+                MediaProgressSlider(
+                    createSliderState(),
+                    cacheProgressInfoFlow = { cacheProgressInfo },
+                    framePreview = framePreview,
+                )
+            }
         }
 
         onNodeWithTag(TAG_PROGRESS_SLIDER).performMouseInput {
@@ -260,11 +275,13 @@ class MediaProgressSliderFramePreviewTest {
     @Test
     fun `no frame preview state keeps time-only popup`() = runAniComposeUiTest {
         setContent {
-            MediaProgressSlider(
-                createSliderState(),
-                cacheProgressInfoFlow = { null },
-                framePreview = null,
-            )
+            ProgressSliderAtWindowBottom {
+                MediaProgressSlider(
+                    createSliderState(),
+                    cacheProgressInfoFlow = { null },
+                    framePreview = null,
+                )
+            }
         }
         onNodeWithTag(TAG_PROGRESS_SLIDER).performMouseInput {
             moveTo(center)
@@ -291,5 +308,18 @@ class MediaProgressSliderFramePreviewTest {
         val pixels = bitmap.toPixelMap()
         assertEquals(Color(0xFFFF0000), pixels[0, 0])
         assertEquals(Color(0xFF0000FF), pixels[1, 0])
+    }
+}
+
+/**
+ * 把进度条放在窗口底部, 与它在播放器里的位置一致.
+ *
+ * 预览浮窗显示在进度条上方. 进度条贴着窗口顶部时上方没有空间, 浮窗会被挤到指针所在的位置,
+ * 盖住进度条并接走悬浮状态.
+ */
+@Composable
+internal fun ProgressSliderAtWindowBottom(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        content()
     }
 }

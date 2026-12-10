@@ -1,3 +1,12 @@
+/*
+ * Copyright (C) 2024-2026 OpenAni and contributors.
+ *
+ * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
+ * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
+ *
+ * https://github.com/open-ani/ani/blob/main/LICENSE
+ */
+
 // @formatter:off
 /**
  *
@@ -17,7 +26,10 @@
 package me.him188.ani.client.apis
 
 import me.him188.ani.client.models.AniDanmakuGetResponse
+import me.him188.ani.client.models.AniDanmakuPool
+import me.him188.ani.client.models.AniDanmakuPoolItem
 import me.him188.ani.client.models.AniDanmakuPostRequest
+import me.him188.ani.client.models.AniPostAniDanmakuRequest
 
 import me.him188.ani.client.infrastructure.*
 import io.ktor.client.HttpClient
@@ -43,6 +55,105 @@ open class DanmakuAniApi : ApiClient {
         baseUrl: String,
         httpClient: HttpClient
     ): super(baseUrl = baseUrl, httpClient = httpClient)
+
+    /**
+     * 获取 Ani 弹幕
+     * 已经按规则、判定和策略过滤. 新发送的弹幕最多 30 秒后对其他人可见.
+     * @param episodeId Bangumi 剧集 ID
+     * @return AniDanmakuPool
+     */
+    @Suppress("UNCHECKED_CAST")
+    open suspend fun getAniDanmaku(episodeId: kotlin.Long): HttpResponse<AniDanmakuPool> {
+
+        val localVariableAuthNames = listOf<String>("auth-jwt")
+
+        val localVariableBody =
+            io.ktor.client.utils.EmptyContent
+
+        val localVariableQuery = mutableMapOf<String, List<String>>()
+        val localVariableHeaders = mutableMapOf<String, String>()
+
+        val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.GET,
+            "/v2/danmaku/episodes/{episodeId}/ani".replace("{" + "episodeId" + "}", "$episodeId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+        )
+
+        return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+        ).wrap()
+    }
+
+
+    /**
+     * 按 Bangumi 剧集获取弹弹play 弹幕
+     * 服务端把剧集映射到弹弹play 剧集, 返回已经过滤的弹幕池. status: READY 成功 (带 ETag, If-None-Match 匹配时 304); PENDING 首次拉取还没完成, 按 retryAfterSeconds 重试; UNMATCHED 服务端匹配不到, 客户端走自己的匹配后用 /danmaku/dandanplay/{dandanplayEpisodeId}; UNAVAILABLE 弹弹play 不可用. 弹幕的 origin 区分合并进来的第三方来源.
+     * @param episodeId Bangumi 剧集 ID
+     * @return AniDanmakuPool
+     */
+    @Suppress("UNCHECKED_CAST")
+    open suspend fun getDandanplayDanmaku(episodeId: kotlin.Long): HttpResponse<AniDanmakuPool> {
+
+        val localVariableAuthNames = listOf<String>("auth-jwt")
+
+        val localVariableBody =
+            io.ktor.client.utils.EmptyContent
+
+        val localVariableQuery = mutableMapOf<String, List<String>>()
+        val localVariableHeaders = mutableMapOf<String, String>()
+
+        val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.GET,
+            "/v2/danmaku/episodes/{episodeId}/dandanplay".replace("{" + "episodeId" + "}", "$episodeId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+        )
+
+        return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+        ).wrap()
+    }
+
+
+    /**
+     * 按弹弹play 剧集获取弹幕
+     * 客户端自己匹配或手动选择弹弹play 剧集时用. 响应与按 Bangumi 剧集获取相同 (不会是 UNMATCHED). 还没有被拉取过的剧集每个用户 (未登录时每个 IP) 每分钟最多 20 个.
+     * @param dandanplayEpisodeId 弹弹play 剧集 ID
+     * @return AniDanmakuPool
+     */
+    @Suppress("UNCHECKED_CAST")
+    open suspend fun getDandanplayDanmakuById(dandanplayEpisodeId: kotlin.Long): HttpResponse<AniDanmakuPool> {
+
+        val localVariableAuthNames = listOf<String>("auth-jwt")
+
+        val localVariableBody =
+            io.ktor.client.utils.EmptyContent
+
+        val localVariableQuery = mutableMapOf<String, List<String>>()
+        val localVariableHeaders = mutableMapOf<String, String>()
+
+        val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.GET,
+            "/v2/danmaku/dandanplay/{dandanplayEpisodeId}".replace("{" + "dandanplayEpisodeId" + "}", "$dandanplayEpisodeId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+        )
+
+        return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+        ).wrap()
+    }
+
 
     /**
      * 获取弹幕
@@ -81,6 +192,40 @@ open class DanmakuAniApi : ApiClient {
             localVariableAuthNames
         ).wrap()
     }
+
+
+    /**
+     * 发送 Ani 弹幕
+     * 需要登录. 每分钟最多 10 条. 同一用户 10 秒内对同一剧集重复发送同一条 (播放时间相差不到 1 秒) 视为网络重试, 返回已有的那条.
+     * @param episodeId Bangumi 剧集 ID
+     * @param aniPostAniDanmakuRequest
+     * @return AniDanmakuPoolItem
+     */
+    @Suppress("UNCHECKED_CAST")
+    open suspend fun postAniDanmaku(episodeId: kotlin.Long, aniPostAniDanmakuRequest: AniPostAniDanmakuRequest): HttpResponse<AniDanmakuPoolItem> {
+
+        val localVariableAuthNames = listOf<String>("auth-jwt")
+
+        val localVariableBody = aniPostAniDanmakuRequest
+
+        val localVariableQuery = mutableMapOf<String, List<String>>()
+        val localVariableHeaders = mutableMapOf<String, String>()
+
+        val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.POST,
+            "/v2/danmaku/episodes/{episodeId}/ani".replace("{" + "episodeId" + "}", "$episodeId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+        )
+
+        return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+        ).wrap()
+    }
+
 
 
     /**

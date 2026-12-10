@@ -24,6 +24,7 @@ kotlin {
             api(projects.danmaku.danmakuApi)
             api(projects.utils.ktorClient)
             api(projects.utils.logging)
+            implementation(projects.utils.coroutines)
             api(projects.datasource.datasourceApi)
         }
     }

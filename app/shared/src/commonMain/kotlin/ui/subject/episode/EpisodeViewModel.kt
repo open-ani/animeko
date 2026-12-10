@@ -21,8 +21,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -125,6 +127,7 @@ import me.him188.ani.app.domain.player.extension.MediaFetchAnalyticsExtension
 import me.him188.ani.app.domain.player.extension.ObserveWebMediaSourcePreferenceExtension
 import me.him188.ani.app.domain.player.extension.PlaybackSpeedExtension
 import me.him188.ani.app.domain.player.extension.RememberPlayProgressExtension
+import me.him188.ani.app.domain.player.extension.RememberSubtitlePreferenceExtension
 import me.him188.ani.app.domain.player.extension.SaveMediaPreferenceExtension
 import me.him188.ani.app.domain.player.extension.SwitchMediaOnPlayerErrorExtension
 import me.him188.ani.app.domain.player.extension.SwitchNextEpisodeExtension
@@ -200,6 +203,7 @@ import me.him188.ani.app.ui.subject.episode.video.sidesheet.EpisodeSelectorState
 import me.him188.ani.app.ui.user.SelfInfoStateProducer
 import me.him188.ani.app.ui.user.SelfInfoUiState
 import me.him188.ani.app.videoplayer.player.applyMpvOptions
+import me.him188.ani.app.videoplayer.player.installMpvExtraSubtitles
 import me.him188.ani.app.videoplayer.player.isMpv
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
@@ -209,7 +213,6 @@ import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuEvent
 import me.him188.ani.danmaku.api.DanmakuInfo
 import me.him188.ani.danmaku.api.DanmakuServiceId
-import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.danmaku.ui.DanmakuConfig
 import me.him188.ani.danmaku.ui.DanmakuHostState
@@ -366,6 +369,7 @@ open class EpisodeViewModel(
             if (!isMpv()) return@apply
             // datastore 读取很快, 可以接受这里的 blocking coroutine
             runBlocking { applyCustomOptions() }
+            installMpvExtraSubtitles(backgroundScope)
         }
 
     val videoEnhancement = createVideoEnhancementController(
@@ -431,6 +435,7 @@ open class EpisodeViewModel(
             SwitchMediaOnPlayerErrorExtension,
             AutoSelectExtension,
             SaveMediaPreferenceExtension,
+            RememberSubtitlePreferenceExtension,
             ObserveWebMediaSourcePreferenceExtension,
         ),
         koin,
@@ -825,7 +830,7 @@ open class EpisodeViewModel(
                 emitAll(it.selected)
             }
         },
-        bundleFlow = fetchPlayState.infoBundleFlow.filterNotNull().distinctUntilChanged(),
+        bundleFlow = fetchPlayState.infoBundleFlow,
         danmakuRepository = danmakuRepository,
         getDanmakuRegexFilterListFlowUseCase = getDanmakuRegexFilterListFlowUseCase,
         danmakuTextConversion = danmakuTextConversionFlow,
@@ -1080,7 +1085,8 @@ open class EpisodeViewModel(
             .produceState(0.milliseconds),
     )
 
-    private val matchingDanmakuProviderId = MutableStateFlow<DanmakuProviderId?>(null)
+    private val matchingDanmakuPresenter = MutableStateFlow<MatchingDanmakuPresenter?>(null)
+    private var matchingDanmakuJob: Job? = null
 
     val pageState = fetchPlayState.episodeSessionFlow.transformLatest { episodeSession ->
         logger.info { "Switching to new episodeSession ${episodeSession.episodeId}" }
@@ -1116,13 +1122,6 @@ open class EpisodeViewModel(
             },
         ).presentationFlow
             .shareIn(this, SharingStarted.Lazily, replay = 1)
-
-        val matchingDanmakuPresenter = matchingDanmakuProviderId.map { providerId ->
-            episodeDanmakuLoader
-                .getInteractiveDanmakuFetcherOrNull(providerId)
-                ?.startInteractiveMatch()
-                ?.let { MatchingDanmakuPresenter(it, this) }
-        }.shareIn(this, started = SharingStarted.Lazily, replay = 1)
 
         val mediaSelectorSummaryStateProducer = MediaSelectorSummaryStateProducer(
             episodeSession.fetchSelectFlow.mapNotNull { it?.mediaSelector }
@@ -1177,12 +1176,15 @@ open class EpisodeViewModel(
             mediaSourceResultsFlow.map { MediaSourceResultListPresentation(it) },
             mediaSelectorSummaryStateProducer,
             initialMediaSelectorModeFlow(mediaSourceResultsFlow),
-            matchingDanmakuPresenter,
-            matchingDanmakuPresenter.flatMapLatest { it?.uiState ?: flowOfNull() },
+            matchingDanmakuPresenter.flatMapLatest { presenter ->
+                presenter?.uiState?.map { state ->
+                    if (state.hasAppliedResults) null else presenter to state
+                } ?: flowOfNull()
+            },
             combine(selectedMediaFlow, player.mediaData) { selectedMedia, mediaData ->
                 MediaShareData.from(selectedMedia, mediaData)
             },
-        ) { authState, subjectEpisodeBundle, subjectLoadError, fetchSelect, danmakuStatistics, danmakuEnabled, danmakuConfig, mediaSelectorState, mediaSourceResultsPresentation, mediaSelectorSummary, initialMediaSelectorMode, matchingDanmakuPresenter, matchingDanmaku, shareData ->
+        ) { authState, subjectEpisodeBundle, subjectLoadError, fetchSelect, danmakuStatistics, danmakuEnabled, danmakuConfig, mediaSelectorState, mediaSourceResultsPresentation, mediaSelectorSummary, initialMediaSelectorMode, matchingDanmaku, shareData ->
 
             val (subject, episode) = if (subjectEpisodeBundle == null) {
                 SubjectPresentation.Placeholder to EpisodePresentation.Placeholder
@@ -1234,8 +1236,8 @@ open class EpisodeViewModel(
                 mediaSelectorSummary = mediaSelectorSummary,
                 initialMediaSelectorMode = initialMediaSelectorMode,
                 watchingEpisode = subjectEpisodeBundle?.episodeInfo?.toWatchingEpisode(),
-                matchingDanmakuPresenter = matchingDanmakuPresenter,
-                matchingDanmakuUiState = matchingDanmaku?.copy(
+                matchingDanmakuPresenter = matchingDanmaku?.first,
+                matchingDanmakuUiState = matchingDanmaku?.second?.copy(
                     initialQuery = subjectEpisodeBundle?.subjectInfo?.nameCnOrName ?: "",
                 ),
                 // 查询会话按条目共用, 其请求里的当前剧集是首次打开的那一集; 编辑器展示并提交本集
@@ -1519,16 +1521,27 @@ open class EpisodeViewModel(
     }
 
     fun startMatchingDanmaku(id: DanmakuProviderId) {
-        matchingDanmakuProviderId.value = id
+        val provider = episodeDanmakuLoader.getInteractiveDanmakuFetcherOrNull(id)?.startInteractiveMatch() ?: return
+        val session = fetchPlayState.episodeSessionFlow.value
+        matchingDanmakuJob?.cancel()
+        matchingDanmakuJob = backgroundScope.launch(Dispatchers.Main.immediate) {
+            val presenter = MatchingDanmakuPresenter(provider, this) { results ->
+                if (fetchPlayState.episodeSessionFlow.value === session) {
+                    episodeDanmakuLoader.overrideResults(subjectId, session.episodeId, provider.providerId, results)
+                }
+            }
+            matchingDanmakuPresenter.value = presenter
+            try {
+                fetchPlayState.episodeSessionFlow.first { it !== session }
+            } finally {
+                coroutineContext.cancelChildren()
+                matchingDanmakuPresenter.compareAndSet(presenter, null)
+            }
+        }
     }
 
     fun cancelMatchingDanmaku() {
-        matchingDanmakuProviderId.value = null
-    }
-
-    fun onMatchingDanmakuComplete(provider: DanmakuProviderId, result: List<DanmakuFetchResult>) {
-        episodeDanmakuLoader.overrideResults(provider, result)
-        cancelMatchingDanmaku()
+        matchingDanmakuJob?.cancel()
     }
 
     fun updateFetchRequest(request: MediaFetchRequest) {

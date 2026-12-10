@@ -67,6 +67,8 @@ import me.him188.ani.app.data.repository.user.TokenRepository
 import me.him188.ani.app.data.repository.user.UserRepository
 import me.him188.ani.app.domain.bangumi.BangumiConflictChecker
 import me.him188.ani.app.domain.danmaku.DanmakuRepository
+import me.him188.ani.app.domain.featureflag.FeatureFlag
+import me.him188.ani.app.domain.featureflag.FeatureFlagManager
 import me.him188.ani.app.domain.foundation.HttpClientProvider
 import me.him188.ani.app.domain.foundation.ScopedHttpClientUserAgent
 import me.him188.ani.app.domain.foundation.get
@@ -170,6 +172,8 @@ fun KoinApplication.repositoryModules(
         SubjectSearchCompletionRepository(
             aniSubjectSearchService = get(),
             settingsRepository = get(),
+            subjectService = get(),
+            episodeService = get(),
         )
     }
 
@@ -268,6 +272,7 @@ fun KoinApplication.repositoryModules(
     single<AutoSkipRepository> { AutoSkipRepository(get<AniApiProvider>().episodesApi) }
 
     single<DanmakuRepository> {
+        val featureFlags = get<FeatureFlagManager>()
         DanmakuRepository(
             parentCoroutineContext = coroutineScope.coroutineContext,
             danmakuApi = aniApiProvider.danmakuApi,
@@ -276,6 +281,7 @@ fun KoinApplication.repositoryModules(
             getMediaCacheUseCase = get(),
             getSubjectEpisodeInfoBundleFlowUseCase = get(),
             settingsRepository = get(),
+            serverPoolEnabled = { featureFlags.config(FeatureFlag.DANMAKU_SERVER_POOL).boolean("enabled", false) },
         )
     }
 

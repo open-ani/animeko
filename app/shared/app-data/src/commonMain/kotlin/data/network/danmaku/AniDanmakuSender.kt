@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -9,7 +9,15 @@
 
 package me.him188.ani.app.data.network.danmaku
 
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,81 +25,86 @@ import me.him188.ani.app.data.repository.user.UserRepository
 import me.him188.ani.client.apis.DanmakuAniApi
 import me.him188.ani.client.models.AniDanmakuInfo
 import me.him188.ani.client.models.AniDanmakuLocation
+import me.him188.ani.client.models.AniDanmakuPostRequest
+import me.him188.ani.client.models.AniPostAniDanmakuRequest
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
 import me.him188.ani.danmaku.api.DanmakuLocation
+import me.him188.ani.danmaku.api.canSendDanmaku
 import me.him188.ani.utils.ktor.ApiInvoker
-import me.him188.ani.utils.logging.logger
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.random.Random
 
-sealed class SendDanmakuException : Exception()
-class AuthorizationFailureException(override val cause: Throwable?) : SendDanmakuException()
-class RequestFailedException(
-    override val message: String?,
-    override val cause: Throwable? = null
-) : SendDanmakuException()
-
-class NetworkErrorException(override val cause: Throwable?) : SendDanmakuException()
+sealed class SendDanmakuException(cause: Throwable? = null) : Exception(cause)
+class AuthorizationFailureException(cause: Throwable?) : SendDanmakuException(cause)
+class DanmakuRejectedException(cause: Throwable? = null) : SendDanmakuException(cause)
+class DanmakuRateLimitedException(cause: Throwable?) : SendDanmakuException(cause)
+class DanmakuSuspendedException(cause: Throwable?) : SendDanmakuException(cause)
+class RequestFailedException(override val message: String?, cause: Throwable? = null) : SendDanmakuException(cause)
+class NetworkErrorException(cause: Throwable?) : SendDanmakuException(cause)
 
 class AniDanmakuSender(
     private val aniDanmakuApi: ApiInvoker<DanmakuAniApi>,
-): KoinComponent {
-    companion object {
-        private val logger = logger<AniDanmakuSender>()
-    }
-    
+    selfIdFlow: Flow<String?>? = null,
+) : KoinComponent {
     private val userRepository: UserRepository by inject()
-
-    private suspend fun sendDanmaku(
-        episodeId: Int,
-        content: DanmakuContent,
-    ) {
-        aniDanmakuApi {
-            postDanmaku(
-                episodeId.toString(),
-                me.him188.ani.client.models.AniDanmakuPostRequest(
-                    AniDanmakuInfo(
-                        color = content.color,
-                        location = content.location.toAniLocation(),
-                        playTime = content.playTimeMillis,
-                        text = content.text,
-                    ),
-                ),
-            ).body()
-        }
+    val selfId: Flow<String?> = selfIdFlow ?: flow {
+        emitAll(userRepository.selfInfoFlow.map { it?.id?.toString() })
     }
-
-    val selfId = userRepository.selfInfoFlow.map { it?.id?.toString() }
-
     private val sendLock = Mutex()
 
     @Throws(SendDanmakuException::class, CancellationException::class)
     suspend fun send(episodeId: Int, info: DanmakuContent): DanmakuInfo = sendLock.withLock {
-        val selfId = selfId.first()
-
-        sendDanmaku(episodeId, info)
-
-        DanmakuInfo(
-            "self" + Random.nextInt(),
-            AniDanmakuProvider.ID,
-            selfId?: "", // 如果用户没有登录，则是空串
-            DanmakuContent(
-                info.playTimeMillis,
-                info.color,
-                info.text,
-                info.location,
-            ),
-        )
+        if (!canSendDanmaku(info.text)) throw DanmakuRejectedException()
+        try {
+            try {
+                aniDanmakuApi {
+                    postAniDanmaku(
+                        episodeId.toLong(),
+                        AniPostAniDanmakuRequest(
+                            info.playTimeMillis,
+                            info.color,
+                            info.text,
+                            info.location.toAniLocation(),
+                        ),
+                    ).body().toDanmakuInfo()
+                }
+            } catch (e: ClientRequestException) {
+                // 旧服务端缺少 v2 路由时返回空的 404；剧集不存在时响应体包含错误原因。
+                if (e.response.status != HttpStatusCode.NotFound || e.response.bodyAsText().isNotBlank()) throw e
+                aniDanmakuApi {
+                    postDanmaku(
+                        episodeId.toString(),
+                        AniDanmakuPostRequest(
+                            AniDanmakuInfo(
+                                info.playTimeMillis,
+                                info.color,
+                                info.text,
+                                info.location.toAniLocation(),
+                            ),
+                        ),
+                    ).body()
+                }
+                DanmakuInfo("self:" + Uuid.random(), AniDanmakuProvider.ID, selfId.first().orEmpty(), info)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ClientRequestException) {
+            throw when (e.response.status.value) {
+                400, 441 -> DanmakuRejectedException(e)
+                401 -> AuthorizationFailureException(e)
+                403 -> DanmakuSuspendedException(e)
+                429 -> DanmakuRateLimitedException(e)
+                else -> RequestFailedException(e.message, e)
+            }
+        } catch (e: Exception) {
+            throw NetworkErrorException(e)
+        }
     }
 }
 
-private fun DanmakuLocation.toAniLocation(): AniDanmakuLocation {
-    return when (this) {
-        DanmakuLocation.TOP -> AniDanmakuLocation.TOP
-        DanmakuLocation.BOTTOM -> AniDanmakuLocation.BOTTOM
-        DanmakuLocation.NORMAL -> AniDanmakuLocation.NORMAL
-    }
+private fun DanmakuLocation.toAniLocation(): AniDanmakuLocation = when (this) {
+    DanmakuLocation.TOP -> AniDanmakuLocation.TOP
+    DanmakuLocation.BOTTOM -> AniDanmakuLocation.BOTTOM
+    DanmakuLocation.NORMAL -> AniDanmakuLocation.NORMAL
 }

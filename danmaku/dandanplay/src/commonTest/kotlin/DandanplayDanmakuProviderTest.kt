@@ -20,21 +20,40 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
-import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import me.him188.ani.danmaku.api.provider.DanmakuFetchRequest
-import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
-import me.him188.ani.danmaku.api.provider.DanmakuSplitSeasonMatcher
-import me.him188.ani.danmaku.dandanplay.data.DandanplayMatchVideoResponse
-import me.him188.ani.datasources.api.EpisodeSort
-import me.him188.ani.datasources.api.PackedDate
-import me.him188.ani.utils.ktor.asScopedHttpClient
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import me.him188.ani.danmaku.api.DanmakuContent
+import me.him188.ani.danmaku.api.DanmakuInfo
+import me.him188.ani.danmaku.api.DanmakuLocation
+import me.him188.ani.danmaku.api.DanmakuServiceId
+import me.him188.ani.danmaku.api.provider.DanmakuEpisode
+import me.him188.ani.danmaku.api.provider.DanmakuFetchRequest
+import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
+import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
+import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
+import me.him188.ani.danmaku.api.provider.DanmakuProviderId
+import me.him188.ani.danmaku.api.provider.DanmakuSplitSeasonMatcher
+import me.him188.ani.danmaku.api.provider.DanmakuSubject
+import me.him188.ani.danmaku.dandanplay.data.DandanplayMatchVideoResponse
+import me.him188.ani.datasources.api.EpisodeSort
+import me.him188.ani.datasources.api.PackedDate
+import me.him188.ani.utils.ktor.asScopedHttpClient
 
 class DandanplayDanmakuProviderTest {
     @Test
@@ -504,6 +523,60 @@ class DandanplayDanmakuProviderTest {
     }
 
     @Test
+    fun `switching files retries unmatched files without repeating episode lookups`() = runTest {
+        for (usePool in listOf(false, true)) {
+            var episodeLookups = 0
+            var fileLookups = 0
+            val pool = FakePool(DandanplayPoolResult.Unmatched, DandanplayPoolResult.Ready(42, emptyList()))
+            val provider = createProvider(pool.takeIf { usePool }) { path ->
+                when (path) {
+                    "/api/v2/bangumi/bgmtv/1" -> {
+                        episodeLookups++
+                        respondJson("""{"success":false,"errorCode":7,"bangumi":null}""")
+                    }
+                    "/api/v2/search/episodes" -> respondJson(EMPTY_EPISODE_SEARCH_RESPONSE)
+                    "/api/v2/match" -> {
+                        fileLookups++
+                        if (fileLookups == 2 || fileLookups == 4 || fileLookups == 5) {
+                            respondJson("""{"success":true,"errorCode":0,"isMatched":true,"matches":[{"episodeId":42,"animeId":1,"animeTitle":"title","episodeTitle":"episode","type":"tvseries","typeDescription":"TV","shift":0,"imageUrl":""}]}""")
+                        } else {
+                            respondJson(REJECTED_MATCH_RESPONSE)
+                        }
+                    }
+                    "/api/v2/comment/42" -> {
+                        if (fileLookups == 4) error("Comment request failed")
+                        respondJson("""{"count":0,"comments":[]}""")
+                    }
+                    else -> error("Unexpected request: $path")
+                }
+            }
+            fun file(name: String) = request(1, "title", EpisodeSort(1), "episode", filename = name)
+            val files = Channel<DanmakuFetchRequest>()
+            val updates = provider.fetchAutomaticUpdates(file("A"), fileMatchRequests = files.receiveAsFlow())
+                .produceIn(backgroundScope)
+            files.send(file("A"))
+            assertIs<DanmakuMatchMethod.NoMatch>(updates.receive().single().matchInfo.method)
+            files.send(file("B"))
+            assertIs<DanmakuMatchMethod.Fuzzy>(updates.receive().single().matchInfo.method)
+            files.send(file("C"))
+            assertIs<DanmakuMatchMethod.NoMatch>(updates.receive().single().matchInfo.method)
+            if (!usePool) {
+                files.send(file("D"))
+                assertIs<DanmakuMatchMethod.NoMatch>(updates.receive().single().matchInfo.method)
+                files.send(file("E"))
+                assertIs<DanmakuMatchMethod.Fuzzy>(updates.receive().single().matchInfo.method)
+            }
+            files.close()
+            assertEquals(1, episodeLookups)
+            assertEquals(if (usePool) 3 else 5, fileLookups)
+            if (usePool) {
+                assertEquals(1, pool.byEpisodeCalls)
+                assertEquals(listOf(42L), pool.byIdCalls)
+            }
+        }
+    }
+
+    @Test
     fun `DandanplayMatchVideoResponse accepts null matches when match request is rejected`() {
         val response = json.decodeFromString<DandanplayMatchVideoResponse>(REJECTED_MATCH_RESPONSE)
 
@@ -608,7 +681,204 @@ class DandanplayDanmakuProviderTest {
         assertEquals("straightbet", normalizeEpisodeTitle("第14话 STRAIGHT BET"))
     }
 
-    private fun createProvider(handler: MockRequestHandleScope.(path: String) -> HttpResponseData): DandanplayDanmakuProvider {
+    @Test
+    fun `server ready uses explicit origins without direct requests`() = runTest {
+        val item = DanmakuInfo(
+            "id",
+            DanmakuServiceId.Baha,
+            "123",
+            DanmakuContent(0, 0xFFFFFF, "hello", DanmakuLocation.NORMAL),
+        )
+        val pool = FakePool(DandanplayPoolResult.Ready(99, listOf(item)))
+        val provider = createProvider(pool) { error("must not request direct") }
+        val results = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
+        assertEquals(
+            setOf(DanmakuServiceId.Baha, DanmakuServiceId.Dandanplay),
+            results.map { it.matchInfo.serviceId }.toSet(),
+        )
+        assertEquals(listOf(item), results.first { it.matchInfo.serviceId == DanmakuServiceId.Baha }.list.toList())
+        assertIs<DanmakuMatchMethod.ExactId>(results.first().matchInfo.method)
+        assertEquals(setOf(99L), results.map { it.filteredDandanplayEpisodeId }.toSet())
+    }
+
+    @Test
+    fun `empty server ready does not fall back`() = runTest {
+        val provider =
+            createProvider(FakePool(DandanplayPoolResult.Ready(99, emptyList()))) { error("must not request direct") }
+        val result = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode")).single()
+        assertEquals(0, result.list.size)
+        assertEquals(0, result.matchInfo.count)
+        assertIs<DanmakuMatchMethod.ExactId>(result.matchInfo.method)
+    }
+
+    @Test
+    fun `unmatched uses client mapping then server pool`() = runTest {
+        val pool = FakePool(DandanplayPoolResult.Unmatched, DandanplayPoolResult.Ready(99, emptyList()))
+        val paths = mutableListOf<String>()
+        val provider = createProvider(pool) { path ->
+            paths += path
+            respondJson("""{"success":true,"errorCode":0,"bangumi":{"type":"tvseries","animeTitle":"name","episodes":[{"episodeId":99,"episodeTitle":"episode","episodeNumber":"1","lastWatched":null,"airDate":null}]}}""")
+        }
+        provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
+        assertEquals(listOf("/api/v2/bangumi/bgmtv/1"), paths)
+        assertEquals(listOf(99L), pool.byIdCalls)
+    }
+
+    @Test
+    fun `unavailable uses direct matching and comments`() = runTest {
+        val pool = FakePool(null)
+        val paths = mutableListOf<String>()
+        val provider = createProvider(pool) { path ->
+            paths += path
+            when (path) {
+                "/api/v2/bangumi/bgmtv/1" -> respondJson("""{"success":true,"errorCode":0,"bangumi":{"type":"tvseries","animeTitle":"name","episodes":[{"episodeId":99,"episodeTitle":"episode","episodeNumber":"1","lastWatched":null,"airDate":null}]}}""")
+                "/api/v2/comment/99" -> respondJson("""{"count":0,"comments":[]}""")
+                else -> error(path)
+            }
+        }
+        provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
+        assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/99"), paths)
+        assertEquals(emptyList(), pool.byIdCalls)
+    }
+
+    @Test
+    fun `manual choice uses pool and falls back if unavailable`() = runTest {
+        val subject = DanmakuSubject("1", "name")
+        val episode = DanmakuEpisode("99", "episode")
+        val ready = FakePool(null, DandanplayPoolResult.Ready(99, emptyList()))
+        createProvider(ready) { error("must not request direct") }.fetchDanmakuList(subject, episode)
+        assertEquals(listOf(99L), ready.byIdCalls)
+        var calls = 0
+        createProvider(FakePool(null)) { calls++; respondJson("""{"count":0,"comments":[]}""") }
+            .fetchDanmakuList(subject, episode)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `direct fallback uses server episode id while the pool is pending`() = runTest {
+        val paths = mutableListOf<String>()
+        val directStarted = CompletableDeferred<Unit>()
+        val pool = object : DandanplayPoolSource {
+            override suspend fun byEpisode(bangumiEpisodeId: Int, onEpisodeMatched: (Long) -> Unit): DandanplayPoolResult? {
+                onEpisodeMatched(99)
+                directStarted.await()
+                return null
+            }
+
+            override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): Nothing = error("Unexpected pool lookup")
+        }
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            paths += path
+            directStarted.complete(Unit)
+            respondJson("""{"count":0,"comments":[]}""")
+        }
+        val results = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
+        assertEquals(listOf("/api/v2/comment/99"), paths)
+        assertIs<DanmakuMatchMethod.ExactId>(results.single().matchInfo.method)
+    }
+
+    @Test
+    fun `automatic matching error leaves the episode pool running`() = runTest {
+        val failed = CompletableDeferred<Unit>()
+        val split = object : DanmakuSplitSeasonMatcher by ReZeroS4Part2Matcher(seasonNumber = 1) {
+            override fun isOtherSeason(subjectName: String): Boolean {
+                failed.complete(Unit)
+                error("Invalid mapping")
+            }
+        }
+        val pool = object : DandanplayPoolSource {
+            override suspend fun byEpisode(bangumiEpisodeId: Int, onEpisodeMatched: (Long) -> Unit): DandanplayPoolResult {
+                failed.await()
+                delay(100)
+                return DandanplayPoolResult.Ready(42, emptyList())
+            }
+
+            override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): Nothing = error("Unexpected request")
+        }
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            assertEquals("/api/v2/bangumi/bgmtv/1", path)
+            respondJson("""{"success":true,"errorCode":0,"bangumi":{"type":"tvseries","animeTitle":"name","episodes":[{"episodeId":42,"episodeTitle":"episode","episodeNumber":"1","lastWatched":null,"airDate":null}]}}""")
+        }
+        val result = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode", splitSeason = split))
+        assertEquals(42L, result.single().filteredDandanplayEpisodeId)
+    }
+
+    @Test
+    fun `unmatched and timed direct fallback share episode lookup`() = runTest {
+        val directStarted = CompletableDeferred<Unit>()
+        val pool = object : DandanplayPoolSource {
+            override suspend fun byEpisode(bangumiEpisodeId: Int, onEpisodeMatched: (Long) -> Unit) = DandanplayPoolResult.Unmatched
+            override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): DandanplayPoolResult {
+                directStarted.await()
+                return DandanplayPoolResult.Ready(dandanplayEpisodeId, emptyList())
+            }
+        }
+        val paths = mutableListOf<String>()
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            paths += path
+            when (path) {
+                "/api/v2/bangumi/bgmtv/1" -> respondJson("""{"success":true,"errorCode":0,"bangumi":{"type":"tvseries","animeTitle":"name","episodes":[{"episodeId":99,"episodeTitle":"episode","episodeNumber":"1","lastWatched":null,"airDate":null}]}}""")
+                "/api/v2/comment/99" -> {
+                    directStarted.complete(Unit)
+                    respondJson("""{"count":0,"comments":[]}""")
+                }
+                else -> error(path)
+            }
+        }
+        val snapshots = provider.fetchAutomaticUpdates(request(1, "name", EpisodeSort(1), "episode"),
+            fileMatchRequests = flow { error("File matching is unnecessary after exact episode match") },
+        ).toList()
+        assertEquals(99L, snapshots.last().single().filteredDandanplayEpisodeId)
+        assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/99"), paths)
+    }
+
+    @Test
+    fun `manual selection prefers filtered cache for selected id on pool failure`() = runTest {
+        val cached = listOf(
+            DanmakuFetchResult(
+                DanmakuProviderId.Local, DanmakuMatchInfo(DanmakuServiceId.Dandanplay, 0, DanmakuMatchMethod.Exact("name", "ep")),
+                emptyList(), 99,
+            ),
+        )
+        val pool = FakePool(null)
+        val cachedIds = mutableListOf<Long>()
+        var directRequests = 0
+        val provider = createProvider(pool, getFilteredCacheById = { id ->
+            cachedIds += id
+            cached
+        }) {
+            directRequests++
+            respondJson("""{"count":0,"comments":[]}""")
+        }
+        val updates = provider.fetchDanmakuListUpdates(DanmakuSubject("1", "name"), DanmakuEpisode("99", "ep")).toList()
+        assertEquals(listOf(cached), updates)
+        assertEquals(listOf(99L), pool.byIdCalls)
+        assertEquals(listOf(99L), cachedIds)
+        assertEquals(0, directRequests)
+    }
+
+    private class FakePool(
+        val automatic: DandanplayPoolResult?,
+        val byId: DandanplayPoolResult? = null,
+    ) : DandanplayPoolSource {
+        val byIdCalls = mutableListOf<Long>()
+        var byEpisodeCalls = 0
+        override suspend fun byEpisode(bangumiEpisodeId: Int, onEpisodeMatched: (Long) -> Unit): DandanplayPoolResult? {
+            byEpisodeCalls++
+            return automatic
+        }
+        override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): DandanplayPoolResult? {
+            byIdCalls += dandanplayEpisodeId
+            return byId
+        }
+    }
+
+    private fun createProvider(
+        poolSource: DandanplayPoolSource? = null,
+        dispatcher: CoroutineContext = Dispatchers.Default,
+        getFilteredCacheById: suspend (Long) -> List<DanmakuFetchResult>? = { null },
+        handler: MockRequestHandleScope.(path: String) -> HttpResponseData,
+    ): DandanplayDanmakuProvider {
         val engine = MockEngine { request ->
             assertEquals("app-id", request.headers["X-AppId"])
             handler(request.url.encodedPath)
@@ -622,6 +892,9 @@ class DandanplayDanmakuProviderTest {
             dandanplayAppId = "app-id",
             dandanplayAppSecret = "app-secret",
             client = client.asScopedHttpClient(),
+            poolSource = poolSource,
+            defaultDispatcher = dispatcher,
+            getFilteredCacheById = getFilteredCacheById,
         )
     }
 

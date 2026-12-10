@@ -16,7 +16,7 @@ plugins {
 
 // macOS 系统分享菜单 (NSSharingServicePicker) 的 JNI 实现, 由 app-platform 的 MacosShareSheet 调用.
 //
-// src/main/objc 里的 Objective-C++ 只在 macOS 主机上编译: 用 Xcode 的 clang 编成同时含 arm64 与 x86_64 的 dylib,
+// src/main/objc 里的 Objective-C++ 只在 macOS 主机上编译: 用 Xcode 的 clang 编成 arm64 的 dylib,
 // 作为资源装进本模块的 jar. 打包时 app/desktop 的 unpackComposeDesktopNativeLibraries 把它从 jar 里解到运行库目录
 // (与 onnxruntime、mediamp 的原生库一样), 开发时 (gradlew run、测试) MacosShareSheetNative 从 classpath 解到临时目录加载.
 // 其他主机上本模块只产出不含 dylib 的 jar, MacosShareSheetNative.isAvailable 为 false, 分享退回到在 Finder 中定位文件.
@@ -45,7 +45,7 @@ abstract class CompileMacosShareNative @Inject constructor(
             commandLine(
                 "xcrun", "clang++",
                 "-std=c++17", "-fobjc-arc", "-O2", "-Wall",
-                "-dynamiclib", "-arch", "arm64", "-arch", "x86_64", "-mmacosx-version-min=11.0",
+                "-dynamiclib", "-arch", "arm64", "-mmacosx-version-min=11.0",
                 "-I", javaHomeDir.resolve("include").absolutePath,
                 "-I", javaHomeDir.resolve("include/darwin").absolutePath,
                 "-framework", "AppKit", "-framework", "Foundation",
@@ -58,7 +58,7 @@ abstract class CompileMacosShareNative @Inject constructor(
 
 if (isMacosHost) {
     val compileMacosShareNative = tasks.register<CompileMacosShareNative>("compileMacosShareNative") {
-        description = "Builds libanimeko_macos_share.dylib (arm64 + x86_64) from src/main/objc"
+        description = "Builds libanimeko_macos_share.dylib (arm64) from src/main/objc"
         source = layout.projectDirectory.file("src/main/objc/animeko_macos_share.mm")
         javaHome = providers.environmentVariable("JAVA_HOME")
             .orElse(providers.systemProperty("java.home"))
