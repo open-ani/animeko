@@ -10,19 +10,18 @@
 package me.him188.ani.danmaku.api
 
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
-import me.him188.ani.utils.logging.debug
-import me.him188.ani.utils.logging.logger
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -77,22 +76,26 @@ fun emptyDanmakuCollection(): DanmakuCollection {
 }
 
 class TimeBasedDanmakuSession private constructor(
-    private val listFlow: Flow<List<DanmakuInfo>>,
+    private val listFlow: Flow<DanmakuTimeline>,
     private val flowCoroutineContext: CoroutineContext = EmptyCoroutineContext,
 ) : DanmakuCollection {
-    override val totalCount: Flow<Int?> = listFlow.map { it.size }
+    override val totalCount: Flow<Int?> = listFlow.map { it.items.size }
 
     companion object {
-        private val logger = logger<TimeBasedDanmakuSession>()
-
         fun create(
             listFlow: Flow<List<DanmakuInfo>>,
             coroutineContext: CoroutineContext = EmptyCoroutineContext,
         ): DanmakuCollection {
-            val list = listFlow.map { list ->
-                list.map { DanmakuSanitizer.sanitize(it) }.sortedBy { it.playTimeMillis }
-            }
-            return TimeBasedDanmakuSession(list, coroutineContext)
+            return createWithUpdates(listFlow.map { DanmakuTimeline(it) }, coroutineContext)
+        }
+
+        fun createWithUpdates(
+            updates: Flow<DanmakuTimeline>,
+            coroutineContext: CoroutineContext = EmptyCoroutineContext,
+        ): DanmakuCollection {
+            return TimeBasedDanmakuSession(updates.map { update ->
+                update.copy(items = update.items.map { DanmakuSanitizer.sanitize(it) }.sortedBy { it.playTimeMillis })
+            }, coroutineContext)
         }
 
 
@@ -129,47 +132,22 @@ class TimeBasedDanmakuSession private constructor(
         playbackSpeed: () -> Float,
         danmakuRegexFilterList: Flow<List<String>>,
     ): DanmakuSession {
-        val state = DanmakuSessionFlowState(
-            initialList = emptyList(),
-            repopulateThreshold = { 3.seconds.times(playbackSpeed().toDouble()) },
-            repopulateDistance = { 20.seconds },
-            repopulateMaxCount = Int.MAX_VALUE,
-        )
-        val algorithm = DanmakuSessionAlgorithm(state)
+        val repopulations = MutableStateFlow(0L)
         return object : DanmakuSession {
             override val events: Flow<DanmakuEvent> = channelFlow {
-
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    var currentList: List<DanmakuInfo> = emptyList()
-                    var currentFilterList: List<String> = emptyList()
-
-                    val filterChannel = danmakuRegexFilterList.produceIn(this)
-                    val danmakuChannel = listFlow.produceIn(this)
-
-                    while (true) {
-                        select {
-                            filterChannel.onReceive { filterList ->
-                                listFlow.firstOrNull()?.let { currentList = it }
-                                currentFilterList = filterList
-
-                                logger.debug("danmaku regex filter updated: danmaku size: ${currentList.size}")
-
-                                state.updateList(filterList(currentList, currentFilterList))
-                                state.requestRepopulate()
-                            }
-                            danmakuChannel.onReceive {
-                                currentList = it
-
-                                logger.debug("Danmaku list updated, size=${it.size}")
-
-                                state.updateList(filterList(currentList, currentFilterList))
-                                // 重新装填屏幕. 不能只重置 lastIndex: 那样下一次 tick 会从列表开头
-                                // 逐条 Add, 把当前时间之前的所有历史弹幕当作新弹幕一次性发出去.
-                                state.requestRepopulate()
-                            }
-                        }
-                    }
-                }
+                val state = DanmakuSessionFlowState(
+                    initialList = emptyList(),
+                    repopulateThreshold = { 3.seconds.times(playbackSpeed().toDouble()) },
+                    repopulateDistance = { 20.seconds },
+                    repopulateMaxCount = Int.MAX_VALUE,
+                )
+                val algorithm = DanmakuSessionAlgorithm(state)
+                val timeline = PlayingDanmakuTimeline()
+                val filterChannel = danmakuRegexFilterList.produceIn(this)
+                val danmakuChannel = listFlow.produceIn(this)
+                var current = DanmakuTimeline(emptyList())
+                var filters = emptyList<String>()
+                var appliedRepopulation = repopulations.value
 
                 // 一个单独协程收集当前进度和过滤配置
                 launch(start = CoroutineStart.UNDISPATCHED) {
@@ -185,13 +163,27 @@ class TimeBasedDanmakuSession private constructor(
                 }
 
                 while (true) {
+                    timeline.restoreOnSeek(state)
+                    val incoming = danmakuChannel.takeLatest()
+                    val newFilters = filterChannel.takeLatest()
+                    val filterChanged = newFilters != null && filters != newFilters
+                    if (newFilters != null) filters = newFilters
+                    if (incoming != null) current = incoming
+                    if (filterChanged || incoming != null) {
+                        timeline.update(current.copy(items = filterList(current.items, filters)), state)
+                    }
+                    val repopulation = repopulations.value
+                    if (filterChanged || appliedRepopulation != repopulation) {
+                        timeline.reset(state)
+                        appliedRepopulation = repopulation
+                    }
                     algorithm.tick(sendItem)
                     delay(1000 / 20) // always check for cancellation
                 }
             }.flowOn(flowCoroutineContext)
 
             override fun requestRepopulate() {
-                state.requestRepopulate()
+                repopulations.update { it + 1 }
             }
         }
 
@@ -234,6 +226,11 @@ class TimeBasedDanmakuSession private constructor(
 //            }
 //            .flowOn(coroutineContext)
     }
+}
+
+private fun <T : Any> ReceiveChannel<T>.takeLatest(): T? {
+    var latest = tryReceive().getOrNull() ?: return null
+    while (true) latest = tryReceive().getOrNull() ?: return latest
 }
 
 internal class DanmakuSessionFlowState(

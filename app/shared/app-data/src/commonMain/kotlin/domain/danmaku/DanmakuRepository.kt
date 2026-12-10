@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -9,19 +9,30 @@
 
 package me.him188.ani.app.domain.danmaku
 
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retry
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import me.him188.ani.app.data.models.preference.DanmakuCacheStrategy
+import me.him188.ani.app.data.network.danmaku.AniDandanplayPoolSource
 import me.him188.ani.app.data.network.danmaku.AniDanmakuProvider
 import me.him188.ani.app.data.network.danmaku.AniDanmakuSender
+import me.him188.ani.app.data.network.danmaku.SendDanmakuException
 import me.him188.ani.app.data.persistent.database.dao.DanmakuDao
 import me.him188.ani.app.data.persistent.database.dao.DanmakuEntity
 import me.him188.ani.app.data.persistent.database.dao.LocalDanmakuProvider
@@ -38,14 +49,13 @@ import me.him188.ani.app.ui.foundation.HasBackgroundScope
 import me.him188.ani.client.apis.DanmakuAniApi
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
+import me.him188.ani.danmaku.api.DanmakuServiceId
 import me.him188.ani.danmaku.api.provider.DanmakuFetchRequest
 import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
-import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
 import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
 import me.him188.ani.danmaku.api.provider.DanmakuProvider
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.danmaku.api.provider.MatchingDanmakuProvider
-import me.him188.ani.danmaku.api.provider.SimpleDanmakuProvider
 import me.him188.ani.danmaku.dandanplay.DandanplayDanmakuProvider
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.utils.ktor.ApiInvoker
@@ -53,10 +63,6 @@ import me.him188.ani.utils.logging.debug
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * 管理多个弹幕源 [DanmakuProvider]
@@ -69,56 +75,87 @@ class DanmakuRepository(
     private val getMediaCacheUseCase: GetMediaCacheUseCase,
     private val getSubjectEpisodeInfoBundleFlowUseCase: GetSubjectEpisodeInfoBundleFlowUseCase,
     private val settingsRepository: SettingsRepository,
+    private val serverPoolEnabled: () -> Boolean = { false },
 ) : HasBackgroundScope by BackgroundScope(parentCoroutineContext) {
 
     private val sender by lazy { AniDanmakuSender(danmakuApi) }
     private val localProvider = LocalDanmakuProvider(danmakuDao)
-    private val remoteProviders by lazy {
-        listOf(
-            AniDanmakuProvider(danmakuApi),
-            DandanplayDanmakuProvider(
-                dandanplayAppId = currentAniBuildConfig.dandanplayAppId,
-                dandanplayAppSecret = currentAniBuildConfig.dandanplayAppSecret,
-                httpClientProvider.get(),
-            ),
+    private val aniProvider = AniDanmakuProvider(danmakuApi)
+    private val dandanplayProvider by lazy {
+        DandanplayDanmakuProvider(
+            dandanplayAppId = currentAniBuildConfig.dandanplayAppId,
+            dandanplayAppSecret = currentAniBuildConfig.dandanplayAppSecret,
+            httpClientProvider.get(),
+            poolSource = AniDandanplayPoolSource(danmakuApi, serverPoolEnabled),
+            getFilteredCacheById = localProvider::getFilteredDandanplayById,
         )
     }
 
     val selfId: Flow<String?> get() = sender.selfId
 
-    fun getInteractiveDanmakuFetcherOrNull(providerId: DanmakuProviderId): DanmakuFetcher? {
-        return remoteProviders
-            .firstOrNull { it is MatchingDanmakuProvider && it.providerId == providerId }
-            ?.let { DanmakuFetcher(it) }
-    }
+    fun getInteractiveDanmakuFetcherOrNull(providerId: DanmakuProviderId): DanmakuFetcher? =
+        if (providerId == DanmakuProviderId.Dandanplay) DanmakuFetcher(dandanplayProvider) else null
 
-    fun fetchFromAllRemotes(request: DanmakuFetchRequest): Flow<List<DanmakuFetchResult>> {
-        return flow {
-            val fetchers = remoteProviders.map { DanmakuFetcher(it) }
-            val results = fetchers.map { fetcher ->
-                fetcher.fetch(request)
+    /** 每次发出一个来源的快照。本地读取与两个后端请求可以独立完成。 */
+    internal fun fetchUpdates(
+        request: DanmakuFetchRequest,
+        fileMatchRequests: Flow<DanmakuFetchRequest> = flowOf(request),
+        cacheAllowed: suspend () -> Boolean = { shouldCache(request.subjectId, request.episodeId) },
+    ): Flow<List<DanmakuFetchResult>> = channelFlow {
+        val local = async {
+            try {
+                localProvider.fetchAutomatic(request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.error(e) { "Failed to read cached danmaku" }
+                emptyList()
             }
-            emit(results.flatten())
         }
-    }
-
-    fun fetchFromLocal(request: DanmakuFetchRequest): Flow<List<DanmakuFetchResult>> {
-        return flow {
-            val result = localProvider.fetchAutomatic(request)
-            emit(result)
+        val dandanplay = dandanplayProvider.fetchAutomaticUpdates(
+            request,
+            filteredCache = {
+                local.await().filter { it.filteredDandanplayEpisodeId != null }.takeIf { it.isNotEmpty() }
+            },
+            fileMatchRequests = fileMatchRequests,
+        ).catch { error ->
+            if (error is CancellationException) throw error
+            logger.error(error) { "Failed to fetch Dandanplay danmaku" }
+            emit(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Dandanplay, DanmakuServiceId.Dandanplay)))
+        }
+        val updates = merge(
+            flow { emit(local.await()) },
+            flow { emit(DanmakuFetcher(aniProvider).fetch(request)) },
+            dandanplay,
+        )
+        var canCache: Boolean? = null
+        updates.onEach { if (it.isNotEmpty()) send(it) }.buffer().collect { results ->
+            if (results.none { it.providerId != DanmakuProviderId.Local }) return@collect
+            try {
+                val enabled = canCache ?: cacheAllowed().also { canCache = it }
+                if (enabled) saveToLocal(request.subjectId, request.episodeId, results, isAutomatic = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.error(e) { "Failed to cache danmaku" }
+            }
         }
     }
 
     fun cacheDanmakuIfNeeded(request: DanmakuFetchRequest) = backgroundScope.launch {
         if (shouldCache(request.subjectId, request.episodeId)) {
-            val remotes = fetchFromAllRemotes(request)
-            saveToLocal(request.subjectId, request.episodeId, remotes.first())
+            fetchUpdates(request, cacheAllowed = { true }).collect {}
         }
     }
 
-    fun cacheDanmakuIfNeeded(subjectId: Int, episodeId: Int, list: List<DanmakuFetchResult>) = backgroundScope.launch {
+    fun cacheDanmakuIfNeeded(
+        subjectId: Int,
+        episodeId: Int,
+        list: List<DanmakuFetchResult>,
+        isAutomatic: Boolean = true,
+    ) = backgroundScope.launch {
         if (shouldCache(subjectId, episodeId)) {
-            saveToLocal(subjectId, episodeId, list)
+            saveToLocal(subjectId, episodeId, list, isAutomatic)
         }
     }
 
@@ -132,17 +169,31 @@ class DanmakuRepository(
     private suspend fun saveToLocal(
         subjectId: Int,
         episodeId: Int,
-        list: List<DanmakuFetchResult>
+        list: List<DanmakuFetchResult>,
+        isAutomatic: Boolean,
     ) {
-        val entriesWithoutLocalSource = list
-            .filter { it.providerId != DanmakuProviderId.Local }
-            .flatMap { it.toEntityList(subjectId, episodeId) }
-        logger.info { "saveToLocal, subjectId: $subjectId, episodeId: $episodeId, danmaku size: ${entriesWithoutLocalSource.size}" }
-
-        if (entriesWithoutLocalSource.isNotEmpty()) {
-            danmakuDao.upsertAll(entriesWithoutLocalSource)
-            // todo: db 里可能有已经被删除的弹幕, 可能需要清理一下
+        val (filtered, successful) = list.filter {
+            it.providerId != DanmakuProviderId.Local && it.matchInfo.method !is DanmakuMatchMethod.NoMatch
+        }.partition { it.filteredDandanplayEpisodeId != null }
+        if (filtered.isNotEmpty()) {
+            localProvider.saveFilteredDandanplay(subjectId, episodeId, filtered, isAutomatic)
         }
+        if (successful.isEmpty()) return
+        val services = buildSet {
+            if (successful.any { it.providerId == DanmakuProviderId.Animeko }) add(DanmakuServiceId.Animeko)
+            if (successful.any { it.providerId == DanmakuProviderId.Dandanplay }) {
+                addAll(
+                    listOf(
+                        DanmakuServiceId.Dandanplay, DanmakuServiceId.Bilibili, DanmakuServiceId.Baha,
+                        DanmakuServiceId.AcFun, DanmakuServiceId.Tucao,
+                    ),
+                )
+            }
+        }
+        danmakuDao.replaceSources(
+            subjectId, episodeId, services,
+            successful.flatMap { it.toEntityList(subjectId, episodeId) },
+        )
     }
 
     /**
@@ -177,6 +228,8 @@ class DanmakuRepository(
     ): DanmakuInfo {
         return try {
             sender.send(episodeId, danmaku)
+        } catch (e: SendDanmakuException) {
+            throw e
         } catch (e: Throwable) {
             throw RepositoryException.wrapOrThrowCancellation(e)
         }
@@ -212,15 +265,7 @@ class DanmakuFetcher(
         return flow {
             emit(
                 withTimeout(60.seconds) {
-                    when (provider) {
-                        is MatchingDanmakuProvider -> {
-                            provider.fetchAutomatic(request)
-                        }
-
-                        is SimpleDanmakuProvider -> {
-                            provider.fetchAutomatic(request = request)
-                        }
-                    }
+                    provider.fetchAutomatic(request)
                 },
             )
         }.retry(1) {
@@ -233,15 +278,7 @@ class DanmakuFetcher(
         }.catch {
             emit(
                 listOf(
-                    DanmakuFetchResult(
-                        provider.providerId,
-                        DanmakuMatchInfo(
-                            provider.mainServiceId,
-                            0,
-                            DanmakuMatchMethod.NoMatch,
-                        ),
-                        list = emptyList(),
-                    ),
+                    DanmakuFetchResult.noMatch(provider.providerId, provider.mainServiceId),
                 ),
             )// 忽略错误, 否则一个源炸了会导致所有弹幕都不发射了
             // 必须要 emit 一个, 否则下面 .first 会出错
