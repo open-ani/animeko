@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -570,9 +571,10 @@ fun MediaProgressSlider(
         }
         // draw thumb
         val interactionSource = remember { MutableInteractionSource() }
+        val sliderState = remember { SliderState(state.displayPositionRatio) }
+        sliderState.value = state.displayPositionRatio
         Slider(
-            value = state.displayPositionRatio,
-            valueRange = 0f..1f,
+            state = sliderState,
             onValueChange = {
                 if (handlingTouchInput && touchSeekState?.state == TouchSeekState.State.Idle) {
                     touchSeekState.start()

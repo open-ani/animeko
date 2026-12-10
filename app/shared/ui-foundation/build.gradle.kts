@@ -50,7 +50,6 @@ kotlin {
         api(libs.compose.material3.adaptive.navigation0.get().toString())
 
         implementation(projects.utils.bbcode)
-        implementation(libs.constraintlayout.compose)
         api(projects.app.shared.pagingCompose)
 
         api(libs.koin.core)

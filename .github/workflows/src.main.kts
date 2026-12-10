@@ -584,7 +584,7 @@ fun getBuildJobBody(matrix: MatrixInstance): JobBuilder<BuildJobOutputs>.() -> U
         deleteLocalProperties()
         writeLocalProperties()
         setupAndroidSdkForWindowsArm64()
-        installJbr21()
+        installJbr25()
         chmod777()
         setupGradle()
 
@@ -733,7 +733,7 @@ fun WorkflowBuilder.addAndroidInstrumentedTestJobs(matrix: MatrixInstance) {
                 installEarlyOom()
                 deleteLocalProperties()
                 writeLocalProperties()
-                installJbr21()
+                installJbr25()
                 chmod777()
                 setupGradle()
                 androidInstrumentedTest(testJob)
@@ -1021,10 +1021,10 @@ fun JobBuilder<*>.addDesktopUpdateE2e(runner: Runner) {
         )
     }
     uses(
-        name = "Setup JDK 21 for the update E2E test",
+        name = "Setup JDK 25 for the update E2E test",
         action = SetupJava_Untyped(
             distribution_Untyped = "temurin",
-            javaVersion_Untyped = "21",
+            javaVersion_Untyped = "25",
         ),
     )
     run(
@@ -1316,7 +1316,7 @@ workflow(
             writeLocalProperties()
             updateJvmArgsInGradleProperties()
             setupAndroidSdkForWindowsArm64()
-            installJbr21()
+            installJbr25()
             chmod777()
             setupGradle()
 
@@ -1594,16 +1594,16 @@ class WithMatrix(
                     actionVersion = "v3",
                     inputs = mapOf(
                         "accept-android-sdk-licenses" to "true",
-                        // API 37 起 platform 包 id 带上了 minor version (`android-37.0`, 即 "Android SDK Platform 17").
-                        // 写成 `android-37` 会 Failed to find package. 与 gradle.properties 的 android.compile.sdk 对应.
-                        "packages" to "platform-tools platforms;android-37.0 build-tools;36.0.0",
+                        // API 37 起 platform 包 id 带上了 minor version (如 `android-37.1`).
+                        // 写成 `android-37` 会 Failed to find package. 与 gradle.properties 的 android.compile.sdk 和 android.compile.sdk.minor 对应.
+                        "packages" to "platform-tools platforms;android-37.1 build-tools;36.0.0",
                     ),
                 ),
             )
         }
     }
 
-    fun JobBuilder<*>.installJbr21() {
+    fun JobBuilder<*>.installJbr25() {
         // For mac
         fun downloadJbrUnix(
             filename: String,
@@ -1627,7 +1627,7 @@ class WithMatrix(
             ).outputs["jbrLocation"]
 
             runWithAttempts(
-                name = "Get JBR 21 for macOS AArch64",
+                name = "Get JBR 25 for macOS AArch64",
                 command = shell(
                     $$"""
         jbr_location="$jbrLocation"
@@ -1692,16 +1692,16 @@ class WithMatrix(
         when (matrix.runner.os) {
             OS.MACOS -> {
                 val jbrLocationExpr = if (matrix.arch == Arch.AARCH64) {
-                    downloadJbrUnix("jbrsdk_jcef-21.0.11-osx-aarch64-b1163.116.tar.gz")
+                    downloadJbrUnix("jbrsdk_jcef-25.0.5.1-osx-aarch64-b635.117.tar.gz")
                 } else {
-                    downloadJbrUnix("jbrsdk_jcef-21.0.11-osx-x64-b1163.116.tar.gz")
+                    downloadJbrUnix("jbrsdk_jcef-25.0.5.1-osx-x64-b635.117.tar.gz")
                 }
 
                 uses(
-                    name = "Setup JBR 21 for macOS ",
+                    name = "Setup JBR 25 for macOS ",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1711,15 +1711,15 @@ class WithMatrix(
             OS.WINDOWS -> {
                 val jbrLocationExpr = if (matrix.arch == Arch.AARCH64) {
                     // WoA-only: Windows ARM64 needs a JBR/JCEF build matching the process architecture.
-                    downloadJbrUsingPython("jbrsdk_jcef-21.0.11-windows-aarch64-b1163.116.tar.gz")
+                    downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-windows-aarch64-b635.117.tar.gz")
                 } else {
-                    downloadJbrUsingPython("jbrsdk_jcef-21.0.11-windows-x64-b1163.116.tar.gz")
+                    downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-windows-x64-b635.117.tar.gz")
                 }
                 uses(
-                    name = "Setup JBR 21 for Windows",
+                    name = "Setup JBR 25 for Windows",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1727,12 +1727,12 @@ class WithMatrix(
             }
 
             OS.UBUNTU -> {
-                val jbrLocationExpr = downloadJbrUsingPython("jbrsdk_jcef-21.0.11-linux-x64-b1163.116.tar.gz")
+                val jbrLocationExpr = downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-linux-x64-b635.117.tar.gz")
                 uses(
-                    name = "Setup JBR 21 for Ubuntu",
+                    name = "Setup JBR 25 for Ubuntu",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1742,7 +1742,7 @@ class WithMatrix(
 
         run(
             name = "Dump Local Properties",
-            command = shell($$"""echo "jvm.toolchain.version=21" >> local.properties"""),
+            command = shell($$"""echo "jvm.toolchain.version=25" >> local.properties"""),
         )
     }
 

@@ -25,7 +25,7 @@ fun <T1, T2, T3, T4, T5, T6, R> combineTransform(
     flow4: Flow<T4>,
     flow5: Flow<T5>,
     flow6: Flow<T6>,
-    @BuilderInference transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6) -> Unit
+    transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6) -> Unit
 ): Flow<R> = kotlinx.coroutines.flow.combineTransform(flow, flow2, flow3, flow4, flow5, flow6) { args: Array<*> ->
     transform(
         args[0] as T1,
@@ -49,7 +49,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, R> combineTransform(
     flow5: Flow<T5>,
     flow6: Flow<T6>,
     flow7: Flow<T7>,
-    @BuilderInference transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6, T7) -> Unit
+    transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6, T7) -> Unit
 ): Flow<R> =
     kotlinx.coroutines.flow.combineTransform(flow, flow2, flow3, flow4, flow5, flow6, flow7) { args: Array<*> ->
         transform(
@@ -76,7 +76,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, R> combineTransform(
     flow6: Flow<T6>,
     flow7: Flow<T7>,
     flow8: Flow<T8>,
-    @BuilderInference transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6, T7, T8) -> Unit
+    transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6, T7, T8) -> Unit
 ): Flow<R> =
     kotlinx.coroutines.flow.combineTransform(flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8) { args: Array<*> ->
         transform(
@@ -105,7 +105,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, R> combineTransform(
     flow7: Flow<T7>,
     flow8: Flow<T8>,
     flow9: Flow<T9>,
-    @BuilderInference transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6, T7, T8, T9) -> Unit
+    transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6, T7, T8, T9) -> Unit
 ): Flow<R> = kotlinx.coroutines.flow.combineTransform(
     flow,
     flow2,
@@ -145,7 +145,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, R> combineTransform(
     flow8: Flow<T8>,
     flow9: Flow<T9>,
     flow10: Flow<T10>,
-    @BuilderInference transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10) -> Unit
+    transform: suspend FlowCollector<R>.(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10) -> Unit
 ): Flow<R> = kotlinx.coroutines.flow.combineTransform(
     flow,
     flow2,

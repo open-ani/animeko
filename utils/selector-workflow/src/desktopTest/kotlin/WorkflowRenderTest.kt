@@ -9,13 +9,14 @@
 
 package me.him188.ani.utils.selectorworkflow
 
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Canvas
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.renderComposeScene
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import me.him188.ani.utils.selectorworkflow.draw.WorkflowLayout
 import me.him188.ani.utils.selectorworkflow.draw.WorkflowMetrics
 import me.him188.ani.utils.selectorworkflow.draw.drawSelectorWorkflow
@@ -47,22 +48,24 @@ class WorkflowRenderTest {
         error = Color(0xFFFFB4AB),
     )
 
+    /**
+     * 离屏渲染一帧. Paint、Path、文字这些绘图对象由 Compose 的图形后端提供, 后端在创建 Compose 场景时注册,
+     * 所以经由 [renderComposeScene] 绘制, 而不是直接往一张 [ImageBitmap] 上画.
+     */
     private fun render(
         timeline: SelectorWorkflowTimeline,
         time: Duration,
         width: Int = 508,
         height: Int = 172,
     ): ImageBitmap {
-        val bitmap = ImageBitmap(width, height)
-        val canvas = Canvas(bitmap)
         val layout = WorkflowLayout.of(timeline.config, WorkflowMetrics.Default)
-        CanvasDrawScope().draw(
-            Density(1f), LayoutDirection.Ltr, canvas, Size(width.toFloat(), height.toFloat()),
-        ) {
-            drawRect(Color(0xFF141218))
-            drawSelectorWorkflow(timeline.sampleAt(time), layout, palette)
-        }
-        return bitmap
+        val frame = timeline.sampleAt(time)
+        return renderComposeScene(width, height, Density(1f)) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Color(0xFF141218))
+                drawSelectorWorkflow(frame, layout, palette)
+            }
+        }.toComposeImageBitmap()
     }
 
     private fun ImageBitmap.distinctColors(): Int {

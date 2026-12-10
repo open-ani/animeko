@@ -30,7 +30,7 @@ fun <T1, T2, T3, T4, T5, T6, R> combine(
     flow4: Flow<T4>,
     flow5: Flow<T5>,
     flow6: Flow<T6>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6) -> R
 ): Flow<R> = combine(flow, flow2, flow3, flow4, flow5, flow6) { args: Array<*> ->
     transform(
         args[0] as T1,
@@ -50,7 +50,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, R> combine(
     flow5: Flow<T5>,
     flow6: Flow<T6>,
     flow7: Flow<T7>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7) -> R
 ): Flow<R> = combine(flow, flow2, flow3, flow4, flow5, flow6, flow7) { args: Array<*> ->
     transform(
         args[0] as T1,
@@ -72,7 +72,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, R> combine(
     flow6: Flow<T6>,
     flow7: Flow<T7>,
     flow8: Flow<T8>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8) -> R
 ): Flow<R> = combine(flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8) { args: Array<*> ->
     transform(
         args[0] as T1,
@@ -96,7 +96,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, R> combine(
     flow7: Flow<T7>,
     flow8: Flow<T8>,
     flow9: Flow<T9>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9) -> R
 ): Flow<R> = combine(flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8, flow9) { args: Array<*> ->
     transform(
         args[0] as T1,
@@ -122,7 +122,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, R> combine(
     flow8: Flow<T8>,
     flow9: Flow<T9>,
     flow10: Flow<T10>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10) -> R
 ): Flow<R> = combine(flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8, flow9, flow10) { args: Array<*> ->
     transform(
         args[0] as T1,
@@ -150,7 +150,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, R> combine(
     flow9: Flow<T9>,
     flow10: Flow<T10>,
     flow11: Flow<T11>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11) -> R
 ): Flow<R> = combine(
     flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8, flow9, flow10, flow11,
 ) { args: Array<*> ->
@@ -182,7 +182,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, R> combine(
     flow10: Flow<T10>,
     flow11: Flow<T11>,
     flow12: Flow<T12>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12) -> R
 ): Flow<R> = combine(
     flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8, flow9, flow10, flow11, flow12,
 ) { args: Array<*> ->
@@ -216,7 +216,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, R> combine(
     flow11: Flow<T11>,
     flow12: Flow<T12>,
     flow13: Flow<T13>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13) -> R
 ): Flow<R> = combine(
     flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8, flow9, flow10, flow11, flow12, flow13,
 ) { args: Array<*> ->
@@ -252,7 +252,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, R> combine(
     flow12: Flow<T12>,
     flow13: Flow<T13>,
     flow14: Flow<T14>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14) -> R
 ): Flow<R> = combine(
     flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8, flow9, flow10, flow11, flow12, flow13, flow14,
 ) { args: Array<*> ->
@@ -290,7 +290,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, R> combin
     flow13: Flow<T13>,
     flow14: Flow<T14>,
     flow15: Flow<T15>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15) -> R
 ): Flow<R> = combine(
     flow, flow2, flow3, flow4, flow5, flow6, flow7, flow8, flow9, flow10, flow11, flow12, flow13, flow14, flow15,
 ) { args: Array<*> ->
@@ -330,7 +330,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, R> c
     flow14: Flow<T14>,
     flow15: Flow<T15>,
     flow16: Flow<T16>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16) -> R
 ): Flow<R> = combine(
     flow,
     flow2,
@@ -387,7 +387,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17,
     flow15: Flow<T15>,
     flow16: Flow<T16>,
     flow17: Flow<T17>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17) -> R
 ): Flow<R> = combine(
     flow,
     flow2,
@@ -447,7 +447,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17,
     flow16: Flow<T16>,
     flow17: Flow<T17>,
     flow18: Flow<T18>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18) -> R
 ): Flow<R> = combine(
     flow,
     flow2,
@@ -510,7 +510,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17,
     flow17: Flow<T17>,
     flow18: Flow<T18>,
     flow19: Flow<T19>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19) -> R
 ): Flow<R> = combine(
     flow,
     flow2,
@@ -576,7 +576,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17,
     flow18: Flow<T18>,
     flow19: Flow<T19>,
     flow20: Flow<T20>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20) -> R
 ): Flow<R> = combine(
     flow,
     flow2,
@@ -645,7 +645,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17,
     flow19: Flow<T19>,
     flow20: Flow<T20>,
     flow21: Flow<T21>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21) -> R
 ): Flow<R> = combine(
     flow,
     flow2,
@@ -717,7 +717,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17,
     flow20: Flow<T20>,
     flow21: Flow<T21>,
     flow22: Flow<T22>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22) -> R
 ): Flow<R> = combine(
     flow,
     flow2,
@@ -792,7 +792,7 @@ fun <T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17,
     flow21: Flow<T21>,
     flow22: Flow<T22>,
     flow23: Flow<T23>,
-    @BuilderInference transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23) -> R
+    transform: suspend (T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23) -> R
 ): Flow<R> = combine(
     flow,
     flow2,

@@ -41,14 +41,14 @@ fun VerticalSlider(
         )
     },
 ) {
+    val state = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
+    state.value = value
     Slider(
+        state = state,
         colors = colors,
         interactionSource = interactionSource,
         onValueChangeFinished = onValueChangeFinished,
-        steps = steps,
-        valueRange = valueRange,
         enabled = enabled,
-        value = value,
         onValueChange = onValueChange,
         modifier = Modifier
             .graphicsLayer {
