@@ -54,7 +54,6 @@ dependencies {
             "windows-x64" -> runtimeOnly(libs.mediamp.mpv.runtime.windows.x64)
             "windows-arm64" -> runtimeOnly(libs.mediamp.mpv.runtime.windows.arm64)
             "linux-x64" -> runtimeOnly(libs.mediamp.mpv.runtime.linux.x64)
-            "macos-x64" -> runtimeOnly(libs.mediamp.mpv.runtime.macos.x64)
             "macos-arm64" -> runtimeOnly(libs.mediamp.mpv.runtime.macos.arm64)
             else -> {}
         }
@@ -63,7 +62,6 @@ dependencies {
     when (val triple = getOsTriple()) {
         "windows-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.windows.x64)
         "linux-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.linux.x64)
-        "macos-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.macos.x64)
         "macos-arm64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.macos.arm64)
         "windows-arm64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.windows.arm64)
         else -> throw UnsupportedOperationException("Unknown os: $triple")
@@ -100,7 +98,6 @@ compose.desktop {
     application {
         jvmArgs(
             "-XX:+UseZGC",
-            "-XX:+ZGenerational",
             "-XX:SoftMaxHeapSize=512m",
             "-XX:-UseBASE64Intrinsics",
             "-Dorg.slf4j.simpleLogger.defaultLogLevel=TRACE",
@@ -244,7 +241,9 @@ afterEvaluate {
     val os = getOs()
     when (os) {
         Os.Windows -> {
-            tasks.named("createRuntimeImage", AbstractJLinkTask::class) {
+            // 每个 build type 有自己的 jlink 任务 (createRuntimeImage, createReleaseRuntimeImage),
+            // 各自产出一份运行时镜像, 每一份都要带上 JCEF 的文件.
+            tasks.withType(AbstractJLinkTask::class).configureEach {
                 val dirsNames = listOf(
                     // From your (JBR's) Java Home to Packed Java Home 
                     "bin/jcef_helper.exe" to "bin/jcef_helper.exe",
@@ -292,7 +291,8 @@ afterEvaluate {
         Os.MacOS -> {
             // JCEF needs the JBR's Contents/Frameworks (CEF framework + helpers) next to the packed
             // runtime's Home; jpackage only copies Home, so the app crashes at JCEF init without this.
-            listOf("createDistributable", "createReleaseDistributable").forEach { taskName ->
+            // The *Impl tasks are the jpackage tasks that produce the app image, see below.
+            listOf("createDistributableImpl", "createReleaseDistributableImpl").forEach { taskName ->
                 tasks.named(taskName, AbstractJPackageTask::class) {
                     val dirsNames = listOf(
                         // From your (JBR's) Java Home to Packed Java Home
@@ -349,8 +349,12 @@ tasks.withType(KotlinCompilationTask::class) {
 }
 
 //kotlin.sourceSets.main.get().resources.srcDir(project(":common").projectDir.resolve("src/androidMain/res/raw"))
+// `createReleaseDistributable` 只是一个聚合任务: 它依赖真正运行 jpackage 生成 app image 的
+// `createReleaseDistributableImpl`, 并把后者的输出目录作为自己的输出.
+// 后处理挂在 Impl 任务上, 成为生成 app image 的一部分, 这样所有消费 app image 的任务
+// (createReleaseDistributable, 安装包, runReleaseDistributable, AOT 归档) 拿到的都是处理后的结果.
 afterEvaluate {
-    tasks.named("createReleaseDistributable", AbstractJPackageTask::class) {
+    tasks.named("createReleaseDistributableImpl", AbstractJPackageTask::class) {
         doLast {
             unpackComposeDesktopNativeLibraries()
             reconstructLinuxSolink()
@@ -358,6 +362,8 @@ afterEvaluate {
             restoreLinuxRuntimeExecutables()
             // 上面的步骤会重打包 jar.
             normalizeJarsForReproducibility()
+            // zip 发布包不保存符号链接, 签名之前把它们换成普通文件.
+            replaceMacAppSymbolicLinksWithCopies()
             // 必须最后执行: 前面的步骤 (包括另一个 afterEvaluate 里复制 CEF) 都会改动已签名的 .app.
             signMacAppBundleAdHoc()
         }
@@ -398,8 +404,6 @@ if (getOs() == Os.Windows || getOs() == Os.MacOS) {
 
 idea {
     module {
-        excludeDirs.add(file("appResources/macos-x64/lib"))
-        excludeDirs.add(file("appResources/macos-x64/plugins"))
         excludeDirs.add(file("appResources/macos-arm64/lib"))
         excludeDirs.add(file("appResources/macos-arm64/plugins"))
         excludeDirs.add(file("appResources/windows-x64/lib"))

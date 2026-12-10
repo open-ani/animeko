@@ -363,14 +363,6 @@ sealed class Runner(
         labels = setOf("windows-11-arm"),
     )
 
-    object GithubMacOS15Intel : GithubHosted(
-        id = "github-macos-15-intel",
-        displayName = "macOS 15 x86_64 (GitHub)",
-        os = OS.MACOS,
-        arch = Arch.X64,
-        labels = setOf("macos-15-intel"),
-    )
-
     object GithubMacOS15AppleSilicon : GithubHosted(
         id = "github-macos-15-apple",
         displayName = "macOS 15 AArch64 (GitHub)",
@@ -490,22 +482,6 @@ run {
         gradleHeap = "8g",
         kotlinCompilerInProcess = true,
     )
-    val ghMac15Intel = MatrixInstance(
-        runner = Runner.GithubMacOS15Intel,
-        uploadApk = false, // all ABIs
-        runAndroidInstrumentedTests = false,
-        composeResourceTriple = "macos-x64",
-        uploadDesktopInstallers = true,
-        enableIos = true,
-        extraGradleArgs = listOf(
-            "-P$ANI_ANDROID_ABIS=arm64-v8a",
-        ),
-        runTests = false,
-        buildIosFramework = false,
-        buildAllAndroidAbis = false,
-        gradleHeap = "6g",
-        kotlinCompilerHeap = "6g",
-    )
     val ghMac15AppleSilicon = MatrixInstance(
         // upload macos aarch64 dmg, see #1479
         runner = Runner.GithubMacOS15AppleSilicon,
@@ -547,7 +523,6 @@ run {
         ghWin,
         ghWinArm64,
         ghUbuntu2404,
-        ghMac15Intel,
         selfMac15.copy(
             // 即使自己机器上传的 dmg 安装时会有问题 (#1479), 也在 build 时使用它, 避免使用太多 GitHub 机器占用并行.
             // 发版时还是使用 GitHub
@@ -566,7 +541,6 @@ run {
             extraGradleArgs = selfMac15.extraGradleArgs.filterNot { it.startsWith("-P$ANI_ANDROID_ABIS=") },
         ), // android apks
         ghMac15AppleSilicon, // macos AArch64 installer
-        ghMac15Intel, // macos x64 portable
         ghUbuntu2404, // linux app image + Android APKs
     )
 }
@@ -584,7 +558,7 @@ fun getBuildJobBody(matrix: MatrixInstance): JobBuilder<BuildJobOutputs>.() -> U
         deleteLocalProperties()
         writeLocalProperties()
         setupAndroidSdkForWindowsArm64()
-        installJbr21()
+        installJbr25()
         chmod777()
         setupGradle()
 
@@ -733,7 +707,7 @@ fun WorkflowBuilder.addAndroidInstrumentedTestJobs(matrix: MatrixInstance) {
                 installEarlyOom()
                 deleteLocalProperties()
                 writeLocalProperties()
-                installJbr21()
+                installJbr25()
                 chmod777()
                 setupGradle()
                 androidInstrumentedTest(testJob)
@@ -758,8 +732,8 @@ object ArtifactNames {
     fun linuxAppImage(arch: Arch) = "ani-linux-${arch}.AppImage"
 
     /**
-     * Windows 和 macOS 的 zip 发布包, 与 Release 的 zip 格式相同. Windows 和 macOS x64 直接安装它,
-     * 三者都用它和 [desktopPackageManifest] 增量拼包.
+     * Windows 和 macOS 的 zip 发布包, 与 Release 的 zip 格式相同. Windows 直接安装它,
+     * 两者都用它和 [desktopPackageManifest] 增量拼包.
      */
     fun desktopPackage(os: OS, arch: Arch) = "ani-${os}-${arch}.zip"
 
@@ -781,7 +755,6 @@ fun getVerifyJobBody(
         // but we are free to remove anything from the GitHub-hosted runners
 
         when (runner.os to runner.arch) {
-            OS.MACOS to Arch.X64,
             OS.MACOS to Arch.AARCH64 -> {
                 run(
                     name = "Delete libraries from system",
@@ -1021,10 +994,11 @@ fun JobBuilder<*>.addDesktopUpdateE2e(runner: Runner) {
         )
     }
     uses(
-        name = "Setup JDK 21 for the update E2E test",
+        name = "Setup JDK 25 for the update E2E test",
         action = SetupJava_Untyped(
-            distribution_Untyped = "temurin",
-            javaVersion_Untyped = "21",
+            // Temurin 没有 Windows ARM64 的 JDK 25. Microsoft Build of OpenJDK 覆盖运行这个测试的所有平台.
+            distribution_Untyped = "microsoft",
+            javaVersion_Untyped = "25",
         ),
     )
     run(
@@ -1316,7 +1290,7 @@ workflow(
             writeLocalProperties()
             updateJvmArgsInGradleProperties()
             setupAndroidSdkForWindowsArm64()
-            installJbr21()
+            installJbr25()
             chmod777()
             setupGradle()
 
@@ -1594,16 +1568,16 @@ class WithMatrix(
                     actionVersion = "v3",
                     inputs = mapOf(
                         "accept-android-sdk-licenses" to "true",
-                        // API 37 起 platform 包 id 带上了 minor version (`android-37.0`, 即 "Android SDK Platform 17").
-                        // 写成 `android-37` 会 Failed to find package. 与 gradle.properties 的 android.compile.sdk 对应.
-                        "packages" to "platform-tools platforms;android-37.0 build-tools;36.0.0",
+                        // API 37 起 platform 包 id 带上了 minor version (如 `android-37.1`).
+                        // 写成 `android-37` 会 Failed to find package. 与 gradle.properties 的 android.compile.sdk 和 android.compile.sdk.minor 对应.
+                        "packages" to "platform-tools platforms;android-37.1 build-tools;36.0.0",
                     ),
                 ),
             )
         }
     }
 
-    fun JobBuilder<*>.installJbr21() {
+    fun JobBuilder<*>.installJbr25() {
         // For mac
         fun downloadJbrUnix(
             filename: String,
@@ -1627,7 +1601,7 @@ class WithMatrix(
             ).outputs["jbrLocation"]
 
             runWithAttempts(
-                name = "Get JBR 21 for macOS AArch64",
+                name = "Get JBR 25 for macOS AArch64",
                 command = shell(
                     $$"""
         jbr_location="$jbrLocation"
@@ -1691,17 +1665,13 @@ class WithMatrix(
 
         when (matrix.runner.os) {
             OS.MACOS -> {
-                val jbrLocationExpr = if (matrix.arch == Arch.AARCH64) {
-                    downloadJbrUnix("jbrsdk_jcef-21.0.11-osx-aarch64-b1163.116.tar.gz")
-                } else {
-                    downloadJbrUnix("jbrsdk_jcef-21.0.11-osx-x64-b1163.116.tar.gz")
-                }
+                val jbrLocationExpr = downloadJbrUnix("jbrsdk_jcef-25.0.5.1-osx-aarch64-b635.117.tar.gz")
 
                 uses(
-                    name = "Setup JBR 21 for macOS ",
+                    name = "Setup JBR 25 for macOS ",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1711,15 +1681,15 @@ class WithMatrix(
             OS.WINDOWS -> {
                 val jbrLocationExpr = if (matrix.arch == Arch.AARCH64) {
                     // WoA-only: Windows ARM64 needs a JBR/JCEF build matching the process architecture.
-                    downloadJbrUsingPython("jbrsdk_jcef-21.0.11-windows-aarch64-b1163.116.tar.gz")
+                    downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-windows-aarch64-b635.117.tar.gz")
                 } else {
-                    downloadJbrUsingPython("jbrsdk_jcef-21.0.11-windows-x64-b1163.116.tar.gz")
+                    downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-windows-x64-b635.117.tar.gz")
                 }
                 uses(
-                    name = "Setup JBR 21 for Windows",
+                    name = "Setup JBR 25 for Windows",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1727,12 +1697,12 @@ class WithMatrix(
             }
 
             OS.UBUNTU -> {
-                val jbrLocationExpr = downloadJbrUsingPython("jbrsdk_jcef-21.0.11-linux-x64-b1163.116.tar.gz")
+                val jbrLocationExpr = downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-linux-x64-b635.117.tar.gz")
                 uses(
-                    name = "Setup JBR 21 for Ubuntu",
+                    name = "Setup JBR 25 for Ubuntu",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1742,7 +1712,7 @@ class WithMatrix(
 
         run(
             name = "Dump Local Properties",
-            command = shell($$"""echo "jvm.toolchain.version=21" >> local.properties"""),
+            command = shell($$"""echo "jvm.toolchain.version=25" >> local.properties"""),
         )
     }
 
@@ -2191,19 +2161,11 @@ class WithMatrix(
         }
 
         if (matrix.isMacOS) {
-            if (matrix.isAArch64) {
-                // macOS uses installers
-                runGradle(
-                    name = "Package Desktop",
-                    tasks = arrayOf("packageReleaseDistributionForCurrentOS"), // dmg
-                )
-            } else {
-                // x64 uses portable
-                runGradle(
-                    name = "Package Desktop",
-                    tasks = arrayOf("createReleaseDistributable"),
-                )
-            }
+            // macOS uses installers
+            runGradle(
+                name = "Package Desktop",
+                tasks = arrayOf("packageReleaseDistributionForCurrentOS"), // dmg
+            )
         }
 
         if (matrix.isUbuntu) {
@@ -2583,7 +2545,6 @@ val MatrixInstance.isUbuntu get() = os == OS.UBUNTU
 val MatrixInstance.isUnix get() = (os == OS.UBUNTU) or (os == (OS.MACOS))
 
 val MatrixInstance.isMacOSAArch64 get() = (os == OS.MACOS) and (arch == Arch.AARCH64)
-val MatrixInstance.isMacOSX64 get() = (os == OS.MACOS) and (arch == Arch.X64)
 val MatrixInstance.isWindowsAArch64 get() = (os == OS.WINDOWS) and (arch == Arch.AARCH64)
 
 // only for highlighting (though this does not work in KT 2.1.0)

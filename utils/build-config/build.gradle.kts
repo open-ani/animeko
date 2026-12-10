@@ -20,8 +20,8 @@ fun javaStringLiteral(value: String): String =
 android {
     val idGroup = "me.him188.ani"
     namespace = "$idGroup.buildconfig"
+    compileSdk { useAniCompileSdk(project) }
     defaultConfig {
-        compileSdk = getIntProperty("android.compile.sdk")
         minSdk = getIntProperty("android.min.sdk")
     }
 

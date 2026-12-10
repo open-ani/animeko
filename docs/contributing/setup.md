@@ -5,7 +5,7 @@
 
 ## 主流程
 
-Animeko 使用 Gradle 构建，就是通常的 Kotlin/Android 构建方式。如果你熟悉，可以直接 clone 导入项目就行。但是要注意必须使用 JetBrains Runtime JDK (附带 JCEF 的版本)，版本必须为 21，否则会无法构建桌面端。可以参考下文[教程](#无法构建桌面端-jdk-不兼容--找不到-cef-相关类)。
+Animeko 使用 Gradle 构建，就是通常的 Kotlin/Android 构建方式。如果你熟悉，可以直接 clone 导入项目就行。但是要注意必须使用 JetBrains Runtime JDK (附带 JCEF 的版本)，版本必须为 25，否则会无法构建桌面端。可以参考下文[教程](#无法构建桌面端-jdk-不兼容--找不到-cef-相关类)。
 
 若你不熟悉 Kotlin/Android 开发，可以参考以下步骤：
 
@@ -17,7 +17,7 @@ Animeko 使用 Gradle 构建，就是通常的 Kotlin/Android 构建方式。如
 > [!TIP]
 > **默认会使用以下配置**
 >
-> - JDK 会由 Gradle 自动下载并使用正确的 JBR 21
+> - JDK 会由 Gradle 自动下载并使用正确的 JBR 25
 > - Android 默认只构建 `arm64-v8a`
 > - iOS 默认关闭
 >
@@ -64,10 +64,10 @@ Clone 后第一次导入项目可能需要 30 分钟下载依赖。
 ### 无法构建桌面端 (JDK 不兼容 / 找不到 CEF 相关类)
 
 由于 PC 端使用 [JCEF](https://github.com/jetbrains/jcef) (内置浏览器)，JDK 必须使用 JetBrains
-Runtime (附带 JCEF 的版本)，版本必须为 21，下文简称 JBR。
+Runtime (附带 JCEF 的版本)，版本必须为 25，下文简称 JBR。
 
 可以自行安装 JBR。在 Android Studio 或 IntelliJ IDEA 中，可打开设置
-`Build, Execution, Deployment -> Build Tools -> Gradle`，将 Gradle JDK 改为 JBR (JCEF) 21。
+`Build, Execution, Deployment -> Build Tools -> Gradle`，将 Gradle JDK 改为 JBR (JCEF) 25。
 
 <img src="images/idea-settings-download-jdk.png" alt="download jbr" width="400"/>
 <img src="images/idea-settings-download-jdk-version.png" alt="choose version" width="200"/>

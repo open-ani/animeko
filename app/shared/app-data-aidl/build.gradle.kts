@@ -14,8 +14,8 @@ plugins {
 android {
     val idGroup = "me.him188.ani"
     namespace = "me.him188.ani.app.data.aidl"
+    compileSdk { useAniCompileSdk(project) }
     defaultConfig {
-        compileSdk = getIntProperty("android.compile.sdk")
         minSdk = getIntProperty("android.min.sdk")
     }
     buildFeatures {

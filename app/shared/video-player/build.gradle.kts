@@ -56,9 +56,8 @@ kotlin {
         }
 
         api(libs.kotlinx.coroutines.swing)
-        // desktopMain 是所有桌面平台共用的 source set, 需同时引入两种后端的 API,
-        // 运行时按平台加载对应 native library (见 app/desktop). mpv: Windows x64 / Windows arm64 / Linux x64 / macOS arm64,
-        // VLC: macOS x64.
+        // desktopMain 是所有桌面平台共用的 source set, 这里引入 mpv 后端的 API,
+        // 各平台的 native library 由 app/desktop 按构建主机引入.
         api(libs.mediamp.mpv)
     }
     sourceSets.appleMain.dependencies {
