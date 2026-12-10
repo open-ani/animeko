@@ -363,14 +363,6 @@ sealed class Runner(
         labels = setOf("windows-11-arm"),
     )
 
-    object GithubMacOS15Intel : GithubHosted(
-        id = "github-macos-15-intel",
-        displayName = "macOS 15 x86_64 (GitHub)",
-        os = OS.MACOS,
-        arch = Arch.X64,
-        labels = setOf("macos-15-intel"),
-    )
-
     object GithubMacOS15AppleSilicon : GithubHosted(
         id = "github-macos-15-apple",
         displayName = "macOS 15 AArch64 (GitHub)",
@@ -490,22 +482,6 @@ run {
         gradleHeap = "8g",
         kotlinCompilerInProcess = true,
     )
-    val ghMac15Intel = MatrixInstance(
-        runner = Runner.GithubMacOS15Intel,
-        uploadApk = false, // all ABIs
-        runAndroidInstrumentedTests = false,
-        composeResourceTriple = "macos-x64",
-        uploadDesktopInstallers = true,
-        enableIos = true,
-        extraGradleArgs = listOf(
-            "-P$ANI_ANDROID_ABIS=arm64-v8a",
-        ),
-        runTests = false,
-        buildIosFramework = false,
-        buildAllAndroidAbis = false,
-        gradleHeap = "6g",
-        kotlinCompilerHeap = "6g",
-    )
     val ghMac15AppleSilicon = MatrixInstance(
         // upload macos aarch64 dmg, see #1479
         runner = Runner.GithubMacOS15AppleSilicon,
@@ -547,7 +523,6 @@ run {
         ghWin,
         ghWinArm64,
         ghUbuntu2404,
-        ghMac15Intel,
         selfMac15.copy(
             // 即使自己机器上传的 dmg 安装时会有问题 (#1479), 也在 build 时使用它, 避免使用太多 GitHub 机器占用并行.
             // 发版时还是使用 GitHub
@@ -566,7 +541,6 @@ run {
             extraGradleArgs = selfMac15.extraGradleArgs.filterNot { it.startsWith("-P$ANI_ANDROID_ABIS=") },
         ), // android apks
         ghMac15AppleSilicon, // macos AArch64 installer
-        ghMac15Intel, // macos x64 portable
         ghUbuntu2404, // linux app image + Android APKs
     )
 }
@@ -758,8 +732,8 @@ object ArtifactNames {
     fun linuxAppImage(arch: Arch) = "ani-linux-${arch}.AppImage"
 
     /**
-     * Windows 和 macOS 的 zip 发布包, 与 Release 的 zip 格式相同. Windows 和 macOS x64 直接安装它,
-     * 三者都用它和 [desktopPackageManifest] 增量拼包.
+     * Windows 和 macOS 的 zip 发布包, 与 Release 的 zip 格式相同. Windows 直接安装它,
+     * 两者都用它和 [desktopPackageManifest] 增量拼包.
      */
     fun desktopPackage(os: OS, arch: Arch) = "ani-${os}-${arch}.zip"
 
@@ -781,7 +755,6 @@ fun getVerifyJobBody(
         // but we are free to remove anything from the GitHub-hosted runners
 
         when (runner.os to runner.arch) {
-            OS.MACOS to Arch.X64,
             OS.MACOS to Arch.AARCH64 -> {
                 run(
                     name = "Delete libraries from system",
@@ -1023,7 +996,8 @@ fun JobBuilder<*>.addDesktopUpdateE2e(runner: Runner) {
     uses(
         name = "Setup JDK 25 for the update E2E test",
         action = SetupJava_Untyped(
-            distribution_Untyped = "temurin",
+            // Temurin 没有 Windows ARM64 的 JDK 25. Microsoft Build of OpenJDK 覆盖运行这个测试的所有平台.
+            distribution_Untyped = "microsoft",
             javaVersion_Untyped = "25",
         ),
     )
@@ -1691,11 +1665,7 @@ class WithMatrix(
 
         when (matrix.runner.os) {
             OS.MACOS -> {
-                val jbrLocationExpr = if (matrix.arch == Arch.AARCH64) {
-                    downloadJbrUnix("jbrsdk_jcef-25.0.5.1-osx-aarch64-b635.117.tar.gz")
-                } else {
-                    downloadJbrUnix("jbrsdk_jcef-25.0.5.1-osx-x64-b635.117.tar.gz")
-                }
+                val jbrLocationExpr = downloadJbrUnix("jbrsdk_jcef-25.0.5.1-osx-aarch64-b635.117.tar.gz")
 
                 uses(
                     name = "Setup JBR 25 for macOS ",
@@ -2191,19 +2161,11 @@ class WithMatrix(
         }
 
         if (matrix.isMacOS) {
-            if (matrix.isAArch64) {
-                // macOS uses installers
-                runGradle(
-                    name = "Package Desktop",
-                    tasks = arrayOf("packageReleaseDistributionForCurrentOS"), // dmg
-                )
-            } else {
-                // x64 uses portable
-                runGradle(
-                    name = "Package Desktop",
-                    tasks = arrayOf("createReleaseDistributable"),
-                )
-            }
+            // macOS uses installers
+            runGradle(
+                name = "Package Desktop",
+                tasks = arrayOf("packageReleaseDistributionForCurrentOS"), // dmg
+            )
         }
 
         if (matrix.isUbuntu) {
@@ -2583,7 +2545,6 @@ val MatrixInstance.isUbuntu get() = os == OS.UBUNTU
 val MatrixInstance.isUnix get() = (os == OS.UBUNTU) or (os == (OS.MACOS))
 
 val MatrixInstance.isMacOSAArch64 get() = (os == OS.MACOS) and (arch == Arch.AARCH64)
-val MatrixInstance.isMacOSX64 get() = (os == OS.MACOS) and (arch == Arch.X64)
 val MatrixInstance.isWindowsAArch64 get() = (os == OS.WINDOWS) and (arch == Arch.AARCH64)
 
 // only for highlighting (though this does not work in KT 2.1.0)

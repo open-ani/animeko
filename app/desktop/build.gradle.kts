@@ -54,7 +54,6 @@ dependencies {
             "windows-x64" -> runtimeOnly(libs.mediamp.mpv.runtime.windows.x64)
             "windows-arm64" -> runtimeOnly(libs.mediamp.mpv.runtime.windows.arm64)
             "linux-x64" -> runtimeOnly(libs.mediamp.mpv.runtime.linux.x64)
-            "macos-x64" -> runtimeOnly(libs.mediamp.mpv.runtime.macos.x64)
             "macos-arm64" -> runtimeOnly(libs.mediamp.mpv.runtime.macos.arm64)
             else -> {}
         }
@@ -63,7 +62,6 @@ dependencies {
     when (val triple = getOsTriple()) {
         "windows-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.windows.x64)
         "linux-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.linux.x64)
-        "macos-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.macos.x64)
         "macos-arm64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.macos.arm64)
         "windows-arm64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.windows.arm64)
         else -> throw UnsupportedOperationException("Unknown os: $triple")
@@ -364,6 +362,8 @@ afterEvaluate {
             restoreLinuxRuntimeExecutables()
             // 上面的步骤会重打包 jar.
             normalizeJarsForReproducibility()
+            // zip 发布包不保存符号链接, 签名之前把它们换成普通文件.
+            replaceMacAppSymbolicLinksWithCopies()
             // 必须最后执行: 前面的步骤 (包括另一个 afterEvaluate 里复制 CEF) 都会改动已签名的 .app.
             signMacAppBundleAdHoc()
         }
@@ -404,8 +404,6 @@ if (getOs() == Os.Windows || getOs() == Os.MacOS) {
 
 idea {
     module {
-        excludeDirs.add(file("appResources/macos-x64/lib"))
-        excludeDirs.add(file("appResources/macos-x64/plugins"))
         excludeDirs.add(file("appResources/macos-arm64/lib"))
         excludeDirs.add(file("appResources/macos-arm64/plugins"))
         excludeDirs.add(file("appResources/windows-x64/lib"))

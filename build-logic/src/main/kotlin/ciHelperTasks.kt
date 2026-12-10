@@ -456,21 +456,19 @@ abstract class UploadDesktopInstallersTask : ReleaseUploadTask() {
             ReleaseHostOs.WINDOWS -> uploadZipDistribution(fullVersion, osName = "windows")
 
             ReleaseHostOs.MACOS -> {
-                if (currentReleaseHostArch() == "aarch64") {
-                    // 首次安装用 dmg, 版本 API 也返回 dmg; zip 只供应用内增量更新拼包, 客户端从 dmg 地址派生它的地址.
-                    uploadReleaseAsset(
-                        name = ReleaseArtifactNames.desktopDistributionFile(
-                            fullVersion = fullVersion,
-                            osName = "macos",
-                            extension = "dmg",
-                        ),
-                        contentType = "application/octet-stream",
-                        file = findSingleFile(
-                            directory = requiredDirectory(binaryDirectory, "binaryDirectory").resolve("dmg"),
-                            extension = "dmg",
-                        ),
-                    )
-                }
+                // 首次安装用 dmg, 版本 API 也返回 dmg; zip 只供应用内增量更新拼包, 客户端从 dmg 地址派生它的地址.
+                uploadReleaseAsset(
+                    name = ReleaseArtifactNames.desktopDistributionFile(
+                        fullVersion = fullVersion,
+                        osName = "macos",
+                        extension = "dmg",
+                    ),
+                    contentType = "application/octet-stream",
+                    file = findSingleFile(
+                        directory = requiredDirectory(binaryDirectory, "binaryDirectory").resolve("dmg"),
+                        extension = "dmg",
+                    ),
+                )
                 uploadZipDistribution(fullVersion, osName = "macos")
             }
 
