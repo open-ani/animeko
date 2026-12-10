@@ -597,6 +597,31 @@ class EpisodeVideoControllerTest {
     }
 
     @Test
+    fun `player stats overlay toggles with I key and shows current playback info`() = runAniComposeUiTest {
+        lateinit var playerState: TestMediampPlayer
+        setContent {
+            Player(GestureFamily.MOUSE, onPlayerStateCreated = { playerState = it })
+        }
+        waitForIdle()
+        runOnIdle {
+            assertEquals(MediaStatus.Ready, playerState.state.value.mediaStatus)
+            playerState.injectPosition(20_000L)
+        }
+        waitForIdle() // let the state machine process the injected position
+
+        // 这个格式的进度文本只出现在播放信息面板里
+        val statsProgress = onNodeWithText("0:20 / 1:40")
+        statsProgress.assertDoesNotExist()
+
+        // 播放信息在 UI 线程之外采集, 面板内容异步到达
+        videoGestureHost.performKeyInput { pressKey(Key.I) }
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { statsProgress.exists() }
+
+        videoGestureHost.performKeyInput { pressKey(Key.I) }
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { statsProgress.doesNotExist() }
+    }
+
+    @Test
     fun `watch together popup follows controller while video fills page`() = runAniComposeUiTest {
         val visibleControllerState = PlayerControllerState(NORMAL_VISIBLE)
         val watchTogetherPlayerController = WatchTogetherPlayerController()
@@ -2437,6 +2462,46 @@ class EpisodeVideoControllerTest {
                 // 鼠标移动到控制器上
                 root.performMouseInput {
                     moveTo(bottomCenter) // 肯定在 bottomBar 区域内
+                }
+            },
+            gestureFamily = GestureFamily.MOUSE,
+            expectAlwaysOn = true,
+        )
+    }
+
+    /**
+     * 鼠标停在进度条上并在条内继续移动, 控制器保持显示.
+     *
+     * 鼠标在底栏内移动会源源不断地产生 Move 事件. 底栏的按下跟踪只能对真正的按下计数,
+     * 不能把悬停的 Move 当成一次已松开的按下而撤掉悬停发出的 alwaysOn 请求.
+     */
+    @Test
+    fun `mouse - hover to always on - progress slider while moving inside`() = runAniComposeUiTest {
+        testRequestAlwaysOn(
+            performGesture = {
+                progressSlider.performMouseInput {
+                    moveTo(center, delayMillis = 0)
+                    moveBy(Offset(10f, 0f), delayMillis = 0)
+                    moveBy(Offset(10f, 0f), delayMillis = 0)
+                }
+            },
+            gestureFamily = GestureFamily.MOUSE,
+            expectAlwaysOn = true,
+        )
+    }
+
+    /**
+     * 鼠标在底栏按钮上点击后继续停留, 控制器保持显示: 松开不能撤掉悬停发出的 alwaysOn 请求.
+     */
+    @Test
+    fun `mouse - hover to always on - bottom bar after click`() = runAniComposeUiTest {
+        testRequestAlwaysOn(
+            performGesture = {
+                fullScreenButton.performMouseInput {
+                    moveTo(center, delayMillis = 0)
+                    press()
+                    release()
+                    moveBy(Offset(2f, 0f), delayMillis = 0)
                 }
             },
             gestureFamily = GestureFamily.MOUSE,

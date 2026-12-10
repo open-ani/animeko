@@ -266,7 +266,6 @@ internal fun EpisodeVideoImpl(
     // 锁定按钮只在 expanded 时显示, 离开 expanded 时必须解锁, 否则无法再解除
     var isLocked by remember(expanded) { mutableStateOf(false) }
     var showPlayerStats by remember { mutableStateOf(false) }
-    val playerStats by rememberPlayerStatsState(playerState)
     val sheetsController = rememberVideoSideSheetsController<EpisodeVideoSideSheetPage>()
     val anySideSheetVisible by sheetsController.hasPageAsState()
     val previewModeText = stringResource(Lang.subject_episode_preview_mode)
@@ -436,6 +435,7 @@ internal fun EpisodeVideoImpl(
             },
             playerStatsOverlay = {
                 if (showPlayerStats) {
+                    val playerStats by rememberPlayerStatsState(playerState)
                     PlayerStatsOverlay(playerStats)
                 }
             },

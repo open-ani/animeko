@@ -17,6 +17,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.intl.Locale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.Flow
@@ -62,11 +63,8 @@ import me.him188.ani.app.ui.foundation.rememberAniSketchInstance
 import me.him188.ani.app.ui.foundation.rememberPlatformFontFamily
 import me.him188.ani.app.ui.foundation.theme.AniTheme
 import me.him188.ani.app.ui.foundation.theme.LocalThemeSettings
-import me.him188.ani.app.ui.lang.LocaleZhCN
 import me.him188.ani.torrent.pikpak.PikPakNotEnoughSpaceException
 import me.him188.ani.utils.ktor.ScopedHttpClient
-import me.him188.ani.utils.platform.Platform
-import me.him188.ani.utils.platform.currentPlatform
 import me.him188.ani.utils.platform.isMobile
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -78,7 +76,7 @@ class AniAppState(
     val themeSettings: ThemeSettings,
     val imageLoaderClient: ScopedHttpClient,
     val overlayComposables: List<@Composable () -> Unit>,
-    val platformFont: String?,
+    val appLanguage: Locale?,
     val episodeProgressSettings: EpisodeProgressSettings,
     val subjectAppearanceSettings: SubjectAppearanceSettings,
 )
@@ -123,11 +121,7 @@ class AniAppViewModel : AbstractViewModel(), KoinComponent {
             themeSettings,
             imageLoaderClient,
             mediaCacheComposables + listOf(@Composable { WebCaptchaDialogHost(webSessionManager) }),
-            // Windows 并且 ani 语言为中文的话, 显式使用 Microsoft YaHei UI.
-            // 如果 Windows 语言不是中文, 那系统会使用 Microsoft JhengHei UI 作为中文字体, 这个字体对简体中文的支持不好.
-            if (currentPlatform() is Platform.Windows && uiSettings.appLanguage == LocaleZhCN) {
-                "Microsoft YaHei UI"
-            } else null,
+            uiSettings.appLanguage,
             uiSettings.episodeProgress,
             uiSettings.subjectAppearance,
         )
@@ -157,7 +151,7 @@ fun AniApp(
         LocalThemeSettings provides appState.themeSettings,
         LocalEpisodeProgressSettings provides appState.episodeProgressSettings,
         LocalSubjectAppearanceSettings provides appState.subjectAppearanceSettings,
-        LocalPlatformFontFamily provides rememberPlatformFontFamily(appState.platformFont),
+        LocalPlatformFontFamily provides rememberPlatformFontFamily(appState.appLanguage),
         LocalActiveInputSource provides remember { ActiveInputSourceState() },
     ) {
         val backDispatcher = LocalBackDispatcher.current
