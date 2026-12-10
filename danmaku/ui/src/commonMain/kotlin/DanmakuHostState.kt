@@ -129,6 +129,11 @@ class DanmakuHostState(
     internal var elapsedFrameTimeNanos by elapsedFrameTimeNanoState
 
     /**
+     * 帧间隔的估计跨帧循环的重启保留, 见 [FrameTimeSmoother].
+     */
+    private val frameTimeSmoother = FrameTimeSmoother()
+
+    /**
      * 当前的帧生成时间 (经 [FrameTimeSmoother] 平滑后)
      */
     internal var currentFrameTimeDeltaNanos by mutableLongStateOf(0L)
@@ -438,15 +443,14 @@ class DanmakuHostState(
      * remains active (e.g., from a LaunchedEffect).
      *
      * This method will:
-     * - Update [elapsedFrameTimeNanos] every frame, using [FrameTimeSmoother] to filter out
-     *   frame callback timestamp jitter (which is significant on desktop, see [FrameTimeSmoother]).
+     * - Advance [elapsedFrameTimeNanos] every frame by the step from [FrameTimeSmoother], which stays
+     *   constant across frame callback timestamp jitter and dropped frames.
      * - Call [calculateDanmakuInFrame] to finalize fixed danmaku positions.
      *
      * If [paused] is true, danmakus remain in place, but the loop keeps running.
      */
     internal suspend fun interpolateFrameLoop() {
         uiContext.await()
-        val frameTimeSmoother = FrameTimeSmoother()
         var currentFrameTimeNanos = withFrameNanos {
             // 使用了这一帧来获取时间, 需要补偿平均帧时间
             // elapsedFrameTimeNanos += avgFrameTimeNanos.avg()
@@ -476,7 +480,7 @@ class DanmakuHostState(
      * - For fixed danmakus, ensures placement time and [FixedDanmaku.y] coordinate are set.
      */
     private fun calculateDanmakuInFrame() {
-        for (danmaku in DanmakuCollectionIterator(floatingTrack)) {
+        forEachFloatingDanmaku { danmaku ->
             // calculate y once
             if (danmaku.y.isNaN()) danmaku.y = danmaku.calculatePosY()
         }
@@ -539,6 +543,7 @@ class DanmakuHostState(
         return withContext(Dispatchers.Main.immediate) {
             when (danmaku.danmaku.location) {
                 DanmakuLocation.NORMAL -> {
+                    if (!danmakuConfig.isLocationEnabled(DanmakuLocation.NORMAL)) return@withContext false
                     val floatingDanmaku = floatingTrack.firstNotNullOfOrNull {
                         it.tryPlace(styledDanmaku, placeFrameTimeNanos, overrideSpeedMultiplier)
                     }
@@ -546,6 +551,7 @@ class DanmakuHostState(
                 }
 
                 DanmakuLocation.TOP -> {
+                    if (!danmakuConfig.isLocationEnabled(DanmakuLocation.TOP)) return@withContext false
                     val floatingDanmaku = topTrack.firstNotNullOfOrNull {
                         it.tryPlace(styledDanmaku, placeFrameTimeNanos)
                     }
@@ -553,6 +559,7 @@ class DanmakuHostState(
                 }
 
                 DanmakuLocation.BOTTOM -> {
+                    if (!danmakuConfig.isLocationEnabled(DanmakuLocation.BOTTOM)) return@withContext false
                     val floatingDanmaku = bottomTrack.firstNotNullOfOrNull {
                         it.tryPlace(styledDanmaku, placeFrameTimeNanos)
                     }
@@ -779,13 +786,21 @@ class DanmakuHostState(
 //        }
     }
 
-    internal fun forEachFixedDanmaku(block: (FixedDanmaku<StyledDanmaku>) -> Unit) {
-        DanmakuCollectionIterator(topTrack).forEach { block(it) }
-        DanmakuCollectionIterator(bottomTrack).forEach { block(it) }
+    /** Track lists must not be structurally modified during [block]. */
+    internal inline fun forEachFixedDanmaku(block: (FixedDanmaku<StyledDanmaku>) -> Unit) {
+        for (index in topTrack.indices) {
+            topTrack[index].forEachDanmaku(block)
+        }
+        for (index in bottomTrack.indices) {
+            bottomTrack[index].forEachDanmaku(block)
+        }
     }
 
-    internal fun forEachFloatingDanmaku(block: (FloatingDanmaku<StyledDanmaku>) -> Unit) {
-        DanmakuCollectionIterator(floatingTrack).forEach { block(it) }
+    /** Track lists must not be structurally modified during [block]. */
+    internal inline fun forEachFloatingDanmaku(block: (FloatingDanmaku<StyledDanmaku>) -> Unit) {
+        for (index in floatingTrack.indices) {
+            floatingTrack[index].forEachDanmaku(block)
+        }
     }
 
 
@@ -897,6 +912,13 @@ internal class DanmakuRepopulator(
         }
     }
 }
+
+internal fun DanmakuConfig.isLocationEnabled(location: DanmakuLocation): Boolean =
+    when (location) {
+        DanmakuLocation.NORMAL -> enableFloating
+        DanmakuLocation.TOP -> enableTop
+        DanmakuLocation.BOTTOM -> enableBottom
+    }
 
 private fun <D : SizeSpecifiedDanmaku, DT, T : DanmakuTrack<D, DT>>
         MutableList<T>.setTrackCountImpl(count: Int, newInstance: List<T>.(index: Int) -> T) {
