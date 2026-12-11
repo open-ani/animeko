@@ -99,7 +99,8 @@ class EpisodeSession(
     /**
      * A flow of the bundle of [MediaFetchSession] and [MediaSelector].
      *
-     * Flow re-emits (almost immediately) when [infoBundleFlow] emits.
+     * While no media is selected, the flow re-emits when [infoBundleFlow] emits a value that changes the query or the selection.
+     * Once a media is selected, the bundle stays unchanged, see [CreateMediaFetchSelectBundleFlowUseCaseImpl].
      *
      * This flow does not produce errors.
      */
