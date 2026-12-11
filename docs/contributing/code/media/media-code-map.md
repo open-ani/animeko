@@ -90,7 +90,10 @@
 ## 单个剧集的播放时序
 
 1. `EpisodeSession.fetchSelectFlow` 由 `CreateMediaFetchSelectBundleFlowUseCaseImpl` 创建。
-2. 它根据条目信息、条目的全部剧集和当前剧集构建 `MediaFetchRequest`。
+2. 它根据条目信息、条目的全部剧集和当前剧集构建 `MediaFetchRequest`。条目信息先取本地缓存，
+   缓存过期时网络数据随后到达。选中资源之前，影响查询或选择的条目信息变化会重建查询会话与选择器；
+   选中资源之后两者在本集内保持不变：重建选择器会丢失选择，自动选择随即让播放器重新加载，打断播放。
+   这之后的变化由下一集采用。
 3. 播放页的 `EpisodeFetchSelectPlayState` 持有条目级的 `SubjectMediaFetchSessions`：
    条目级请求相同（`isSameSubjectQuery`）时切集复用同一个 `MediaFetchSession`，只重建选择器，
    并对失败或被中途取消的数据源重试一次；否则通过 `MediaSourceManager.createFetchFetchSession(...)`

@@ -9,7 +9,6 @@
 
 package me.him188.ani.app.domain.media.selector
 
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -19,7 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.him188.ani.app.data.models.preference.MediaPreference
-import me.him188.ani.app.data.models.preference.MediaSelectorSettings
 import me.him188.ani.app.data.models.subject.SubjectSeriesInfo
 import me.him188.ani.app.data.models.subject.TestSubjectCollections
 import me.him188.ani.app.data.persistent.createTestPreferencesDataStore
@@ -27,14 +25,12 @@ import me.him188.ani.app.data.persistent.database.dao.createMemoryPreferredWebMe
 import me.him188.ani.app.data.repository.media.EpisodePreferencesRepository
 import me.him188.ani.app.data.repository.media.EpisodePreferencesRepositoryImpl
 import me.him188.ani.app.data.repository.user.SettingsRepository
-import me.him188.ani.app.data.repository.user.Settings
+import me.him188.ani.app.domain.episode.BundleTestMediaSourceManager
+import me.him188.ani.app.domain.episode.BundleTestSettingsRepository
 import me.him188.ani.app.domain.episode.CreateMediaFetchSelectBundleFlowUseCaseImpl
 import me.him188.ani.app.domain.episode.SubjectEpisodeInfoBundle
 import me.him188.ani.app.domain.media.fetch.MediaSourceManager
-import me.him188.ani.app.domain.mediasource.codec.MediaSourceTier
 import me.him188.ani.app.domain.media.selector.testFramework.runSimpleMediaSelectorTestSuite
-import me.him188.ani.datasources.api.source.FactoryId
-import me.him188.ani.datasources.api.source.MediaSourceConfig
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
@@ -131,53 +127,8 @@ class MediaSelectorProductionWiringTest {
             val builder = me.him188.ani.app.domain.media.selector.legacy.MediaSelectorTestBuilder(this)
             builder.delayedMediaSource("web1").complete(emptyList())
 
-            val fakeManager = object : MediaSourceManager {
-                override val allInstances = MutableStateFlow(builder.mediaSources.toList())
-                override val mediaFetcher = flowOf(builder.createMediaFetcher())
-                override fun mediaSourceTiersFlow(): Flow<MediaSelectorSourceTiers> =
-                    flowOf(MediaSelectorSourceTiers(emptyMap(), emptyMap()) { MediaSourceTier.Fallback })
-
-                override val allFactories get() = error("not used")
-                override val allFactoryIds get() = error("not used")
-                override val webVideoMatcherLoader get() = error("not used")
-                override fun instanceConfigFlow(instanceId: String) = error("not used")
-                override suspend fun addInstance(
-                    instanceId: String, mediaSourceId: String, factoryId: FactoryId, config: MediaSourceConfig,
-                ) = error("not used")
-
-                override suspend fun getListBySubscriptionId(subscriptionId: String) = error("not used")
-                override suspend fun partiallyReorderInstances(instanceIds: List<String>) = error("not used")
-                override suspend fun updateConfig(instanceId: String, config: MediaSourceConfig) = error("not used")
-                override suspend fun setEnabled(instanceId: String, enabled: Boolean) = error("not used")
-                override suspend fun removeInstance(instanceId: String) = error("not used")
-            }
-            val fakeSettings = object : SettingsRepository {
-                override val mediaSelectorSettings = staticSettings(MediaSelectorSettings.Default)
-                override val defaultMediaPreference = staticSettings(MediaPreference.Empty)
-
-                override val danmakuEnabled get() = error("not used")
-                override val danmakuConfig get() = error("not used")
-                override val danmakuFilterConfig get() = error("not used")
-                override val danmakuTextConversionOverrides get() = error("not used")
-                override val profileSettings get() = error("not used")
-                override val proxySettings get() = error("not used")
-                override val mediaCacheSettings get() = error("not used")
-                override val danmakuSettings get() = error("not used")
-                override val uiSettings get() = error("not used")
-                override val themeSettings get() = error("not used")
-                override val updateSettings get() = error("not used")
-                override val videoScaffoldConfig get() = error("not used")
-                override val playerKernelConfig get() = error("not used")
-                override val videoResolverSettings get() = error("not used")
-                override val anitorrentConfig get() = error("not used")
-                override val pikpakConfig get() = error("not used")
-                override val torrentPeerConfig get() = error("not used")
-                override val oneshotActionConfig get() = error("not used")
-                override val analyticsSettings get() = error("not used")
-                override val debugSettings get() = error("not used")
-                override val watchTogetherSettings get() = error("not used")
-                override val notificationSettings get() = error("not used")
-            }
+            val fakeManager = BundleTestMediaSourceManager(builder.mediaSources.toList(), builder.createMediaFetcher())
+            val fakeSettings = BundleTestSettingsRepository()
 
             startKoin {
                 modules(
@@ -225,10 +176,5 @@ class MediaSelectorProductionWiringTest {
             seriesInfo = SubjectSeriesInfo.Fallback,
             subjectCompleted = false,
         )
-    }
-
-    private fun <T> staticSettings(value: T): Settings<T> = object : Settings<T> {
-        override val flow: Flow<T> = MutableStateFlow(value)
-        override suspend fun set(value: T) = error("not used")
     }
 }
