@@ -12,6 +12,7 @@ package me.him188.ani.app.domain.foundation
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.call.HttpClientCall
+import io.ktor.client.call.save
 import io.ktor.client.plugins.BrowserUserAgent
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.HttpSend
@@ -25,15 +26,20 @@ import io.ktor.client.plugins.auth.providers.bearer
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.plugin
 import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
+import io.ktor.http.encodedPath
 import io.ktor.util.appendIfNameAbsent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.io.IOException
 import me.him188.ani.app.platform.getAniUserAgent
 import me.him188.ani.utils.coroutines.Symbol
+import me.him188.ani.utils.coroutines.runCatchingCancellable
 import me.him188.ani.utils.ktor.engineMaxRequestsPerHost
 import me.him188.ani.utils.ktor.userAgent
 import me.him188.ani.utils.logging.debug
@@ -314,6 +320,7 @@ data class ServerListFeatureHandler(
             .takeIf { it != null && it.signature == signature && it.index in urls.indices }
             ?.index ?: 0
 
+        val isDanmakuPost = request.method == HttpMethod.Post && DANMAKU_POST_PATH.matches(request.url.encodedPath)
         var lastCall: HttpClientCall? = null
         // iterate servers in cyclic order starting from startIndex
         for (i in urls.indices) {
@@ -326,7 +333,9 @@ data class ServerListFeatureHandler(
             }
             val thisCall = try {
                 // HttpCallValidator 在所有 HttpSend 拦截器的外层, 即使 expectSuccess 为 true, 4xx/5xx 在这里也是正常返回的响应
-                execute(request)
+                val call = execute(request)
+                // 地址切换与发送结果都要检查弹幕错误正文，保留它供两处读取。
+                if (isDanmakuPost && call.response.status in DANMAKU_ERRORS_WITH_MESSAGE) call.save() else call
             } catch (e: CancellationException) {
                 throw e // don't prevent cancellation
             } catch (e: ClientRequestException) {
@@ -341,7 +350,8 @@ data class ServerListFeatureHandler(
 
             val status = thisCall.response.status
             if (status.value in 100..399 || status in FINAL_ERROR_STATUSES ||
-                thisCall.response.headers.contains(ERROR_CODE_HEADER)
+                thisCall.response.headers.contains(ERROR_CODE_HEADER) ||
+                (isDanmakuPost && thisCall.response.isDanmakuRejection())
             ) {
                 // the server is reachable: remember the index for next time
                 selectionState.value = SelectionState(signature, index)
@@ -362,13 +372,15 @@ data class ServerListFeatureHandler(
     private val logger = logger<ServerListFeatureHandler>()
 
     internal companion object {
+        private val DANMAKU_POST_PATH = Regex("""/v1/danmaku/[0-9]+|/v2/danmaku/episodes/[0-9]+/ani""")
+
         /**
          * Ani 服务器按业务规则给出的错误: 冲突 (409)、请求内容不被接受 (422) 和请求过于频繁 (429). 收到时直接返回, 不换服务器.
          *
          * 所有服务器地址都通向同一个后端, 换一个地址只会得到同样的回答, 而上传图片、发评论等请求会被重复执行,
          * 并消耗用户在服务器上的频率限制, 后面的请求因此被限流, 调用方就看不到第一次响应里的错误码.
          *
-         * 其他 4xx 会换下一个服务器: 某个地址前面的代理或 CDN 可能用 400、403、404、413 等回应, 换一个地址就能正常处理.
+         * 代理或 CDN 可能用 400、403、404、413 等回应. 弹幕发送通过 [isDanmakuRejection] 识别业务拒绝, 其余情况换地址.
          */
         internal val FINAL_ERROR_STATUSES = setOf(
             HttpStatusCode.Conflict,
@@ -391,6 +403,27 @@ data class ServerListFeatureHandler(
             urlBuilder.encodedUser = newServerUrl.encodedUser
             urlBuilder.encodedPassword = newServerUrl.encodedPassword
         }
+    }
+}
+
+private val DANMAKU_ERRORS_WITH_MESSAGE = setOf(
+    HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.NotFound,
+)
+
+/**
+ * 弹幕接口在校验内容前就会计入发送限额. 没有业务错误码时, 按服务端的纯文本错误识别业务拒绝.
+ * 代理也可能返回相同的状态码, 甚至带 X-Request-Id, 此时仍应尝试其他地址.
+ */
+internal suspend fun HttpResponse.isDanmakuRejection(): Boolean {
+    if (headers.contains(ServerListFeatureHandler.ERROR_CODE_HEADER) || status.value == 441) return true
+    if (status !in DANMAKU_ERRORS_WITH_MESSAGE) return false
+    val message = runCatchingCancellable { bodyAsText().trim() }.getOrNull() ?: return false
+    return when (status) {
+        HttpStatusCode.BadRequest -> message == "Danmaku content is not allowed" ||
+                message.startsWith("Danmaku is too long,") || message == "Invalid episodeId"
+        HttpStatusCode.Forbidden -> message.startsWith("HTTP 403: User is suspended until ")
+        HttpStatusCode.NotFound -> message == "Episode not found"
+        else -> false
     }
 }
 

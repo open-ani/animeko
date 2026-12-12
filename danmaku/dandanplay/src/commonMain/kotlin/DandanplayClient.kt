@@ -10,6 +10,8 @@
 package me.him188.ani.danmaku.dandanplay
 
 import io.ktor.client.call.body
+import io.ktor.client.plugins.ServerResponseException
+import io.ktor.client.plugins.retry
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.accept
@@ -25,6 +27,7 @@ import io.ktor.http.encodedPath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -190,6 +193,13 @@ internal class DandanplayClient(
         client.use {
             val response =
                 get("https://api.dandanplay.net/api/v2/comment/${episodeId}?chConvert=$chConvert&withRelated=true") {
+                    // 仅重试已匹配剧集的评论 GET，避免重新匹配或重复请求过滤池。
+                    retry {
+                        maxRetries = 1
+                        retryOnServerErrors()
+                        retryOnExceptionIf { _, cause -> cause is IOException || cause is ServerResponseException }
+                        delayMillis { 300L }
+                    }
                     configureTimeout()
                     accept(ContentType.Application.Json)
                     addAuthorizationHeaders()

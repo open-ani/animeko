@@ -111,7 +111,12 @@ class DanmakuApiTest {
             429 to DanmakuRateLimitedException::class,
         )) {
             var calls = 0
-            val sender = AniDanmakuSender(api { calls++; HttpStatusCode.fromValue(code) to "{}" })
+            val body = when (code) {
+                400 -> "Danmaku content is not allowed"
+                403 -> "HTTP 403: User is suspended until 2030-01-01T00:00:00Z"
+                else -> "{}"
+            }
+            val sender = AniDanmakuSender(api { calls++; HttpStatusCode.fromValue(code) to body })
             val error = assertFailsWith<SendDanmakuException> { sender.send(1, content) }
             assertEquals(type, error::class)
             assertEquals(1, calls)
@@ -183,7 +188,9 @@ class DanmakuApiTest {
             },
             { true },
         )
-        val result = assertIs<DandanplayPoolResult.Ready>(source.byEpisode(1))
+        val reported = mutableListOf<Long>()
+        val result = assertIs<DandanplayPoolResult.Ready>(source.byEpisode(1) { reported += it })
+        assertEquals(emptyList(), reported)
         assertEquals(2, calls)
         assertEquals(2000, testScheduler.currentTime)
         assertEquals(DanmakuServiceId.Baha, result.items.single().serviceId)
