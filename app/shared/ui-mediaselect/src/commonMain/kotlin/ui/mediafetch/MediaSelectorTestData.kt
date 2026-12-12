@@ -112,6 +112,7 @@ val TestBrowseChannels: List<BrowseChannel>
 /**
  * 内存假源: supportsBrowsing = true, kind = WEB; 搜索返回固定 4 条; 条目有 3 条线路, 线路 1 为 01..24 + OVA + SP;
  * createMedia 返回 DefaultMedia(kind WEB, episodeRange = episodeSort?.let(EpisodeRange::single)).
+ * 默认关键字由 [defaultKeyword] 给出, 默认是条目名本身.
  */
 @TestOnly
 class TestBrowsableMediaSource(
@@ -120,6 +121,7 @@ class TestBrowsableMediaSource(
     val channels: (BrowseSubject) -> List<BrowseChannel> = { TestBrowseChannels },
     val searchDelegate: suspend (String) -> List<BrowseSubject> = { subjects },
     override val info: MediaSourceInfo = MediaSourceInfo(displayName = mediaSourceId),
+    val defaultKeyword: (subjectName: String) -> String = { it },
 ) : MediaSource {
     override val kind: MediaSourceKind get() = MediaSourceKind.WEB
     override val supportsBrowsing: Boolean get() = true
@@ -129,6 +131,8 @@ class TestBrowsableMediaSource(
     override suspend fun fetch(query: MediaFetchRequest): SizedSource<MediaMatch> = emptySizedSource()
 
     override suspend fun searchSubjects(keyword: String): List<BrowseSubject> = searchDelegate(keyword)
+
+    override fun defaultSearchKeyword(subjectName: String): String = defaultKeyword(subjectName)
 
     override suspend fun browseSubject(subject: BrowseSubject): List<BrowseChannel> = channels(subject)
 

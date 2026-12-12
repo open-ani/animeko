@@ -92,6 +92,41 @@ class SelectorMediaSourceBrowseTest {
     }
 
     @Test
+    fun `defaultSearchKeyword is the keyword fetch searches with`() = runTest {
+        suspend fun keywordSentByFetch(source: SelectorMediaSource, site: Site): String {
+            source.fetch(
+                MediaFetchRequest(
+                    subjectId = "1",
+                    episodeId = "1",
+                    subjectNames = listOf("铃芽之旅 第二季"),
+                    episodeSort = EpisodeSort(1),
+                    episodeName = "",
+                ),
+            ).results.toList()
+            return site.searchKeywords.first()
+        }
+
+        val (firstWord, firstWordSite) = createSource(indexGroupedConfig)
+        assertEquals("铃芽之旅", firstWord.defaultSearchKeyword("铃芽之旅 第二季"))
+        assertEquals("铃芽之旅", keywordSentByFetch(firstWord, firstWordSite))
+
+        val (fullName, fullNameSite) = createSource(
+            indexGroupedConfig.copy(autoMatch = SelectorAutoMatchConfig(searchUseOnlyFirstWord = false)),
+        )
+        assertEquals("铃芽之旅 第二季", fullName.defaultSearchKeyword("铃芽之旅 第二季"))
+        assertEquals("铃芽之旅 第二季", keywordSentByFetch(fullName, fullNameSite))
+
+        // 标记词与特殊字符按 searchRemoveSpecial 处理
+        assertEquals("铃芽之旅", firstWord.defaultSearchKeyword("剧场版 铃芽之旅"))
+        val (raw, _) = createSource(
+            indexGroupedConfig.copy(
+                autoMatch = SelectorAutoMatchConfig(searchUseOnlyFirstWord = false, searchRemoveSpecial = false),
+            ),
+        )
+        assertEquals("剧场版 铃芽之旅", raw.defaultSearchKeyword("剧场版 铃芽之旅"))
+    }
+
+    @Test
     fun `browseSubject keeps page order and does not merge channels sharing a normalized name`() = runTest {
         val (source, _) = createSource(indexGroupedConfig)
 

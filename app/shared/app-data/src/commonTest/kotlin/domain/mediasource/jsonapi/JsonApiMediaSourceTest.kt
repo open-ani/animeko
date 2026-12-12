@@ -141,6 +141,21 @@ class JsonApiMediaSourceTest {
     }
 
     @Test
+    fun `defaultSearchKeyword is the keyword fetch searches with`() = runTest {
+        val (firstWord, firstWordSite) = createSource()
+        assertEquals("葬送的芙莉莲", firstWord.defaultSearchKeyword(SampleSite.SUBJECT_NAME))
+        firstWord.fetchMedia(request())
+        assertTrue(firstWordSite.requests.first().bodyText!!.contains("\"keyword\":\"葬送的芙莉莲\""))
+
+        val (fullName, fullNameSite) = createSource(
+            config.copy(autoMatch = config.autoMatch.copy(searchUseOnlyFirstWord = false)),
+        )
+        assertEquals(SampleSite.SUBJECT_NAME, fullName.defaultSearchKeyword(SampleSite.SUBJECT_NAME))
+        fullName.fetchMedia(request())
+        assertTrue(fullNameSite.requests.first().bodyText!!.contains("\"keyword\":\"${SampleSite.SUBJECT_NAME}\""))
+    }
+
+    @Test
     fun `browseSubject lists declared channels with every episode and page urls`() = runTest {
         val (source, site) = createSource()
 

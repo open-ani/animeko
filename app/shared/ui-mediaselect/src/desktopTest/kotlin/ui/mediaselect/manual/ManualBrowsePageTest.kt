@@ -31,6 +31,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -286,9 +287,50 @@ class ManualBrowsePageTest {
         runOnIdle { assertEquals("second", harness.state.presentationFlow.value.selectedSourceId) }
     }
 
+    @Test
+    fun `search field shows the default keyword of the selected source`() = runAniComposeUiTest {
+        fun hasEditableText(text: String) =
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(text))
+
+        val firstWord = TestBrowsableMediaSource(
+            "first",
+            info = MediaSourceInfo(displayName = "First"),
+            defaultKeyword = { it.substringBefore(' ') },
+        )
+        val fullName = TestBrowsableMediaSource("second", info = MediaSourceInfo(displayName = "Second"))
+        setPage(
+            width = 400, height = 800,
+            createState = { scope, _ ->
+                createPageState(
+                    scope,
+                    browsableSources = flowOf(
+                        listOf(
+                            createTestMediaSourceInstance(firstWord, instanceId = "first"),
+                            createTestMediaSourceInstance(fullName, instanceId = "second"),
+                        ),
+                    ),
+                    target = ManualBrowseTarget(1, "命运石之门 负荷领域的既视感", EpisodeSort(12), "12"),
+                )
+            },
+        )
+        awaitTag(ManualBrowsePageTestTags.result(0))
+        onNodeWithTag(ManualBrowsePageTestTags.SEARCH_FIELD).assert(hasEditableText("命运石之门"))
+
+        // 用户没有输入时, 换源后输入框换成新源的默认关键字
+        onNodeWithTag(ManualBrowsePageTestTags.SOURCE_SELECTOR).performClick()
+        awaitTag(ManualBrowsePageTestTags.sourceItem("second"))
+        onNodeWithTag(ManualBrowsePageTestTags.sourceItem("second")).performClick()
+        awaitNoTag(ManualBrowsePageTestTags.sourceItem("first"))
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodes(hasTestTag(ManualBrowsePageTestTags.SEARCH_FIELD) and hasEditableText("命运石之门 负荷领域的既视感"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     private fun createPageState(
         scope: CoroutineScope,
         browsableSources: Flow<List<MediaSourceInstance>>,
+        target: ManualBrowseTarget = this.target,
     ) = ManualBrowseState(
         browsableSources = browsableSources,
         webSessionManager = createTestWebSessionManager(scope),

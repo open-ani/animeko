@@ -256,11 +256,15 @@ data class SelectorAutoMatchConfig(
      */
     val enabled: Boolean = true,
     /**
-     * 搜索关键字只取条目名的第一个词.
+     * 搜索关键字只取条目名开头的一个词. 适用于只做子串匹配的站点; 搜索支持分词或模糊匹配的站点关闭它, 用全名搜得更准.
+     *
+     * @see me.him188.ani.app.domain.mediasource.MediaSourceEngineHelpers.getSearchKeyword
      */
     val searchUseOnlyFirstWord: Boolean = true,
     /**
      * 搜索前移除条目名中的特殊字符与 "剧场版" 等标记词.
+     *
+     * @see me.him188.ani.app.domain.mediasource.MediaListFilters.splitForSearch
      */
     val searchRemoveSpecial: Boolean = true,
     /**

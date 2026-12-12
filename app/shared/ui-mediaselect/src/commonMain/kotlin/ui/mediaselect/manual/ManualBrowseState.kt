@@ -56,7 +56,7 @@ import kotlin.time.TimeSource
 data class ManualBrowseTarget(
     val subjectId: Int,
     /**
-     * 默认搜索关键字 = subjectInfo.nameCnOrName.
+     * 条目名 = subjectInfo.nameCnOrName. 默认搜索关键字由生效源从它得出, 见 [ManualBrowsePresentation.keyword].
      */
     val subjectName: String,
     /**
@@ -144,7 +144,9 @@ data class ManualBrowsePresentation(
      */
     val selectedSourceId: String?,
     /**
-     * 生效的关键字: 用户输入 → target.subjectName → "".
+     * 生效的关键字: 用户输入 → 生效源对 target.subjectName 给出的默认关键字 ([MediaSource.defaultSearchKeyword],
+     * 与该源自动匹配时搜索的关键字相同, 通常是条目名的第一个词; 没有源或它给出空白时为 target.subjectName) → "".
+     * 默认关键字跟随生效源: 用户未输入时换源, 输入框内容随之变化.
      */
     val keyword: String,
     /**
@@ -260,7 +262,7 @@ class ManualBrowseState(
     private data class Session(
         val explicitSourceId: String? = null,
         /**
-         * null = 用户未输入, 生效关键字取 target.subjectName.
+         * null = 用户未输入, 生效关键字取生效源的默认关键字 (见 [ManualBrowsePresentation.keyword]).
          */
         val keywordInput: String? = null,
         /**
@@ -305,6 +307,7 @@ class ManualBrowseState(
         val selectedSourceId = session.explicitSourceId?.takeIf { id -> sources.any { it.instanceId == id } }
             ?: sources.firstOrNull { it.mediaSourceId == preferredId }?.instanceId
             ?: sources.firstOrNull()?.instanceId
+        val selectedSource = instances.firstOrNull { it.instanceId == selectedSourceId }?.source
         val channel = (session.channels as? ManualLoadState.Success)?.value?.getOrNull(session.channelIndex)
         val selectedEpisodeIndex = session.userEpisodeIndex
             ?.takeIf { channel != null && it in channel.episodes.indices && session.userEpisodeTarget == target }
@@ -316,7 +319,11 @@ class ManualBrowseState(
         ManualBrowsePresentation(
             sources = sources,
             selectedSourceId = selectedSourceId,
-            keyword = session.keywordInput ?: target?.subjectName ?: "",
+            keyword = session.keywordInput
+                ?: target?.subjectName?.let { name ->
+                    selectedSource?.defaultSearchKeyword(name)?.takeIf(String::isNotBlank) ?: name
+                }
+                ?: "",
             results = selectedSourceId?.let { session.searches[it]?.results } ?: ManualLoadState.Idle,
             openedSubject = session.openedSubject,
             channels = session.channels,
