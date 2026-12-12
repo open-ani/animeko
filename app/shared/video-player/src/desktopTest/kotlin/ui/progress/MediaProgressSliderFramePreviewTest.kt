@@ -13,6 +13,9 @@ import androidx.collection.floatListOf
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Canvas
@@ -173,6 +176,101 @@ class MediaProgressSliderFramePreviewTest {
         )
         assertEquals(0, fetchCount, "fetchFrame should not be called for uncached position")
     }
+
+    @Test
+    fun `cached frame shows again after its position leaves the buffered range`() = runAniComposeUiTest {
+        var fetchCount = 0
+        val framePreview = MediaProgressFramePreviewState(
+            fetchFrame = {
+                fetchCount++
+                solidFrame(Color.Green)
+            },
+            debounceMillis = 0,
+        )
+        var cacheProgressInfo by mutableStateOf(cachedProgressInfo())
+        setContent {
+            ProgressSliderAtWindowBottom {
+                MediaProgressSlider(
+                    createSliderState(),
+                    cacheProgressInfoFlow = { cacheProgressInfo },
+                    framePreview = framePreview,
+                )
+            }
+        }
+
+        onNodeWithTag(TAG_PROGRESS_SLIDER).performMouseInput {
+            moveTo(center)
+        }
+        waitUntil(timeoutMillis = 5_000) {
+            onNodeWithTag(TAG_PROGRESS_SLIDER_PREVIEW_FRAME, useUnmergedTree = true).exists()
+        }
+        assertEquals(1, fetchCount)
+
+        onNodeWithTag(TAG_PROGRESS_SLIDER).performMouseInput {
+            exit()
+        }
+        waitUntil(timeoutMillis = 5_000) {
+            onNodeWithTag(TAG_PROGRESS_SLIDER_PREVIEW_POPUP, useUnmergedTree = true).exists().not()
+        }
+
+        // 例如向前跳转后, 在线源的缓冲范围不再覆盖之前预览过的位置.
+        cacheProgressInfo = uncachedProgressInfo()
+        onNodeWithTag(TAG_PROGRESS_SLIDER).performMouseInput {
+            moveTo(center)
+        }
+        waitUntil(timeoutMillis = 5_000) {
+            onNodeWithTag(TAG_PROGRESS_SLIDER_PREVIEW_FRAME, useUnmergedTree = true).exists()
+        }
+        assertEquals(1, fetchCount, "cached frame should be shown without fetching again")
+    }
+
+    @Test
+    fun `hovered position requests frame once buffering reaches it`() = runAniComposeUiTest {
+        var fetchCount = 0
+        val framePreview = MediaProgressFramePreviewState(
+            fetchFrame = {
+                fetchCount++
+                solidFrame(Color.Green)
+            },
+            debounceMillis = 0,
+        )
+        var cacheProgressInfo by mutableStateOf(uncachedProgressInfo())
+        setContent {
+            ProgressSliderAtWindowBottom {
+                MediaProgressSlider(
+                    createSliderState(),
+                    cacheProgressInfoFlow = { cacheProgressInfo },
+                    framePreview = framePreview,
+                )
+            }
+        }
+
+        onNodeWithTag(TAG_PROGRESS_SLIDER).performMouseInput {
+            moveTo(center)
+        }
+        waitUntil(timeoutMillis = 5_000) {
+            onNodeWithTag(TAG_PROGRESS_SLIDER_PREVIEW_POPUP, useUnmergedTree = true).exists()
+        }
+        waitForIdle()
+        assertEquals(0, fetchCount, "fetchFrame should not be called before the position is buffered")
+
+        // 鼠标保持不动, 缓冲推进到悬浮位置.
+        cacheProgressInfo = cachedProgressInfo()
+        waitUntil(timeoutMillis = 5_000) {
+            onNodeWithTag(TAG_PROGRESS_SLIDER_PREVIEW_FRAME, useUnmergedTree = true).exists()
+        }
+        assertEquals(1, fetchCount)
+    }
+
+    private fun cachedProgressInfo() = MediaCacheProgressInfo(
+        chunkWeights = floatListOf(1f),
+        chunkStates = listOf(ChunkState.DONE),
+    )
+
+    private fun uncachedProgressInfo() = MediaCacheProgressInfo(
+        chunkWeights = floatListOf(1f),
+        chunkStates = listOf(ChunkState.NONE),
+    )
 
     @Test
     fun `no frame preview state keeps time-only popup`() = runAniComposeUiTest {
