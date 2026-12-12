@@ -80,6 +80,7 @@ class DandanplayDanmakuProvider(
         request: DanmakuFetchRequest,
         cachedResults: suspend () -> List<DanmakuFetchResult>? = { null },
         fileMatchRequests: Flow<DanmakuFetchRequest> = flowOf(request),
+        onServerEpisode: (Long) -> Unit = {},
     ): Flow<List<DanmakuFetchResult>> = channelFlow {
         val source = poolSource?.takeIf { it.enabled }
         val offline = if (source == null) launch {
@@ -89,10 +90,15 @@ class DandanplayDanmakuProvider(
         val serverMatch = CompletableDeferred<Long?>()
         val primaryPool = async {
             val pool = runCatchingCancellable {
-                source?.byEpisode(request.episodeId) { serverMatch.complete(it) }
+                source?.byEpisode(request.episodeId) { id ->
+                    if (!serverMatch.isCompleted) {
+                        onServerEpisode(id)
+                        serverMatch.complete(id)
+                    }
+                }
             }.getOrNull()
             // READY 由过滤池直接接管，避免同时唤醒直连或确认尚未核对的临时匹配。
-            if (pool !is DandanplayPoolResult.Ready) serverMatch.complete(null)
+            if (pool is DandanplayPoolResult.Ready) onServerEpisode(pool.episodeId) else serverMatch.complete(null)
             pool
         }
         val titleMatcher = DanmakuMatchers.mostRelevant(

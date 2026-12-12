@@ -314,8 +314,29 @@ class DanmakuCacheTest {
         }
     }
 
-    private suspend fun TestScope.fetchWithLateMapping(serverId: Long?): TestDanmakuDao {
+    @Test
+    fun `corrected mapping retires a stale automatic pool even if direct fails`() = runTest {
+        for (offline in listOf(false, true)) {
+            val dao = fetchWithLateMapping(42, cachedId = 99, offline = offline)
+            val replay = dao.getLocalResults(SUBJECT_ID, EPISODE_ID)
+            assertNull(dao.getAutomaticPoolId(SUBJECT_ID, EPISODE_ID))
+            val expected = if (offline) listOf("ani") else listOf("42", "ani")
+            assertEquals(expected, replay.flatMap { it.list }.map { it.text }.sorted())
+        }
+    }
+
+    private suspend fun TestScope.fetchWithLateMapping(
+        serverId: Long?,
+        cachedId: Long? = null,
+        offline: Boolean = true,
+    ): TestDanmakuDao {
         val dao = TestDanmakuDao()
+        if (cachedId != null) {
+            dao.automaticPool = FilteredDanmakuPool(
+                FilteredDanmakuPoolEntity(SUBJECT_ID, EPISODE_ID, cachedId, isAutomatic = true, snapshotId = 1),
+                emptyList(),
+            )
+        }
         val displayed = CompletableDeferred<Unit>()
         val engine = MockEngine { http ->
             val body = when (val path = http.url.encodedPath) {
@@ -330,7 +351,10 @@ class DanmakuCacheTest {
                 "/api/v2/bangumi/bgmtv/$SUBJECT_ID" ->
                     """{"bangumi":{"type":"tvseries","animeTitle":"subject","episodes":[{"episodeId":99,"episodeTitle":"episode","episodeNumber":"1","lastWatched":null,"airDate":null}]}}"""
                 "/api/v2/comment/99" -> """{"count":1,"comments":[{"cid":1,"p":"1,1,16777215,123","m":"99"}]}"""
-                "/api/v2/comment/42" -> return@MockEngine respond("offline", HttpStatusCode.ServiceUnavailable)
+                "/api/v2/comment/42" -> {
+                    if (offline) return@MockEngine respond("offline", HttpStatusCode.ServiceUnavailable)
+                    """{"count":1,"comments":[{"cid":2,"p":"1,1,16777215,123","m":"42"}]}"""
+                }
                 else -> error("Unexpected request to $path")
             }
             respond(body, headers = headersOf("Content-Type", "application/json"))
@@ -354,16 +378,19 @@ class DanmakuCacheTest {
             val batches = withContext(Dispatchers.Default) {
                 withTimeout(10.seconds) {
                     repository.fetchUpdates(request()).onEach { results ->
-                        if (results.any { it.list.any { item -> item.text == "99" } }) displayed.complete(Unit)
+                        if (results.any { it.filteredDandanplayEpisodeId == 99L || it.list.any { item -> item.text == "99" } }) {
+                            displayed.complete(Unit)
+                        }
                     }.toList()
                 }
             }
             val results = batches.flatten().filter { it.providerId == DanmakuProviderId.Dandanplay }
-            assertEquals("99", results.first().list.single().text)
+            if (cachedId == null) assertEquals("99", results.first().list.single().text)
             val requested = engine.requestHistory.map { it.url.encodedPath }.filter { it.startsWith("/api/v2/comment/") }
             if (serverId == 42L) {
-                assertEquals(listOf("/api/v2/comment/99", "/api/v2/comment/42"), requested)
-                assertEquals(DanmakuMatchMethod.NoMatch, results.last().matchInfo.method)
+                val provisional = if (cachedId == null) listOf("/api/v2/comment/99") else emptyList()
+                assertEquals(provisional + "/api/v2/comment/42", requested)
+                if (offline) assertEquals(DanmakuMatchMethod.NoMatch, results.last().matchInfo.method)
             } else {
                 assertEquals(listOf("/api/v2/comment/99"), requested)
             }
@@ -604,8 +631,11 @@ class DanmakuCacheTest {
         override suspend fun getAutomaticPool(subjectId: Int, episodeId: Int): FilteredDanmakuPool? =
             automaticPool?.takeIf { it.pool.subjectId == subjectId && it.pool.episodeId == episodeId }
         override suspend fun getPoolByDandanplayId(dandanplayEpisodeId: Long): FilteredDanmakuPool? = null
-        override suspend fun getAutomaticPoolId(subjectId: Int, episodeId: Int): Long? = null
-        override suspend fun clearAutomaticMapping(subjectId: Int, episodeId: Int) = error("Unexpected pool write")
+        override suspend fun getAutomaticPoolId(subjectId: Int, episodeId: Int): Long? =
+            getAutomaticPool(subjectId, episodeId)?.pool?.dandanplayEpisodeId
+        override suspend fun clearAutomaticMapping(subjectId: Int, episodeId: Int, previousId: Long) {
+            if (getAutomaticPoolId(subjectId, episodeId) == previousId) automaticPool = null
+        }
         override suspend fun replacePool(pool: FilteredDanmakuPoolEntity): Long = error("Unexpected pool write")
         override suspend fun insertPoolItems(items: List<FilteredDanmakuItemEntity>) = error("Unexpected pool write")
         override suspend fun deletePoolsBySubject(subjectId: Int) = Unit

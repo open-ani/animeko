@@ -13,6 +13,8 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -112,12 +114,27 @@ class DanmakuRepository(
                 emptyList()
             }
         }
+        // 解除旧池的自动关联不阻塞播放，正确剧集入库前需等待它完成。
+        val mappingCheck = atomic<Job?>(null)
         val dandanplay = dandanplayProvider.fetchAutomaticUpdates(
             request,
             cachedResults = {
                 local.await().filter { it.sourceProvider == DanmakuProviderId.Dandanplay }.takeIf { it.isNotEmpty() }
             },
             fileMatchRequests = fileMatchRequests,
+            onServerEpisode = { id ->
+                mappingCheck.value = launch {
+                    val cachedId = local.await().firstNotNullOfOrNull { it.filteredDandanplayEpisodeId } ?: return@launch
+                    if (cachedId == id) return@launch
+                    try {
+                        danmakuDao.clearAutomaticMapping(request.subjectId, request.episodeId, cachedId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.error(e) { "Failed to clear stale danmaku mapping" }
+                    }
+                }
+            },
         ).catch { error ->
             if (error is CancellationException) throw error
             logger.error(error) { "Failed to fetch Dandanplay danmaku" }
@@ -133,7 +150,10 @@ class DanmakuRepository(
             if (results.none { it.providerId != DanmakuProviderId.Local && !it.isProvisional }) return@collect
             try {
                 val enabled = canCache ?: cacheAllowed().also { canCache = it }
-                if (enabled) saveToLocal(request.subjectId, request.episodeId, results, isAutomatic = true)
+                if (enabled) {
+                    if (results.first().providerId == DanmakuProviderId.Dandanplay) mappingCheck.value?.join()
+                    saveToLocal(request.subjectId, request.episodeId, results, isAutomatic = true)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
