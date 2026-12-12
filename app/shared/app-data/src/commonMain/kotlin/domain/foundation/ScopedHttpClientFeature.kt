@@ -28,12 +28,10 @@ import io.ktor.client.plugins.plugin
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
-import io.ktor.http.contentType
 import io.ktor.http.encodedPath
 import io.ktor.util.appendIfNameAbsent
 import kotlinx.coroutines.flow.Flow
@@ -41,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.io.IOException
 import me.him188.ani.app.platform.getAniUserAgent
 import me.him188.ani.utils.coroutines.Symbol
+import me.him188.ani.utils.coroutines.runCatchingCancellable
 import me.him188.ani.utils.ktor.engineMaxRequestsPerHost
 import me.him188.ani.utils.ktor.userAgent
 import me.him188.ani.utils.logging.debug
@@ -335,8 +334,8 @@ data class ServerListFeatureHandler(
             val thisCall = try {
                 // HttpCallValidator 在所有 HttpSend 拦截器的外层, 即使 expectSuccess 为 true, 4xx/5xx 在这里也是正常返回的响应
                 val call = execute(request)
-                // 区分缺少路由和剧集不存在时需要读 404 正文，调用方仍需读取它来决定是否兼容 v1。
-                if (isDanmakuPost && call.response.status == HttpStatusCode.NotFound) call.save() else call
+                // 地址切换与发送结果都要检查弹幕错误正文，保留它供两处读取。
+                if (isDanmakuPost && call.response.status in DANMAKU_ERRORS_WITH_MESSAGE) call.save() else call
             } catch (e: CancellationException) {
                 throw e // don't prevent cancellation
             } catch (e: ClientRequestException) {
@@ -372,18 +371,6 @@ data class ServerListFeatureHandler(
 
     private val logger = logger<ServerListFeatureHandler>()
 
-    /** 弹幕接口在校验内容前就会计入发送限额。代理的 HTML 错误页仍可换地址重试。 */
-    private suspend fun HttpResponse.isDanmakuRejection(): Boolean {
-        val type = contentType()?.withoutParameters()
-        if (type == ContentType.Text.Html) return false
-        return when (status.value) {
-            400, 441 -> true
-            403 -> type == ContentType.Text.Plain && headers.contains("X-Request-Id")
-            404 -> bodyAsText().isNotBlank()
-            else -> false
-        }
-    }
-
     internal companion object {
         private val DANMAKU_POST_PATH = Regex("""/v1/danmaku/[0-9]+|/v2/danmaku/episodes/[0-9]+/ani""")
 
@@ -393,7 +380,7 @@ data class ServerListFeatureHandler(
          * 所有服务器地址都通向同一个后端, 换一个地址只会得到同样的回答, 而上传图片、发评论等请求会被重复执行,
          * 并消耗用户在服务器上的频率限制, 后面的请求因此被限流, 调用方就看不到第一次响应里的错误码.
          *
-         * 其他 4xx 会换下一个服务器: 某个地址前面的代理或 CDN 可能用 400、403、404、413 等回应, 换一个地址就能正常处理.
+         * 代理或 CDN 可能用 400、403、404、413 等回应. 弹幕发送通过 [isDanmakuRejection] 识别业务拒绝, 其余情况换地址.
          */
         internal val FINAL_ERROR_STATUSES = setOf(
             HttpStatusCode.Conflict,
@@ -416,6 +403,27 @@ data class ServerListFeatureHandler(
             urlBuilder.encodedUser = newServerUrl.encodedUser
             urlBuilder.encodedPassword = newServerUrl.encodedPassword
         }
+    }
+}
+
+private val DANMAKU_ERRORS_WITH_MESSAGE = setOf(
+    HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.NotFound,
+)
+
+/**
+ * 弹幕接口在校验内容前就会计入发送限额. 没有业务错误码时, 按服务端的纯文本错误识别业务拒绝.
+ * 代理也可能返回相同的状态码, 甚至带 X-Request-Id, 此时仍应尝试其他地址.
+ */
+internal suspend fun HttpResponse.isDanmakuRejection(): Boolean {
+    if (headers.contains(ServerListFeatureHandler.ERROR_CODE_HEADER) || status.value == 441) return true
+    if (status !in DANMAKU_ERRORS_WITH_MESSAGE) return false
+    val message = runCatchingCancellable { bodyAsText().trim() }.getOrNull() ?: return false
+    return when (status) {
+        HttpStatusCode.BadRequest -> message == "Danmaku content is not allowed" ||
+                message.startsWith("Danmaku is too long,") || message == "Invalid episodeId"
+        HttpStatusCode.Forbidden -> message.startsWith("HTTP 403: User is suspended until ")
+        HttpStatusCode.NotFound -> message == "Episode not found"
+        else -> false
     }
 }
 

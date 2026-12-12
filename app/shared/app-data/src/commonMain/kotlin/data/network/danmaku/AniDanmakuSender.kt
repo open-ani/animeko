@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.him188.ani.app.data.repository.user.UserRepository
 import me.him188.ani.app.domain.foundation.ServerListFeatureHandler
+import me.him188.ani.app.domain.foundation.isDanmakuRejection
 import me.him188.ani.client.apis.DanmakuAniApi
 import me.him188.ani.client.models.AniDanmakuInfo
 import me.him188.ani.client.models.AniDanmakuLocation
@@ -95,9 +96,12 @@ class AniDanmakuSender(
             throw e
         } catch (e: ClientRequestException) {
             throw when (e.response.status.value) {
-                400, 441 -> DanmakuRejectedException(e)
+                400, 403, 441 -> when {
+                    !e.response.isDanmakuRejection() -> RequestFailedException(e.message, e)
+                    e.response.status == HttpStatusCode.Forbidden -> DanmakuSuspendedException(e)
+                    else -> DanmakuRejectedException(e)
+                }
                 401 -> AuthorizationFailureException(e)
-                403 -> DanmakuSuspendedException(e)
                 429 -> DanmakuRateLimitedException(e)
                 else -> RequestFailedException(e.message, e)
             }

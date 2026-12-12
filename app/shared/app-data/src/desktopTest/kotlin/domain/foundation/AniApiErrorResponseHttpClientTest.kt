@@ -138,13 +138,50 @@ class AniApiErrorResponseHttpClientTest {
 
     @Test
     fun `danmaku rejection is not masked by a rate limit on another server`() {
-        for (status in listOf(HttpStatusCode.BadRequest, HttpStatusCode.fromValue(441))) {
+        for (rejection in listOf(
+            Response(HttpStatusCode.BadRequest, "Danmaku content is not allowed"),
+            Response(HttpStatusCode.BadRequest, "Danmaku is too long, at most 100 characters"),
+            Response(HttpStatusCode.fromValue(441), "HTTP 441: Empty Danmaku"),
+            Response(HttpStatusCode.BadRequest, "", headers = mapOf("X-Ani-Error-Code" to "DANMAKU_REJECTED")),
+        )) {
             LocalAniServers { request ->
-                if (request.server == 0) Response(status, "Danmaku content is not allowed")
+                if (request.server == 0) rejection
                 else Response(HttpStatusCode.TooManyRequests, "")
             }.use { servers ->
                 assertFailsWith<DanmakuRejectedException> { sendDanmaku(servers) }
                 assertEquals("/v2/danmaku/episodes/42/ani", servers.requests.single().path)
+            }
+        }
+    }
+
+    @Test
+    fun `plain and JSON proxy errors do not prevent a successful danmaku post`() {
+        LocalAniServers { request ->
+            when (request.server) {
+                0 -> Response(HttpStatusCode.BadRequest, "Bad Request")
+                1 -> Response(HttpStatusCode.NotFound, "404 page not found")
+                2 -> Response(HttpStatusCode.NotFound, """{"error":"not found"}""", "application/json")
+                else -> Response(
+                    HttpStatusCode.OK,
+                    """{"id":"posted","playTime":100,"color":16777215,"text":"hello","location":"NORMAL","origin":"ANIMEKO","senderId":"self"}""",
+                    "application/json",
+                )
+            }
+        }.use { servers ->
+            assertEquals("posted", sendDanmaku(servers).id)
+            assertEquals(listOf(0, 1, 2, 3), servers.requests.map { it.server })
+            assertEquals(setOf("/v2/danmaku/episodes/42/ani"), servers.requests.map { it.path }.toSet())
+        }
+    }
+
+    @Test
+    fun `proxy failures on every server do not report a suspension or content rejection`() {
+        for (status in listOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden)) {
+            LocalAniServers {
+                Response(status, "Blocked by proxy", headers = mapOf("X-Request-Id" to "proxy-id"))
+            }.use { servers ->
+                assertFailsWith<RequestFailedException> { sendDanmaku(servers) }
+                assertEquals(List(SERVER_COUNT) { it }, servers.requests.map { it.server })
             }
         }
     }
