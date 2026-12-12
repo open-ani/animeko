@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
@@ -162,11 +163,11 @@ class DandanplayPoolUpdatesTest {
     @Test
     fun `a corrected server mapping revokes only the wrong filtered cache`() = runTest {
         for (id in listOf(42L, 99L, null)) {
-            val serverEpisode = CompletableDeferred<Long?>()
+            val serverEpisode = MutableStateFlow(DandanplayMapping())
             var calls = 0
             val values = dandanplayPoolUpdates(
                 cachedResults = { cache },
-                fetchPool = { delay(2500); serverEpisode.complete(id); null },
+                fetchPool = { delay(2500); serverEpisode.value = DandanplayMapping(id, settled = true); null },
                 serverEpisode = serverEpisode,
                 directUpdates = flow { calls++; emit(direct) },
             ).toList()
@@ -186,7 +187,7 @@ class DandanplayPoolUpdatesTest {
     @Test
     fun `a stale cache cannot interrupt direct for an already known episode`() = runTest {
         for (cacheDelay in listOf(100L, 3000L)) {
-            val serverEpisode = CompletableDeferred<Long?>(42L)
+            val serverEpisode = MutableStateFlow(DandanplayMapping(42, settled = true))
             var calls = 0
             val values = dandanplayPoolUpdates(
                 cachedResults = { delay(cacheDelay); cache },

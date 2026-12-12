@@ -18,10 +18,13 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -87,18 +90,22 @@ class DandanplayDanmakuProvider(
             runCatchingCancellable { cachedResults() }.getOrNull()?.let { send(it) }
         } else null
         val exact = DanmakuMatchMethod.ExactId(request.subjectId, request.episodeId)
-        val serverMatch = CompletableDeferred<Long?>()
+        val serverMatch = MutableStateFlow(DandanplayMapping())
         val primaryPool = async {
             val pool = runCatchingCancellable {
                 source?.byEpisode(request.episodeId) { id ->
-                    if (!serverMatch.isCompleted) {
+                    if (serverMatch.value.id != id) {
                         onServerEpisode(id)
-                        serverMatch.complete(id)
+                        serverMatch.value = DandanplayMapping(id)
                     }
                 }
             }.getOrNull()
             // READY 由过滤池直接接管，避免同时唤醒直连或确认尚未核对的临时匹配。
-            if (pool is DandanplayPoolResult.Ready) onServerEpisode(pool.episodeId) else serverMatch.complete(null)
+            if (pool is DandanplayPoolResult.Ready) {
+                if (pool.episodeId != serverMatch.value.id) onServerEpisode(pool.episodeId)
+            } else {
+                serverMatch.value = serverMatch.value.copy(settled = true)
+            }
             pool
         }
         val titleMatcher = DanmakuMatchers.mostRelevant(
@@ -159,7 +166,7 @@ class DandanplayDanmakuProvider(
                         }
                         // 按集或标题确定的匹配与所选文件无关。
                         if (!firstFile.isCompleted || primaryPool.await() is DandanplayPoolResult.Ready ||
-                            serverMatch.await() != null
+                            serverMatch.value.id != null
                         ) {
                             observeFiles.cancel()
                             changes.close()
@@ -188,21 +195,27 @@ class DandanplayDanmakuProvider(
     /** 直连可以先用本地匹配。服务端确认另一集时，取消旧请求并替换临时弹幕。 */
     private fun directUpdates(
         local: Deferred<EpisodeMatch?>,
-        server: Deferred<Long?>,
+        server: StateFlow<DandanplayMapping>,
         exact: DanmakuMatchMethod,
     ): Flow<List<DanmakuFetchResult>> = channelFlow {
+        val firstMapping = async { server.first { it.id != null || it.settled } }
         val matches = flow {
-            if (!server.isCompleted) {
+            if (server.value.id == null && !server.value.settled) {
                 select {
-                    server.onJoin {}
+                    firstMapping.onJoin {}
                     local.onJoin {}
                 }
             }
-            if (!server.isCompleted) {
+            if (server.value.id == null && !server.value.settled && local.isCompleted) {
                 // 本地匹配失败时，仍可用随后到达的服务端映射。
                 runCatchingCancellable { local.await() }.getOrNull()?.let { emit(it) }
             }
-            emit(server.await()?.let { EpisodeMatch(it, exact) } ?: local.await())
+            var mapping = firstMapping.await()
+            while (true) {
+                emit(mapping.id?.let { EpisodeMatch(it, exact) } ?: local.await())
+                if (mapping.settled) break
+                mapping = server.first { it.settled || it.id != mapping.id }
+            }
         }
         var hasProvisionalComments = false
         matches.distinctUntilChangedBy { it?.id }.collectLatest { match ->
@@ -210,13 +223,11 @@ class DandanplayDanmakuProvider(
                 // 先撤下错集弹幕，正确剧集的直连也可能耗时或失败。
                 send(listOf(DanmakuFetchResult.noMatch(providerId, mainServiceId)))
             }
+            hasProvisionalComments = false
             val result = runCatchingCancellable { fetchDirect(match) }
-            if (result.isFailure) {
-                val confirmed = server.await()
-                if (confirmed != null && confirmed != match?.id) return@collectLatest
-            }
-            val comments = result.getOrThrow()
-            if (!server.isCompleted) {
+            val current = server.value
+            if (result.isSuccess && !current.settled && (current.id == null || current.id == match?.id)) {
+                val comments = result.getOrThrow()
                 send(comments.map {
                     DanmakuFetchResult(
                         it.providerId, it.matchInfo, it.list,
@@ -225,8 +236,8 @@ class DandanplayDanmakuProvider(
                 })
                 hasProvisionalComments = comments.any { it.list.isNotEmpty() }
             }
-            val confirmed = server.await()
-            if (confirmed == null || confirmed == match?.id) send(comments)
+            val confirmed = server.first { it.settled || (it.id != null && it.id != match?.id) }
+            if (confirmed.id == null || confirmed.id == match?.id) send(result.getOrThrow())
         }
     }
 

@@ -921,6 +921,34 @@ class DandanplayDanmakuProviderTest {
     }
 
     @Test
+    fun `a second server mapping supersedes the first pending episode without another title search`() = runTest(timeout = 10.seconds) {
+        val displayed = CompletableDeferred<Unit>()
+        val pool = FakePool(null) { report ->
+            report(99)
+            displayed.await()
+            report(99)
+            report(42)
+        }
+        val paths = mutableListOf<String>()
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            paths += path
+            val id = path.substringAfterLast('/')
+            respondJson("""{"count":1,"comments":[{"cid":1,"p":"1,1,16777215,123","m":"$id"}]}""")
+        }
+        val knownIds = mutableListOf<Long>()
+        val updates = provider.fetchAutomaticUpdates(
+            request(1, "name", EpisodeSort(1), "episode"),
+            onServerEpisode = { knownIds += it },
+        ).onEach { displayed.complete(Unit) }.toList().map { it.single() }
+        assertEquals(listOf(99L, 42L), knownIds)
+        assertEquals(listOf("/api/v2/comment/99", "/api/v2/comment/42"), paths)
+        assertEquals(listOf("99", null, "42"), updates.map { it.list.singleOrNull()?.text })
+        assertTrue(updates.first().isProvisional)
+        assertIs<DanmakuMatchMethod.NoMatch>(updates[1].matchInfo.method)
+        assertFalse(updates.last().isProvisional)
+    }
+
+    @Test
     fun `ready pool continues only comments from its own episode`() = runTest(timeout = 10.seconds) {
         for (episodeId in listOf(99L, 42L)) {
             val displayed = CompletableDeferred<Unit>()

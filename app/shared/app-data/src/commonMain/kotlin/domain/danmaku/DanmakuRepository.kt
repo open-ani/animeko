@@ -123,7 +123,9 @@ class DanmakuRepository(
             },
             fileMatchRequests = fileMatchRequests,
             onServerEpisode = { id ->
+                val previous = mappingCheck.value
                 mappingCheck.value = launch {
+                    previous?.join()
                     val cachedId = local.await().firstNotNullOfOrNull { it.filteredDandanplayEpisodeId } ?: return@launch
                     if (cachedId == id) return@launch
                     try {

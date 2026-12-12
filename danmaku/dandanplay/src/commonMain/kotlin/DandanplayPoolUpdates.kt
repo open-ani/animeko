@@ -14,13 +14,18 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.utils.coroutines.runCatchingCancellable
 import kotlin.time.Duration.Companion.seconds
+
+/** 轮询期间映射可以被纠正。取池结束后，最后一次映射决定直连结果能否入库。 */
+internal data class DandanplayMapping(val id: Long? = null, val settled: Boolean = false)
 
 /**
  * 过滤缓存可以立即展示。普通缓存只在允许直连时兜底，慢查询与取池共用同一条直连期限。
@@ -30,7 +35,7 @@ internal fun dandanplayPoolUpdates(
     cachedResults: suspend () -> List<DanmakuFetchResult>?,
     fetchPool: suspend () -> List<DanmakuFetchResult>?,
     awaitDirectDeadline: suspend () -> Unit = { delay(2.seconds) },
-    serverEpisode: Deferred<Long?>? = null,
+    serverEpisode: StateFlow<DandanplayMapping>? = null,
     directUpdates: Flow<List<DanmakuFetchResult>>,
 ): Flow<List<DanmakuFetchResult>> = channelFlow {
     val pool = async { runCatchingCancellable { fetchPool() }.getOrNull() }
@@ -56,12 +61,12 @@ internal fun dandanplayPoolUpdates(
             val snapshot = cache.await()
             val cachedId = snapshot?.firstOrNull()?.filteredDandanplayEpisodeId
             if (cachedId != null) {
-                val knownId = serverEpisode?.takeIf { it.isCompleted }?.await()
+                val knownId = serverEpisode?.value?.id
                 if (knownId == null || knownId == cachedId) {
                     direct?.cancelAndJoin()
                     playingDirect = null
                     send(snapshot)
-                    val confirmed = serverEpisode?.await()
+                    val confirmed = serverEpisode?.first { it.settled || (it.id != null && it.id != cachedId) }?.id
                     if (confirmed == null || confirmed == cachedId) return@async null
 
                     // 后端纠正了自动映射。旧池不能继续展示，也不能阻止正确剧集的直连。
