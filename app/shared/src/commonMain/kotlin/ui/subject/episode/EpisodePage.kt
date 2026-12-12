@@ -896,39 +896,51 @@ private fun EpisodeScreenPhoneDetails(
     )
 
     if (showDanmakuEditor) {
-        val focusRequester = remember { FocusRequester() }
-        val dismiss = {
-            showDanmakuEditor = false
-            tryUnpause()
-        }
-        val scope = rememberCoroutineScope()
-        ModalBottomSheet(
-            onDismissRequest = dismiss,
-            modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
-            contentWindowInsets = { BottomSheetDefaults.windowInsets.union(windowInsets) },
-        ) {
-            DetachedDanmakuEditorLayout(
-                danmakuEditorState,
-                onSend = { text ->
-                    scope.launch {
-                        danmakuEditorState.post(
-                            DanmakuContent(
-                                vm.player.currentPositionMillis.value,
-                                text = text,
-                                color = danmakuEditorState.style.color,
-                                location = danmakuEditorState.style.location,
-                            ),
-                        )
-                        dismiss()
-                    }
-                },
-                focusRequester,
-                onDismiss = dismiss,
-                modifier = Modifier.imePadding(),
-            )
-            LaunchedEffect(true) {
-                focusRequester.requestFocus()
-            }
+        DetachedDanmakuEditorSheet(
+            danmakuEditorState,
+            currentPositionMillis = { vm.player.currentPositionMillis.value },
+            onDismiss = {
+                showDanmakuEditor = false
+                tryUnpause()
+            },
+            windowInsets = windowInsets,
+        )
+    }
+}
+
+@Composable
+internal fun DetachedDanmakuEditorSheet(
+    danmakuEditorState: DanmakuEditorState,
+    currentPositionMillis: () -> Long,
+    onDismiss: () -> Unit,
+    windowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+        contentWindowInsets = { BottomSheetDefaults.windowInsets.union(windowInsets) },
+    ) {
+        DetachedDanmakuEditorLayout(
+            danmakuEditorState,
+            onSend = { text ->
+                val content = DanmakuContent(
+                    currentPositionMillis(),
+                    text = text,
+                    color = danmakuEditorState.style.color,
+                    location = danmakuEditorState.style.location,
+                )
+                scope.launch {
+                    if (danmakuEditorState.post(content) && danmakuEditorState.text.isEmpty()) onDismiss()
+                }
+            },
+            focusRequester = focusRequester,
+            onDismiss = onDismiss,
+            modifier = Modifier.imePadding(),
+        )
+        LaunchedEffect(focusRequester) {
+            focusRequester.requestFocus()
         }
     }
 }

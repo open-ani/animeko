@@ -14,13 +14,13 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
 import me.him188.ani.danmaku.api.canSendDanmaku
+import kotlin.coroutines.cancellation.CancellationException
 
 @Stable
 class DanmakuEditorState(
@@ -50,11 +50,10 @@ class DanmakuEditorState(
     private val sending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = sending.asStateFlow()
 
+    /** 只有本次发送成功并完成回显回调时才返回 true。 */
     @UiThread
-    suspend fun post(
-        info: DanmakuContent,
-    ) {
-        if (!canSendDanmaku(info.text) || isSending.value) return
+    suspend fun post(info: DanmakuContent): Boolean {
+        if (!canSendDanmaku(info.text) || isSending.value) return false
         sending.value = true
         val danmaku = try {
             onPost(info).also {
@@ -64,11 +63,12 @@ class DanmakuEditorState(
             throw e
         } catch (e: Exception) {
             onPostFailure(e)
-            null
+            return false
         } finally {
             sending.value = false
         }
 
-        danmaku?.let { onPostSuccess(it) }
+        onPostSuccess(danmaku)
+        return true
     }
 }
