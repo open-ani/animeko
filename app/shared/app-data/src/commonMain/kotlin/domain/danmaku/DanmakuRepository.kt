@@ -114,8 +114,8 @@ class DanmakuRepository(
         }
         val dandanplay = dandanplayProvider.fetchAutomaticUpdates(
             request,
-            filteredCache = {
-                local.await().filter { it.filteredDandanplayEpisodeId != null }.takeIf { it.isNotEmpty() }
+            cachedResults = {
+                local.await().filter { it.sourceProvider == DanmakuProviderId.Dandanplay }.takeIf { it.isNotEmpty() }
             },
             fileMatchRequests = fileMatchRequests,
         ).catch { error ->
@@ -124,13 +124,13 @@ class DanmakuRepository(
             emit(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Dandanplay, DanmakuServiceId.Dandanplay)))
         }
         val updates = merge(
-            flow { emit(local.await()) },
+            flow { emit(local.await().filter { it.sourceProvider == DanmakuProviderId.Animeko }) },
             flow { emit(DanmakuFetcher(aniProvider).fetch(request)) },
             dandanplay,
         )
         var canCache: Boolean? = null
         updates.onEach { if (it.isNotEmpty()) send(it) }.buffer().collect { results ->
-            if (results.none { it.providerId != DanmakuProviderId.Local }) return@collect
+            if (results.none { it.providerId != DanmakuProviderId.Local && !it.isProvisional }) return@collect
             try {
                 val enabled = canCache ?: cacheAllowed().also { canCache = it }
                 if (enabled) saveToLocal(request.subjectId, request.episodeId, results, isAutomatic = true)
@@ -172,12 +172,14 @@ class DanmakuRepository(
         list: List<DanmakuFetchResult>,
         isAutomatic: Boolean,
     ) {
-        val (filtered, successful) = list.filter {
-            it.providerId != DanmakuProviderId.Local && it.matchInfo.method !is DanmakuMatchMethod.NoMatch
+        val (filtered, ordinary) = list.filter {
+            !it.isProvisional && it.providerId != DanmakuProviderId.Local && it.matchInfo.method !is DanmakuMatchMethod.NoMatch
         }.partition { it.filteredDandanplayEpisodeId != null }
         if (filtered.isNotEmpty()) {
             localProvider.saveFilteredDandanplay(subjectId, episodeId, filtered, isAutomatic)
         }
+        // 普通缓存只按当前番剧和剧集索引，手选的其他剧集只能按弹弹play ID 保存过滤池。
+        val successful = if (isAutomatic) ordinary else ordinary.filterNot { it.providerId == DanmakuProviderId.Dandanplay }
         if (successful.isEmpty()) return
         val services = buildSet {
             if (successful.any { it.providerId == DanmakuProviderId.Animeko }) add(DanmakuServiceId.Animeko)

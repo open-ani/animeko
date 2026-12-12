@@ -9,69 +9,90 @@
 
 package me.him188.ani.danmaku.dandanplay
 
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.utils.coroutines.runCatchingCancellable
+import kotlin.time.Duration.Companion.seconds
 
 /**
- * 服务端池是此来源的完整快照. 有过滤缓存时先展示缓存并等待刷新.
- * 无缓存时, 池失败或等待超过两秒即发起直连, 服务端池就绪后替换临时结果.
+ * 过滤缓存可以立即展示。普通缓存只在允许直连时兜底，慢查询与取池共用同一条直连期限。
+ * 过滤池就绪后接替临时结果，包括确认没有弹幕的空池。
  */
 internal fun dandanplayPoolUpdates(
-    filteredCache: suspend () -> List<DanmakuFetchResult>?,
+    cachedResults: suspend () -> List<DanmakuFetchResult>?,
     fetchPool: suspend () -> List<DanmakuFetchResult>?,
     awaitDirectDeadline: suspend () -> Unit = { delay(2.seconds) },
-    fetchDirect: suspend () -> List<DanmakuFetchResult>,
-): Flow<List<DanmakuFetchResult>> = flow {
-    coroutineScope {
-        val pool = async { runCatchingCancellable { fetchPool() }.getOrNull() }
+    serverEpisode: Deferred<Long?>? = null,
+    directUpdates: Flow<List<DanmakuFetchResult>>,
+): Flow<List<DanmakuFetchResult>> = channelFlow {
+    val pool = async { runCatchingCancellable { fetchPool() }.getOrNull() }
+    var playingDirect: DanmakuFetchResult? = null
+    val fallback = async {
+        val cache = async { runCatchingCancellable { cachedResults() }.getOrNull() }
         val deadline = launch { awaitDirectDeadline() }
+        fun startDirect() = async {
+            runCatchingCancellable {
+                directUpdates.collect { results ->
+                    send(results)
+                    playingDirect = results.firstOrNull()?.takeIf { results.any { it.list.isNotEmpty() } }
+                }
+            }.exceptionOrNull()
+        }
+
         try {
-            val fallback = async {
-                runCatchingCancellable {
-                    val cached = runCatchingCancellable { filteredCache() }.getOrNull()
-                    if (cached != null) return@runCatchingCancellable cached
-                    select {
-                        pool.onJoin {}
-                        deadline.onJoin {}
-                    }
-                    if (pool.isCompleted && pool.await() != null) null else fetchDirect()
+            // Room 读取超过直连期限时，允许网络先返回弹幕。
+            var direct = select<Deferred<Throwable?>?> {
+                cache.onJoin { null }
+                deadline.onJoin { startDirect() }
+            }
+            val snapshot = cache.await()
+            val cachedId = snapshot?.firstOrNull()?.filteredDandanplayEpisodeId
+            if (cachedId != null) {
+                val knownId = serverEpisode?.takeIf { it.isCompleted }?.await()
+                if (knownId == null || knownId == cachedId) {
+                    direct?.cancelAndJoin()
+                    playingDirect = null
+                    send(snapshot)
+                    val confirmed = serverEpisode?.await()
+                    if (confirmed == null || confirmed == cachedId) return@async null
+
+                    // 后端纠正了自动映射。旧池不能继续展示，也不能阻止正确剧集的直连。
+                    send(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Local, snapshot.first().matchInfo.serviceId)))
+                    direct = null
                 }
             }
 
-            val fallbackFirst = select {
-                pool.onJoin { false }
-                fallback.onJoin { true }
+            select {
+                pool.onJoin {}
+                deadline.onJoin {}
             }
-            val provisional = if (fallbackFirst) fallback.await().getOrNull() else null
-            if (provisional != null) emit(provisional)
-
-            val fresh = pool.await()
-            if (fresh != null) {
-                fallback.cancel()
-                val direct = provisional?.takeIf { groups -> groups.any { it.list.isNotEmpty() } }?.firstOrNull()
-                    ?.takeIf { it.providerId == DanmakuProviderId.Dandanplay }
-                if (direct == null) {
-                    emit(fresh)
-                } else {
-                    emit(fresh.map {
-                        DanmakuFetchResult(it.providerId, it.matchInfo, it.list, it.filteredDandanplayEpisodeId, direct.matchInfo)
-                    })
-                }
-            } else {
-                val result = fallback.await().getOrThrow()
-                if (!fallbackFirst && result != null) emit(result)
-            }
+            if (pool.isCompleted && pool.await() != null) return@async null
+            val ordinary = snapshot?.takeIf { cachedId == null }
+            if (ordinary != null) send(ordinary)
+            (direct ?: startDirect()).await().takeIf { ordinary == null }
         } finally {
             deadline.cancel()
         }
+    }
+
+    val fresh = pool.await()
+    if (fresh == null) {
+        fallback.await()?.let { throw it }
+    } else {
+        fallback.cancelAndJoin()
+        val previous = playingDirect?.takeIf {
+            it.directDandanplayEpisodeId == fresh.firstOrNull()?.filteredDandanplayEpisodeId
+        }?.matchInfo
+        send(if (previous == null) fresh else fresh.map {
+            DanmakuFetchResult(it.providerId, it.matchInfo, it.list, it.filteredDandanplayEpisodeId, previous)
+        })
     }
 }

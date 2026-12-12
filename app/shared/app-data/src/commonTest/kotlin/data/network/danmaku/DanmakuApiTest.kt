@@ -188,7 +188,9 @@ class DanmakuApiTest {
             },
             { true },
         )
-        val result = assertIs<DandanplayPoolResult.Ready>(source.byEpisode(1))
+        val reported = mutableListOf<Long>()
+        val result = assertIs<DandanplayPoolResult.Ready>(source.byEpisode(1) { reported += it })
+        assertEquals(emptyList(), reported)
         assertEquals(2, calls)
         assertEquals(2000, testScheduler.currentTime)
         assertEquals(DanmakuServiceId.Baha, result.items.single().serviceId)

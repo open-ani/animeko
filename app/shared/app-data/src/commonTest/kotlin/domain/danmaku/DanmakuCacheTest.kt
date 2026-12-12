@@ -13,7 +13,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpSend
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.plugin
+import io.ktor.client.request.get
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlin.test.Test
@@ -30,6 +34,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -223,11 +229,155 @@ class DanmakuCacheTest {
     }
 
     @Test
-    fun `both v2 requests start before either completes and publish in response order`() = runTest {
-        val request = DanmakuFetchRequest(
-            SUBJECT_ID, "subject", listOf("subject"), PackedDate.Invalid, EPISODE_ID, EpisodeSort(1), null, "episode",
-            filename = null, fileHash = null, fileSize = null, videoDuration = Duration.ZERO,
+    fun `legacy direct cache stays hidden while Ani cache and the filtered pool load`() = runTest {
+        val content = DanmakuContent(0, 0xFFFFFF, "cached", DanmakuLocation.NORMAL)
+        val dao = TestDanmakuDao().apply {
+            entries = listOf(
+                DanmakuEntity(
+                    "ani", SUBJECT_ID, EPISODE_ID, DanmakuServiceId.Animeko, DanmakuServiceId.Animeko, "u", content,
+                ),
+                DanmakuEntity(
+                    "old", SUBJECT_ID, EPISODE_ID, DanmakuServiceId.Dandanplay, DanmakuServiceId.Bilibili, "u", content,
+                ),
+            )
+        }
+        val aniDisplayed = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            aniDisplayed.await()
+            val pool = request.url.encodedPath.endsWith("/dandanplay")
+            val body = if (pool) """{"status":"READY","items":[],"dandanplayEpisodeId":42}"""
+            else """{"status":"READY","items":[]}"""
+            respond(body, headers = headersOf("Content-Type", "application/json"))
+        }
+        val client = HttpClient(engine) { install(ContentNegotiation) { json() } }
+        try {
+            val repository = createRepository(
+                DanmakuCacheStrategy.DON_NOT_CACHE, false, UnifiedCollectionType.WISH, dao,
+                api = ApiInvoker(client.asScopedHttpClient()) { DanmakuAniApi("https://test.invalid", it) },
+                serverPoolEnabled = { true },
+            )
+            val batches = withContext(Dispatchers.Default) {
+                withTimeout(10.seconds) {
+                    repository.fetchUpdates(request()).onEach { results ->
+                        if (results.any { it.matchInfo.serviceId == DanmakuServiceId.Animeko }) aniDisplayed.complete(Unit)
+                    }.toList()
+                }
+            }
+            assertEquals(listOf("ani"), batches.flatten().flatMap { it.list }.map { it.id })
+            assertEquals(listOf(42L), batches.flatten().mapNotNull { it.filteredDandanplayEpisodeId })
+        } finally {
+            client.close()
+            engine.close()
+        }
+    }
+
+    private fun request() = DanmakuFetchRequest(
+        SUBJECT_ID, "subject", listOf("subject"), PackedDate.Invalid, EPISODE_ID, EpisodeSort(1), null, "episode",
+        filename = null, fileHash = null, fileSize = null, videoDuration = Duration.ZERO,
+    )
+
+    @Test
+    fun `manual direct comments leave the automatic cache intact`() = runTest {
+        val dao = TestDanmakuDao()
+        val repository = createRepository(
+            DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE, true, UnifiedCollectionType.WISH, dao,
         )
+        val service = DanmakuServiceId.Bilibili
+        val content = DanmakuContent(0, 0xFFFFFF, "cached", DanmakuLocation.NORMAL)
+        dao.entries = listOf(DanmakuEntity("auto", SUBJECT_ID, EPISODE_ID, service, service, "u", content))
+        val selected = DanmakuFetchResult(
+            DanmakuProviderId.Dandanplay,
+            DanmakuMatchInfo(service, 1, DanmakuMatchMethod.Exact("subject", "selected")),
+            listOf(DanmakuInfo("manual", service, "u", content.copy(text = "selected"))),
+        )
+
+        repository.cacheDanmakuIfNeeded(SUBJECT_ID, EPISODE_ID, listOf(selected), isAutomatic = false).join()
+
+        assertEquals(listOf("auto"), dao.entries.map { it.id })
+        assertEquals(0, dao.upsertCalls.size)
+    }
+
+    @Test
+    fun `a failed corrected request cannot leave provisional comments in the cache`() = runTest {
+        val dao = fetchWithLateMapping(42)
+        assertEquals(listOf("ani"), dao.entries.map { it.content.text })
+        assertEquals(listOf("ani"), dao.upsertCalls.flatten().map { it.content.text })
+    }
+
+    @Test
+    fun `direct comments are cached when the server agrees or has no mapping`() = runTest {
+        for (serverId in listOf(99L, null)) {
+            launch {
+                val dao = fetchWithLateMapping(serverId)
+                assertEquals(listOf("99", "ani"), dao.entries.map { it.content.text }.sorted(), "serverId=$serverId")
+            }
+        }
+    }
+
+    private suspend fun TestScope.fetchWithLateMapping(serverId: Long?): TestDanmakuDao {
+        val dao = TestDanmakuDao()
+        val displayed = CompletableDeferred<Unit>()
+        val engine = MockEngine { http ->
+            val body = when (val path = http.url.encodedPath) {
+                "/v2/danmaku/episodes/$EPISODE_ID/ani" -> {
+                    val item = """{"id":"ani","playTime":10,"color":0,"location":"NORMAL","text":"ani","origin":"ANIMEKO","senderId":"u"}"""
+                    """{"status":"READY","items":[$item]}"""
+                }
+                "/v2/danmaku/episodes/$EPISODE_ID/dandanplay" -> {
+                    displayed.await()
+                    """{"status":"UNAVAILABLE","items":[],"dandanplayEpisodeId":$serverId}"""
+                }
+                "/api/v2/bangumi/bgmtv/$SUBJECT_ID" ->
+                    """{"bangumi":{"type":"tvseries","animeTitle":"subject","episodes":[{"episodeId":99,"episodeTitle":"episode","episodeNumber":"1","lastWatched":null,"airDate":null}]}}"""
+                "/api/v2/comment/99" -> """{"count":1,"comments":[{"cid":1,"p":"1,1,16777215,123","m":"99"}]}"""
+                "/api/v2/comment/42" -> return@MockEngine respond("offline", HttpStatusCode.ServiceUnavailable)
+                else -> error("Unexpected request to $path")
+            }
+            respond(body, headers = headersOf("Content-Type", "application/json"))
+        }
+        val mock = HttpClient(engine) { install(ContentNegotiation) { json() } }
+        val direct = DefaultHttpClientProvider(
+            NoProxyProvider, backgroundScope,
+            featureHandlers = listOf(object : ScopedHttpClientFeatureHandler<ScopedHttpClientUserAgent>(UserAgentFeature) {
+                override fun applyToClient(client: HttpClient, value: ScopedHttpClientUserAgent) {
+                    client.plugin(HttpSend).intercept { request -> mock.get(request.url.build()).call }
+                }
+            }),
+        )
+        try {
+            val repository = createRepository(
+                DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE, true, UnifiedCollectionType.WISH, dao,
+                api = ApiInvoker(mock.asScopedHttpClient()) { DanmakuAniApi("https://test.invalid", it) },
+                serverPoolEnabled = { true },
+                httpClientProvider = direct,
+            )
+            val batches = withContext(Dispatchers.Default) {
+                withTimeout(10.seconds) {
+                    repository.fetchUpdates(request()).onEach { results ->
+                        if (results.any { it.list.any { item -> item.text == "99" } }) displayed.complete(Unit)
+                    }.toList()
+                }
+            }
+            val results = batches.flatten().filter { it.providerId == DanmakuProviderId.Dandanplay }
+            assertEquals("99", results.first().list.single().text)
+            val requested = engine.requestHistory.map { it.url.encodedPath }.filter { it.startsWith("/api/v2/comment/") }
+            if (serverId == 42L) {
+                assertEquals(listOf("/api/v2/comment/99", "/api/v2/comment/42"), requested)
+                assertEquals(DanmakuMatchMethod.NoMatch, results.last().matchInfo.method)
+            } else {
+                assertEquals(listOf("/api/v2/comment/99"), requested)
+            }
+            return dao
+        } finally {
+            direct.forceReleaseAll()
+            mock.close()
+            engine.close()
+        }
+    }
+
+    @Test
+    fun `both v2 requests start before either completes and publish in response order`() = runTest {
+        val request = request()
         val paths = listOf("ani", "dandanplay")
         for (order in listOf(paths, paths.reversed())) {
             val started = paths.associateWith { CompletableDeferred<Unit>() }
