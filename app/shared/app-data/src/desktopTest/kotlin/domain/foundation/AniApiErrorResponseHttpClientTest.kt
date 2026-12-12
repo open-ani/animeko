@@ -22,16 +22,23 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import me.him188.ani.app.data.network.AniApiProvider
+import me.him188.ani.app.data.network.danmaku.AniDanmakuSender
+import me.him188.ani.app.data.network.danmaku.DanmakuRejectedException
+import me.him188.ani.app.data.network.danmaku.DanmakuSuspendedException
+import me.him188.ani.app.data.network.danmaku.RequestFailedException
 import me.him188.ani.app.domain.comment.CommentImageUploadResult
 import me.him188.ani.app.domain.comment.UploadCommentImageUseCaseImpl
 import me.him188.ani.app.domain.session.SessionEvent
 import me.him188.ani.app.domain.session.SessionState
 import me.him188.ani.app.domain.session.SessionStateProvider
 import me.him188.ani.app.domain.settings.NoProxyProvider
+import me.him188.ani.danmaku.api.DanmakuContent
+import me.him188.ani.danmaku.api.DanmakuLocation
 import java.net.InetSocketAddress
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * 用生产环境的 [DefaultHttpClientProvider] 和特性顺序访问多个 Ani 服务器地址, 检查服务器的错误响应发出几次请求、调用方得到什么结果.
@@ -50,21 +57,22 @@ class AniApiErrorResponseHttpClientTest {
     )
 
     /**
-     * [SERVER_COUNT] 个本地服务器, 依次作为 Ani 服务器的地址. [respond] 的参数是收到请求的服务器序号.
+     * [SERVER_COUNT] 个本地服务器, 依次作为 Ani 服务器的地址. [respond] 根据收到的请求生成响应.
      */
-    private class LocalAniServers(private val respond: (server: Int) -> Response) : AutoCloseable {
+    private class LocalAniServers(private val respond: (Request) -> Response) : AutoCloseable {
         val requests: MutableList<Request> = Collections.synchronizedList(mutableListOf())
 
         private val servers = List(SERVER_COUNT) { index ->
             HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
                 createContext("/") { exchange ->
                     exchange.requestBody.use { it.readBytes() }
-                    requests += Request(
+                    val request = Request(
                         index,
                         exchange.requestURI.path,
                         exchange.requestHeaders.getFirst("Authorization"),
                     )
-                    val response = respond(index)
+                    requests += request
+                    val response = respond(request)
                     val bytes = response.body.encodeToByteArray()
                     exchange.responseHeaders.add("Content-Type", response.contentType)
                     response.headers.forEach { (name, value) -> exchange.responseHeaders.add(name, value) }
@@ -92,7 +100,7 @@ class AniApiErrorResponseHttpClientTest {
         override val eventFlow: Flow<SessionEvent> = emptyFlow()
     }
 
-    private fun uploadImage(servers: LocalAniServers): CommentImageUploadResult = runBlocking {
+    private fun <T> withApi(servers: LocalAniServers, action: suspend (AniApiProvider) -> T): T = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         // 与 CommonKoinModule 中的 HttpClientProvider 顺序一致
         val provider = DefaultHttpClientProvider(
@@ -111,10 +119,93 @@ class AniApiErrorResponseHttpClientTest {
         )
         try {
             val api = AniApiProvider(provider.get(useAniToken = true, useAniInstallId = true))
-            UploadCommentImageUseCaseImpl(api.commentsApi, LoggedInSession(), Dispatchers.IO).invoke(PNG)
+            action(api)
         } finally {
             provider.forceReleaseAll()
             scope.cancel()
+        }
+    }
+
+    private fun uploadImage(servers: LocalAniServers): CommentImageUploadResult = withApi(servers) { api ->
+        UploadCommentImageUseCaseImpl(api.commentsApi, LoggedInSession(), Dispatchers.IO).invoke(PNG)
+    }
+
+    private fun sendDanmaku(servers: LocalAniServers) = withApi(servers) { api ->
+        AniDanmakuSender(api.danmakuApi, flowOf("self")).send(
+            42, DanmakuContent(100, 0xFFFFFF, "hello", DanmakuLocation.NORMAL),
+        )
+    }
+
+    @Test
+    fun `danmaku rejection is not masked by a rate limit on another server`() {
+        for (status in listOf(HttpStatusCode.BadRequest, HttpStatusCode.fromValue(441))) {
+            LocalAniServers { request ->
+                if (request.server == 0) Response(status, "Danmaku content is not allowed")
+                else Response(HttpStatusCode.TooManyRequests, "")
+            }.use { servers ->
+                assertFailsWith<DanmakuRejectedException> { sendDanmaku(servers) }
+                assertEquals("/v2/danmaku/episodes/42/ani", servers.requests.single().path)
+            }
+        }
+    }
+
+    @Test
+    fun `missing episode does not retry danmaku on another server or v1`() {
+        everyServer(HttpStatusCode.NotFound, "Episode not found").use { servers ->
+            assertFailsWith<RequestFailedException> { sendDanmaku(servers) }
+            assertEquals("/v2/danmaku/episodes/42/ani", servers.requests.single().path)
+        }
+    }
+
+    @Test
+    fun `empty danmaku 404 with a business error code does not try v1`() {
+        LocalAniServers {
+            Response(HttpStatusCode.NotFound, "", headers = mapOf("X-Ani-Error-Code" to "EPISODE_NOT_FOUND"))
+        }.use { servers ->
+            assertFailsWith<RequestFailedException> { sendDanmaku(servers) }
+            assertEquals("/v2/danmaku/episodes/42/ani", servers.requests.single().path)
+        }
+    }
+
+    @Test
+    fun `missing route tries v1 and preserves its rejection`() {
+        LocalAniServers { request ->
+            if (request.path.startsWith("/v2/")) Response(HttpStatusCode.NotFound, "")
+            else Response(HttpStatusCode.BadRequest, "Danmaku content is not allowed")
+        }.use { servers ->
+            assertFailsWith<DanmakuRejectedException> { sendDanmaku(servers) }
+            assertEquals(
+                List(SERVER_COUNT) { "/v2/danmaku/episodes/42/ani" } + "/v1/danmaku/42",
+                servers.requests.map { it.path },
+            )
+        }
+    }
+
+    @Test
+    fun `danmaku falls back past proxy pages and stops at an Ani suspension`() {
+        LocalAniServers { request ->
+            when (request.server) {
+                0 -> Response(HttpStatusCode.BadRequest, "<html>Bad Request</html>", "text/html; charset=UTF-8")
+                1 -> Response(HttpStatusCode.Forbidden, "Blocked by proxy")
+                else -> Response(
+                    HttpStatusCode.Forbidden, "HTTP 403: User is suspended until 2030-01-01T00:00:00Z",
+                    headers = mapOf("X-Request-Id" to "1234567890abcdef"),
+                )
+            }
+        }.use { servers ->
+            assertFailsWith<DanmakuSuspendedException> { sendDanmaku(servers) }
+            assertEquals(listOf(0, 1, 2), servers.requests.map { it.server })
+        }
+    }
+
+    @Test
+    fun `plain 400 for other uploads still tries the next server`() {
+        LocalAniServers { request ->
+            if (request.server == 0) Response(HttpStatusCode.BadRequest, "Bad Request")
+            else Response(HttpStatusCode.UnprocessableEntity, "HTTP 422: Unsupported image format")
+        }.use { servers ->
+            assertEquals(CommentImageUploadResult.InvalidFormat, uploadImage(servers))
+            assertEquals(listOf(0, 1), servers.requests.map { it.server })
         }
     }
 
@@ -148,8 +239,8 @@ class AniApiErrorResponseHttpClientTest {
 
     @Test
     fun `server error moves on to the next server`() {
-        LocalAniServers { server ->
-            if (server == 0) {
+        LocalAniServers { request ->
+            if (request.server == 0) {
                 Response(HttpStatusCode.ServiceUnavailable, "HTTP 503: Service Unavailable")
             } else {
                 Response(

@@ -12,6 +12,7 @@ package me.him188.ani.app.domain.foundation
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.call.HttpClientCall
+import io.ktor.client.call.save
 import io.ktor.client.plugins.BrowserUserAgent
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.HttpSend
@@ -25,9 +26,15 @@ import io.ktor.client.plugins.auth.providers.bearer
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.plugin
 import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
+import io.ktor.http.contentType
+import io.ktor.http.encodedPath
 import io.ktor.util.appendIfNameAbsent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -314,6 +321,7 @@ data class ServerListFeatureHandler(
             .takeIf { it != null && it.signature == signature && it.index in urls.indices }
             ?.index ?: 0
 
+        val isDanmakuPost = request.method == HttpMethod.Post && DANMAKU_POST_PATH.matches(request.url.encodedPath)
         var lastCall: HttpClientCall? = null
         // iterate servers in cyclic order starting from startIndex
         for (i in urls.indices) {
@@ -326,7 +334,9 @@ data class ServerListFeatureHandler(
             }
             val thisCall = try {
                 // HttpCallValidator 在所有 HttpSend 拦截器的外层, 即使 expectSuccess 为 true, 4xx/5xx 在这里也是正常返回的响应
-                execute(request)
+                val call = execute(request)
+                // 区分缺少路由和剧集不存在时需要读 404 正文，调用方仍需读取它来决定是否兼容 v1。
+                if (isDanmakuPost && call.response.status == HttpStatusCode.NotFound) call.save() else call
             } catch (e: CancellationException) {
                 throw e // don't prevent cancellation
             } catch (e: ClientRequestException) {
@@ -341,7 +351,8 @@ data class ServerListFeatureHandler(
 
             val status = thisCall.response.status
             if (status.value in 100..399 || status in FINAL_ERROR_STATUSES ||
-                thisCall.response.headers.contains(ERROR_CODE_HEADER)
+                thisCall.response.headers.contains(ERROR_CODE_HEADER) ||
+                (isDanmakuPost && thisCall.response.isDanmakuRejection())
             ) {
                 // the server is reachable: remember the index for next time
                 selectionState.value = SelectionState(signature, index)
@@ -361,7 +372,21 @@ data class ServerListFeatureHandler(
 
     private val logger = logger<ServerListFeatureHandler>()
 
+    /** 弹幕接口在校验内容前就会计入发送限额。代理的 HTML 错误页仍可换地址重试。 */
+    private suspend fun HttpResponse.isDanmakuRejection(): Boolean {
+        val type = contentType()?.withoutParameters()
+        if (type == ContentType.Text.Html) return false
+        return when (status.value) {
+            400, 441 -> true
+            403 -> type == ContentType.Text.Plain && headers.contains("X-Request-Id")
+            404 -> bodyAsText().isNotBlank()
+            else -> false
+        }
+    }
+
     internal companion object {
+        private val DANMAKU_POST_PATH = Regex("""/v1/danmaku/[0-9]+|/v2/danmaku/episodes/[0-9]+/ani""")
+
         /**
          * Ani 服务器按业务规则给出的错误: 冲突 (409)、请求内容不被接受 (422) 和请求过于频繁 (429). 收到时直接返回, 不换服务器.
          *
