@@ -13,6 +13,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.ContentType
@@ -33,6 +36,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
 import kotlinx.serialization.json.Json
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
@@ -748,6 +752,50 @@ class DandanplayDanmakuProviderTest {
     }
 
     @Test
+    fun `transient comment failures retry only the matched episode once`() = runTest {
+        for (networkFailure in listOf(false, true)) {
+            val paths = mutableListOf<String>()
+            val pool = FakePool(null)
+            val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+                paths += path
+                when (path) {
+                    "/api/v2/bangumi/bgmtv/1" -> respondJson(EPISODE_99)
+                    "/api/v2/comment/99" -> when {
+                        paths.size > 2 -> respondJson(EMPTY_COMMENTS)
+                        networkFailure -> throw IOException("Connection reset")
+                        else -> respond("Busy", HttpStatusCode.ServiceUnavailable)
+                    }
+                    else -> error(path)
+                }
+            }
+            val result = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
+            assertIs<DanmakuMatchMethod.Exact>(result.single().matchInfo.method)
+            assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/99", "/api/v2/comment/99"), paths)
+            assertEquals(1, pool.byEpisodeCalls)
+        }
+    }
+
+    @Test
+    fun `manual direct requests retry server errors once and never retry rate limits`() = runTest {
+        for (status in listOf(HttpStatusCode.BadGateway, HttpStatusCode.TooManyRequests)) {
+            var requests = 0
+            val provider = createProvider(dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+                assertEquals("/api/v2/comment/99", path)
+                requests++
+                respond("Unavailable", status)
+            }
+            suspend fun fetch() = provider.fetchDanmakuList(DanmakuSubject("1", "name"), DanmakuEpisode("99", "episode"))
+            if (status == HttpStatusCode.BadGateway) {
+                assertFailsWith<ServerResponseException> { fetch() }
+                assertEquals(2, requests)
+            } else {
+                assertFailsWith<ClientRequestException> { fetch() }
+                assertEquals(1, requests)
+            }
+        }
+    }
+
+    @Test
     fun `manual choice uses pool and falls back if unavailable`() = runTest {
         val subject = DanmakuSubject("1", "name")
         val episode = DanmakuEpisode("99", "episode")
@@ -1093,6 +1141,8 @@ class DandanplayDanmakuProviderTest {
             handler(request.url.encodedPath)
         }
         val client = HttpClient(engine) {
+            expectSuccess = true
+            install(HttpRequestRetry)
             install(ContentNegotiation) {
                 json(Json { ignoreUnknownKeys = true })
             }

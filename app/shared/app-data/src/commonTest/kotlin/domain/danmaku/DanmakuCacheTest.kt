@@ -359,7 +359,10 @@ class DanmakuCacheTest {
             }
             respond(body, headers = headersOf("Content-Type", "application/json"))
         }
-        val mock = HttpClient(engine) { install(ContentNegotiation) { json() } }
+        val mock = HttpClient(engine) {
+            expectSuccess = true
+            install(ContentNegotiation) { json() }
+        }
         val direct = DefaultHttpClientProvider(
             NoProxyProvider, backgroundScope,
             featureHandlers = listOf(object : ScopedHttpClientFeatureHandler<ScopedHttpClientUserAgent>(UserAgentFeature) {
@@ -389,7 +392,8 @@ class DanmakuCacheTest {
             val requested = engine.requestHistory.map { it.url.encodedPath }.filter { it.startsWith("/api/v2/comment/") }
             if (serverId == 42L) {
                 val provisional = if (cachedId == null) listOf("/api/v2/comment/99") else emptyList()
-                assertEquals(provisional + "/api/v2/comment/42", requested)
+                val corrected = List(if (offline) 2 else 1) { "/api/v2/comment/42" }
+                assertEquals(provisional + corrected, requested)
                 if (offline) assertEquals(DanmakuMatchMethod.NoMatch, results.last().matchInfo.method)
             } else {
                 assertEquals(listOf("/api/v2/comment/99"), requested)
