@@ -1530,7 +1530,7 @@
     <string name="comment_image_limit_reached">最多只能添加 %1$d 張圖片</string>
     <string name="comment_send_blocked_failed_images">有圖片上傳失敗，請重試或刪除</string>
     <string name="foundation_browser_open_failed_copied">無法打開連結，已將連結複製到剪貼簿，請打開瀏覽器訪問</string>
-    <string name="foundation_richtext_external_app_link_warning_prefix">此連結可能會打開其他應用，ani 將不會打開此連結：\n</string>
+    <string name="foundation_richtext_external_app_link_warning_prefix">此連結可能會打開其他應用，Ani 將不會打開此連結：\n</string>
     <string name="foundation_richtext_open_failed_prefix">無法打開此連結：\n</string>
     <string name="foundation_nsfw_hidden">此內容不適合展示</string>
     <string name="foundation_nsfw_temporary_display">臨時展示</string>
