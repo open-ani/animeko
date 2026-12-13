@@ -41,6 +41,11 @@ class DanmakuApiTest {
     private val content = DanmakuContent(1234, 0xFFFFFF, "hello", DanmakuLocation.TOP)
     private val item =
         """{"id":"real-id","playTime":1234,"color":16777215,"text":"hello","location":"TOP","origin":"ANIMEKO","senderId":"user"}"""
+    private val fetchRequest = DanmakuFetchRequest(
+        1, "name", listOf("name"), PackedDate.Invalid,
+        2, EpisodeSort(1), null, "episode",
+        filename = null, fileHash = null, fileSize = null, videoDuration = 24.minutes,
+    )
 
     private fun TestScope.api(handler: suspend (HttpRequestData) -> Pair<HttpStatusCode, String>): ApiInvoker<DanmakuAniApi> {
         val client = DanmakuAniApi(
@@ -73,6 +78,7 @@ class DanmakuApiTest {
         assertEquals("real-id", result.id)
         assertEquals("user", result.senderId)
         assertEquals(content, result.content)
+        assertNull(result.quality)
     }
 
     @Test
@@ -120,18 +126,13 @@ class DanmakuApiTest {
 
     @Test
     fun `Ani reading uses v2 and only missing endpoint falls back`() = runTest {
-        val request = DanmakuFetchRequest(
-            1, "name", listOf("name"), PackedDate.Invalid,
-            2, EpisodeSort(1), null, "episode",
-            filename = null, fileHash = null, fileSize = null, videoDuration = 24.minutes,
-        )
         val provider = AniDanmakuProvider(
             api {
                 assertEquals("/v2/danmaku/episodes/2/ani", it.url.encodedPath)
                 HttpStatusCode.OK to """{"status":"READY","items":[$item]}"""
             },
         )
-        assertEquals("real-id", provider.fetchAutomatic(request).single().list.single().id)
+        assertEquals("real-id", provider.fetchAutomatic(fetchRequest).single().list.single().id)
         val paths = mutableListOf<String>()
         val legacy = AniDanmakuProvider(
             api {
@@ -140,8 +141,34 @@ class DanmakuApiTest {
                 else HttpStatusCode.OK to """{"danmakuList":[{"id":"legacy-id","senderId":"self","danmakuInfo":{"playTime":1234,"color":16777215,"text":"hello","location":"TOP"}}]}"""
             },
         )
-        assertEquals("legacy-id", legacy.fetchAutomatic(request).single().list.single().id)
+        val legacyItem = legacy.fetchAutomatic(fetchRequest).single().list.single()
+        assertEquals("legacy-id", legacyItem.id)
+        assertNull(legacyItem.quality)
         assertEquals(listOf("/v2/danmaku/episodes/2/ani", "/v1/danmaku/2"), paths)
+    }
+
+    @Test
+    fun `Ani and both Dandanplay endpoints preserve nullable and unknown scores`() = runTest {
+        val scores = listOf(null, 0, 1, 2, 7)
+        val items = scores.mapIndexed { index, score ->
+            item.replace("real-id", "$index").replace("}", ""","quality":$score}""")
+        } + item
+        val client = api { request ->
+            val entries = items.joinToString(",")
+            HttpStatusCode.OK to if (request.url.encodedPath.endsWith("/ani")) {
+                """{"status":"READY","items":[$entries]}"""
+            } else {
+                """{"status":"READY","dandanplayEpisodeId":99,"items":[${entries.replace("ANIMEKO", "DANDANPLAY")}]}"""
+            }
+        }
+        val expected = scores + listOf(null)
+        val ani = AniDanmakuProvider(client).fetchAutomatic(fetchRequest).single()
+        assertEquals(expected, ani.list.map { it.quality })
+        val source = AniDandanplayPoolSource(client, { true })
+        for (pool in listOf(source.byEpisode(2), source.byDandanplayEpisode(99))) {
+            val ready = assertIs<DandanplayPoolResult.Ready>(pool)
+            assertEquals(expected, ready.items.map { it.quality })
+        }
     }
 
     @Test

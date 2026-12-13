@@ -150,7 +150,7 @@ class DanmakuTextConverterTest {
         val converter = DanmakuTextConverter()
         val list = listOf(
             danmakuInfo("1", "滑鼠裡面的矽二極體壞了", playTimeMillis = 1500, color = 0xFF0000),
-            danmakuInfo("2", "網絡", playTimeMillis = 3000),
+            danmakuInfo("2", "網絡", playTimeMillis = 3000).copy(quality = 2),
         )
         val result = converter.convertDanmakuInfos(
             list,
@@ -164,6 +164,7 @@ class DanmakuTextConverterTest {
         assertEquals(1500, result[0].playTimeMillis)
         assertEquals(0xFF0000, result[0].color)
         assertEquals(3000, result[1].playTimeMillis)
+        assertEquals(2, result[1].quality)
     }
 
     @Test

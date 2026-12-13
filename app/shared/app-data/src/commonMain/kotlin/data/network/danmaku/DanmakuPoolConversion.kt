@@ -27,4 +27,5 @@ internal fun AniDanmakuPoolItem.toDanmakuInfo(dandanplayEpisodeId: Long? = null)
     },
     senderId = senderId,
     content = DanmakuContent(playTime, color, text, location.toLocation()),
+    quality = quality,
 )
