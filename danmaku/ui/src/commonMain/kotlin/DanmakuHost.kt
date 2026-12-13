@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +82,9 @@ import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
 import me.him188.ani.danmaku.api.DanmakuLocation
 import me.him188.ani.danmaku.api.DanmakuServiceId
+import me.him188.ani.utils.platform.currentPlatform
 import me.him188.ani.utils.platform.currentTimeMillis
+import me.him188.ani.utils.platform.isIos
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlin.random.nextInt
@@ -98,6 +101,13 @@ fun DanmakuHost(
     val trackStubMeasurer = rememberTextMeasurer(1)
     val danmakuTextMeasurer = rememberTextMeasurer(3000)
     val renderer = remember { DanmakuRenderer() }
+    val useGraphicsLayerOpacity = currentPlatform().isIos()
+    // Keep opacity in a Compose layer when the canvas overlaps UIKit video.
+    val opacityModifier = if (useGraphicsLayerOpacity) {
+        Modifier.graphicsLayer { alpha = state.canvasAlpha.coerceIn(0f, 1f) }
+    } else {
+        Modifier
+    }
 
     SideEffect {
         state.setUIContext(baseStyle, danmakuTextMeasurer, density)
@@ -125,10 +135,11 @@ fun DanmakuHost(
         // Canvas only subscribes `danmakuUpdateSubscription` and `hostHeight` to re-draw.
         Canvas(
             modifier = Modifier.fillMaxSize()
-                .clipToBounds(),
+                .clipToBounds()
+                .then(opacityModifier),
         ) {
             state.danmakuUpdateSubscription // subscribe changes
-            with(renderer) { draw(state, hostWidth) }
+            with(renderer) { draw(state, hostWidth, opacity = if (useGraphicsLayerOpacity) 1f else state.canvasAlpha) }
         }
 
         if (state.isDebug) {

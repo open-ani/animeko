@@ -17,6 +17,22 @@ final class MpvPlayerBridge: NSObject, ISwiftMpvPlayer {
 
     override init() {
         super.init()
+        player.setApplicationActive(UIApplication.shared.applicationState == .active)
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.player.setApplicationActive(false)
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.player.applicationDidEnterBackground()
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.player.setApplicationActive(true)
+        })
         observers.append(NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] notification in
