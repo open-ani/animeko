@@ -622,6 +622,7 @@ internal fun TvEpisodeScreen(
                             showingDanmakuList -> TvDanmakuListDialog(
                                 danmakuList.collectAsState(emptyList()).value,
                                 uiState.panel.danmakuLoading,
+                                uiState.panel.danmakuLoadFailed,
                                 focus,
                                 TvPlayerFocus.DialogEntry,
                             )

@@ -299,12 +299,17 @@ class TvEpisodeViewModel(
         .onStart { emit(null) }
         .catch { emit(emptyList()) }
 
-    private val panelState = combine(panelRecommendations, episodeDanmakuLoader.fetchResults) { recommendations, fetchResults ->
+    private val danmakuListStatus = episodeDanmakuLoader.displayFlow
+        .map { it.isLoading to it.loadFailed }
+        .onStart { emit(true to false) }
+        .distinctUntilChanged()
+
+    private val panelState = combine(panelRecommendations, danmakuListStatus) { recommendations, (loading, failed) ->
         TvPlayerPanelState(
             recommendations = recommendations.orEmpty(),
             recommendationsLoading = recommendations == null,
-            // Keep the same loading/empty distinction as the shared DanmakuListStateProducer.
-            danmakuLoading = fetchResults.isEmpty(),
+            danmakuLoading = loading,
+            danmakuLoadFailed = failed,
         )
     }
 

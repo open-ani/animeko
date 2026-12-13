@@ -38,6 +38,7 @@ import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.ui.framework.AniComposeUiTest
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmaku_load_failed
 import me.him188.ani.app.ui.lang.danmaku_quality_high_only
 import me.him188.ani.app.ui.lang.danmaku_quality_high_only_description
 import me.him188.ani.app.ui.lang.danmaku_quality_scope
@@ -306,6 +307,19 @@ class TvPlayerSidebarNavigationUiTest {
         key(Key.DirectionLeft)
         assertPanelClosed(TvPlayerPanel.DanmakuSettings)
         assertTrue(fixture.commands.isEmpty())
+    }
+
+    @Test
+    fun failedDanmakuLoadReleasesThePlaceholderAndKeepsFocus() = runAniComposeUiTest {
+        val fixture = Fixture().apply { panel = TvPlayerPanelState(danmakuLoading = true) }
+        showPlayer(fixture)
+        openDanmakuList()
+        onNodeWithTag("tv-danmaku-placeholder-0", useUnmergedTree = true).assertIsFocused()
+        runOnIdle { fixture.panel = TvPlayerPanelState(danmakuLoadFailed = true) }
+        onNodeWithTag("tv-danmaku-list-loading").assertDoesNotExist()
+        onNodeWithTag("tv-danmaku-list-empty").assertIsFocused().assertTextContains(playerTestString(Lang.danmaku_load_failed))
+        runOnIdle { fixture.backDispatcher.onBackPressed() }
+        onNodeWithTag("tv-danmaku-list-button").assertIsFocused()
     }
 
     @Test
