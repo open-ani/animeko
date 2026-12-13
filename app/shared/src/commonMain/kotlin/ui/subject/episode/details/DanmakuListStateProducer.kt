@@ -12,12 +12,10 @@ package me.him188.ani.app.ui.subject.episode.details
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
-import me.him188.ani.app.domain.danmaku.DanmakuTextConversionSettings
-import me.him188.ani.app.domain.episode.DanmakuFetchResultWithConfig
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
+import me.him188.ani.app.domain.episode.DanmakuDisplaySnapshot
 import me.him188.ani.app.ui.episode.danmaku.DanmakuSourceItem
 import me.him188.ani.danmaku.api.DanmakuServiceId
-import me.him188.ani.danmaku.ui.DanmakuPresentation
 import me.him188.ani.danmaku.ui.DanmakuTextConversion
 import me.him188.ani.utils.platform.Uuid
 
@@ -41,6 +39,9 @@ data class DanmakuListState(
     val sourceItems: List<DanmakuSourceItem>,
     val isLoading: Boolean,
     val isEmpty: Boolean,
+    val loadFailed: Boolean = false,
+    val qualityFilter: DanmakuQualityFilter = DanmakuQualityFilter.STANDARD,
+    val recoveryFilter: DanmakuQualityFilter? = null,
     /**
      * 全局弹幕文字转换设置, 用于展示各来源的跟随值.
      */
@@ -64,45 +65,45 @@ data class DanmakuListState(
  * 弹幕列表状态生产者，负责处理弹幕数据的计算和转换逻辑
  */
 class DanmakuListStateProducer(
-    danmakuFlow: Flow<List<DanmakuPresentation>>,
-    fetchResultsFlow: Flow<List<DanmakuFetchResultWithConfig>>,
-    textConversion: Flow<DanmakuTextConversionSettings> = flowOf(DanmakuTextConversionSettings.Default),
+    displayFlow: Flow<DanmakuDisplaySnapshot>,
+    selfId: Flow<String?>,
 ) {
     val stateFlow: Flow<DanmakuListState> = combine(
-        danmakuFlow,
-        fetchResultsFlow,
-        textConversion,
-    ) { danmakuList, fetchResults, textConversion ->
-        val sourceItems = fetchResults.map { result ->
+        displayFlow, selfId,
+    ) { snapshot, currentUser ->
+        val danmakuList = snapshot.timeline.items
+        val counts = danmakuList.groupingBy { it.serviceId }.eachCount()
+        val sourceItems = snapshot.sources.map { result ->
             DanmakuSourceItem(
                 serviceId = result.serviceId,
                 enabled = result.config.enabled,
                 matchMethod = result.matchInfo.method,
                 shiftMillis = result.config.shiftMillis,
-                count = danmakuList.count { presentation -> presentation.danmaku.serviceId == result.serviceId },
-                textConversionOverride = textConversion.overrides[result.serviceId],
+                count = counts[result.serviceId] ?: 0,
+                textConversionOverride = snapshot.textConversion.overrides[result.serviceId],
             )
         }
-
-        val danmakuItems = danmakuList.map { presentation ->
+        val items = danmakuList.map { danmaku ->
             DanmakuListItem(
-                id = presentation.danmaku.id,
+                id = danmaku.id,
                 randomId = Uuid.random(),
-                content = presentation.danmaku.text,
-                timeMillis = presentation.danmaku.playTimeMillis,
-                serviceId = presentation.danmaku.serviceId,
-                isSelf = presentation.isSelf,
+                content = danmaku.text,
+                timeMillis = danmaku.playTimeMillis,
+                serviceId = danmaku.serviceId,
+                isSelf = currentUser == danmaku.senderId,
             )
         }.sortedBy { it.timeMillis }
 
         DanmakuListState(
-            danmakuItems = danmakuItems,
+            danmakuItems = items,
             sourceItems = sourceItems,
-            isLoading = fetchResults.isEmpty(),
-            isEmpty = danmakuList.isEmpty() && fetchResults.isNotEmpty(),
-            globalTextConversion = textConversion.global,
-            textConversionOverrides = textConversion.overrides,
+            isLoading = snapshot.isLoading,
+            isEmpty = items.isEmpty() && !snapshot.isLoading && !snapshot.loadFailed,
+            loadFailed = snapshot.loadFailed,
+            qualityFilter = snapshot.qualityFilter,
+            recoveryFilter = snapshot.recoveryFilter,
+            globalTextConversion = snapshot.textConversion.global,
+            textConversionOverrides = snapshot.textConversion.overrides,
         )
     }.distinctUntilChanged()
-
 }

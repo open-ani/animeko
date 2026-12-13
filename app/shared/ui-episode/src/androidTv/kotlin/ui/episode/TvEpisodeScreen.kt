@@ -326,6 +326,7 @@ internal fun TvEpisodeScreen(
             )
             TvPlayerPanel.DanmakuSettings -> TvPlayerDanmakuSettingsPanel(
                 config = uiState.options.danmakuConfig,
+                qualityFilter = uiState.options.danmakuQuality,
                 origins = uiState.options.danmakuOrigins,
                 onIntent = dispatch,
                 onOpenList = { onAction(TvPlayerAction.OpenDialog(TvPlayerDialog.DanmakuList)) },
@@ -621,6 +622,7 @@ internal fun TvEpisodeScreen(
                             showingDanmakuList -> TvDanmakuListDialog(
                                 danmakuList.collectAsState(emptyList()).value,
                                 uiState.panel.danmakuLoading,
+                                uiState.panel.danmakuLoadFailed,
                                 focus,
                                 TvPlayerFocus.DialogEntry,
                             )

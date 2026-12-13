@@ -10,10 +10,16 @@
 package me.him188.ani.tv.ui.episode.danmaku
 
 import androidx.compose.ui.text.font.FontWeight
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.danmaku.ui.DanmakuConfig
 import me.him188.ani.danmaku.ui.DanmakuConfigRanges
 import me.him188.ani.danmaku.ui.DanmakuStyle
 import me.him188.ani.danmaku.ui.DanmakuTextConversion
+
+internal fun DanmakuQualityFilter.adjustForTv(direction: Int): DanmakuQualityFilter {
+    val values = DanmakuQualityFilter.entries
+    return values[(ordinal + direction.coerceIn(-1, 1)).coerceIn(values.indices)]
+}
 
 internal fun DanmakuConfig.adjustForTv(property: TvDanmakuProperty, direction: Int): DanmakuConfig {
     val step = direction.coerceIn(-1, 1)
@@ -46,6 +52,7 @@ internal fun DanmakuConfig.adjustForTv(property: TvDanmakuProperty, direction: I
         }
 
         TvDanmakuProperty.Area -> copy(displayArea = (displayArea + step * .05f).coerceIn(DanmakuConfigRanges.DisplayArea))
+        TvDanmakuProperty.Quality -> this // 质量由 DanmakuFilterConfig 管理。
         TvDanmakuProperty.Stroke -> copy(
             style = style.copy(
                 strokeWidth = DanmakuStyle.Default.strokeWidth *

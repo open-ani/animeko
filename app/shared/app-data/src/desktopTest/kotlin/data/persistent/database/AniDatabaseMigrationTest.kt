@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
  * AniDatabase 迁移测试 (infra#10, P0#18).
  *
  * 生产迁移链 (CommonKoinModule): 1..15 destructive, 16 起走
- * AutoMigration 16→17→18→19, 手动 [MIGRATION_19_20], AutoMigration 20→21→22→23→24→25→26→27→28→29.
+ * AutoMigration 16→17→18→19, 手动 [MIGRATION_19_20], AutoMigration 20→21→22→23→24→25→26→27→28→29→30→31.
  *
  * [MigrationTestHelper] 从 `schemas/<db fqn>/<version>.json` 建旧版本库,
  * runMigrationsAndValidate 会把迁移后的实际 schema 与目标版本 json 逐表逐列校验.
@@ -236,17 +236,7 @@ class AniDatabaseMigrationTest {
     fun `MIG-10 v28到v29的AutoMigration把subject_person主键扩成含position且保留旧行`() {
         val helper = createHelper()
         helper.createDatabase(28).use { connection ->
-            connection.execSQL(
-                "INSERT INTO `subject_collection` (`subjectId`, `name`, `nameCn`, `summary`, `nsfw`, `imageLarge`, " +
-                        "`totalEpisodes`, `airDate`, `aliases`, `tags`, `completeDate`, `collectionType`, " +
-                        "`collection_stats_wish`, `collection_stats_doing`, `collection_stats_done`, `collection_stats_onHold`, " +
-                        "`collection_stats_dropped`, `rating_rank`, `rating_total`, `rating_score`, `rating_count_s1`, " +
-                        "`rating_count_s2`, `rating_count_s3`, `rating_count_s4`, `rating_count_s5`, `rating_count_s6`, " +
-                        "`rating_count_s7`, `rating_count_s8`, `rating_count_s9`, `rating_count_s10`, `self_rating_score`, " +
-                        "`self_rating_tags`, `self_rating_isPrivate`, `cachedStaffUpdated`, `cachedCharactersUpdated`) " +
-                        "VALUES (1, 'n', 'cn', '', 0, '', 12, 0, X'5B5D', X'5B5D', 0, " +
-                        "'DOING', 0, 0, 0, 0, 0, 0, 0, '0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, X'5B5D', 0, 1000, 1000)",
-            )
+            connection.insertSubjectWithCachedRelations()
             connection.execSQL(
                 "INSERT INTO `person` (`personId`, `name`, `nameCn`, `imageLarge`, `imageMedium`, `type`, `summary`) " +
                         "VALUES (100, 'p', '', '', '', 1, '')",
@@ -297,6 +287,63 @@ class AniDatabaseMigrationTest {
                 assertEquals(0L, statement.getLong(0))
             }
         }
+    }
+
+    @Test
+    fun `v30 to v31 preserves unrated danmaku and existing pool mappings`() {
+        val helper = createHelper()
+        helper.createDatabase(30).use { connection ->
+            connection.insertSubjectWithCachedRelations()
+            connection.execSQL(
+                "INSERT INTO episode_collection (subjectId, episodeId, name, nameCn, airDate, comment, `desc`, " +
+                        "sort, selfCollectionType, lastFetched) VALUES (1, 10, 'ep', '', 0, 0, '', '1', 'WISH', 0)",
+            )
+            connection.execSQL(
+                "INSERT INTO danmaku VALUES ('ani', 1, 10, 'Animeko', 'Animeko', 'u', 100, 0, 'ordinary', 'NORMAL')",
+            )
+            connection.execSQL(
+                "INSERT INTO filtered_danmaku_pool VALUES (1, 10, 42, 1, 5), (1, 10, 43, 0, 6)",
+            )
+            connection.execSQL(
+                "INSERT INTO filtered_danmaku_item VALUES (5, 'pool', 'Baha', 'u', 100, 0, 'filtered', 'NORMAL')",
+            )
+        }
+        helper.runMigrationsAndValidate(31, emptyList()).use { connection ->
+            connection.prepare("SELECT content_text, quality FROM danmaku WHERE id = 'ani'").use { row ->
+                assertTrue(row.step())
+                assertEquals("ordinary", row.getText(0))
+                assertTrue(row.isNull(1))
+            }
+            connection.prepare(
+                "SELECT dandanplayEpisodeId, isAutomatic, content_text, quality FROM filtered_danmaku_pool " +
+                        "LEFT JOIN filtered_danmaku_item USING (snapshotId) ORDER BY snapshotId",
+            ).use { row ->
+                assertTrue(row.step())
+                assertEquals(42L, row.getLong(0))
+                assertEquals(1, row.getInt(1))
+                assertEquals("filtered", row.getText(2))
+                assertTrue(row.isNull(3))
+                assertTrue(row.step())
+                assertEquals(43L, row.getLong(0))
+                assertEquals(0, row.getInt(1))
+                assertTrue(row.isNull(2))
+                assertFalse(row.step())
+            }
+        }
+    }
+
+    private fun SQLiteConnection.insertSubjectWithCachedRelations() {
+        execSQL(
+            "INSERT INTO `subject_collection` (`subjectId`, `name`, `nameCn`, `summary`, `nsfw`, `imageLarge`, " +
+                    "`totalEpisodes`, `airDate`, `aliases`, `tags`, `completeDate`, `collectionType`, " +
+                    "`collection_stats_wish`, `collection_stats_doing`, `collection_stats_done`, `collection_stats_onHold`, " +
+                    "`collection_stats_dropped`, `rating_rank`, `rating_total`, `rating_score`, `rating_count_s1`, " +
+                    "`rating_count_s2`, `rating_count_s3`, `rating_count_s4`, `rating_count_s5`, `rating_count_s6`, " +
+                    "`rating_count_s7`, `rating_count_s8`, `rating_count_s9`, `rating_count_s10`, `self_rating_score`, " +
+                    "`self_rating_tags`, `self_rating_isPrivate`, `cachedStaffUpdated`, `cachedCharactersUpdated`) " +
+                    "VALUES (1, 'n', 'cn', '', 0, '', 12, 0, X'5B5D', X'5B5D', 0, " +
+                    "'DOING', 0, 0, 0, 0, 0, 0, 0, '0', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, X'5B5D', 0, 1000, 1000)",
+        )
     }
 
     @Test

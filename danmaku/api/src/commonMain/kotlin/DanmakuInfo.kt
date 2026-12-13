@@ -19,6 +19,8 @@ data class DanmakuInfo(
     val serviceId: DanmakuServiceId,
     val senderId: String,
     val content: DanmakuContent,
+    /** 服务端质量评分。未评级或来源未提供评分时为 null。 */
+    val quality: Int? = null,
 ) {
     val playTimeMillis get() = content.playTimeMillis
     val color get() = content.color

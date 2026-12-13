@@ -13,6 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -69,6 +70,7 @@ fun TvOptionRow(
     leadingContent: (@Composable () -> Unit)? = null,
     trailingIcon: ImageVector? = null,
     showSelectionIndicator: Boolean = true,
+    wrapValue: Boolean = false,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -100,7 +102,23 @@ fun TvOptionRow(
                 if (leadingContent != null) leadingContent()
                 else icon?.let { Icon(it, null, Modifier.size(20.dp)) }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (wrapValue) {
+                        // 档位和箭头一起换行，说明可使用完整行宽。
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                title,
+                                Modifier.align(Alignment.CenterVertically).padding(end = 12.dp),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            TvOptionValue(value, valueIcon, adjustable, Modifier.align(Alignment.CenterVertically))
+                        }
+                    } else {
+                        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                     supportingText?.let {
                         Text(
                             it,
@@ -109,16 +127,8 @@ fun TvOptionRow(
                         )
                     }
                 }
-                if (value.isNotEmpty() || adjustable || valueIcon != null) Row(
-                    Modifier.widthIn(max = valueMaxWidth),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    valueIcon?.let { Icon(it, null, Modifier.size(20.dp)) }
-                    if (adjustable) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, null, Modifier.size(16.dp))
-                    if (value.isNotEmpty()) Text(value, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (adjustable) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp))
+                if (!wrapValue && (value.isNotEmpty() || adjustable || valueIcon != null)) {
+                    TvOptionValue(value, valueIcon, adjustable, Modifier.widthIn(max = valueMaxWidth))
                 }
                 if (selected && checked == null && showSelectionIndicator) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp))
                 trailingIcon?.let { Icon(it, null, Modifier.size(20.dp)) }
@@ -143,5 +153,22 @@ fun TvOptionRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvOptionValue(value: String, icon: ImageVector?, adjustable: Boolean, modifier: Modifier) {
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        icon?.let { Icon(it, null, Modifier.size(20.dp)) }
+        if (adjustable) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, null, Modifier.size(16.dp))
+        if (value.isNotEmpty()) Text(
+            value, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        if (adjustable) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp))
     }
 }

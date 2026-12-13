@@ -57,6 +57,38 @@ class FilteredDanmakuPoolTest {
     }
 
     @Test
+    fun `ordinary and filtered caches preserve scores on refresh with unchanged ids`() = withDao { dao ->
+        val cache = LocalDanmakuProvider(dao)
+        val ani = DanmakuServiceId.Animeko
+        val origin = DanmakuServiceId.Baha
+        val scores = listOf(null, 0, 1, 2, 7)
+        for (values in listOf(scores, scores.reversed())) {
+            val ordinary = values.mapIndexed { index, quality ->
+                DanmakuEntity("ani-$index", 1, 2, ani, ani, "user", content, quality)
+            }
+            dao.replaceSources(1, 2, setOf(ani), ordinary)
+            val items = values.mapIndexed { index, quality ->
+                DanmakuInfo("pool-$index", origin, "user", content, quality)
+            }
+            for ((id, automatic) in listOf(10L to true, 20L to false)) {
+                val pool = DanmakuFetchResult(
+                    DanmakuProviderId.Dandanplay,
+                    DanmakuMatchInfo(origin, items.size, DanmakuMatchMethod.ExactId(1, 2)),
+                    items,
+                    filteredDandanplayEpisodeId = id,
+                )
+                cache.saveFilteredDandanplay(1, 2, listOf(pool), isAutomatic = automatic)
+                assertEquals(items.toSet(), cache.getFilteredDandanplayById(id)!!.flatMap { it.list }.toSet())
+            }
+            val offline = dao.getLocalResults(1, 2)
+            val aniItems = offline.single { it.matchInfo.serviceId == ani }.list
+            assertEquals(ordinary.associate { it.id to it.quality }, aniItems.associate { it.id to it.quality })
+            assertEquals(items.toSet(), offline.single { it.matchInfo.serviceId == origin }.list.toSet())
+            assertEquals(2 * values.size, dao.countBySubjectAndEpisode(1, 2).first())
+        }
+    }
+
+    @Test
     fun `empty READY replaces ordinary entries and survives late direct fetch`() = withDao { dao ->
         val cache = LocalDanmakuProvider(dao)
         val origin = DanmakuServiceId.Baha

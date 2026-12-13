@@ -151,6 +151,7 @@ import me.him188.ani.app.ui.foundation.theme.weaken
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.foundation.widgets.showLoadError
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmaku_send_hidden_by_quality
 import me.him188.ani.app.ui.lang.episode_comments
 import me.him188.ani.app.ui.lang.episode_comments_with_count
 import me.him188.ani.app.ui.lang.episode_send_danmaku
@@ -203,6 +204,7 @@ import me.him188.ani.datasources.api.source.MediaFetchRequest
 import me.him188.ani.utils.platform.isAndroid
 import me.him188.ani.utils.platform.isDesktop
 import me.him188.ani.utils.platform.isIos
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.openani.mediamp.features.AudioLevelController
 import org.openani.mediamp.features.PlaybackSpeed
@@ -373,9 +375,12 @@ private fun EpisodeScreenContent(
                         onPost = { vm.postDanmaku(it) },
                         onPostSuccess = { danmaku ->
                             vm.playerControllerState.toggleFullVisible(false)
-                            scope.launch {
-                                // May suspend for a while
-                                vm.danmakuHostState.send(DanmakuPresentation(danmaku, isSelf = true))
+                            if (vm.danmakuQualityFilterFlow.first().accepts(danmaku.quality)) {
+                                scope.launch {
+                                    vm.danmakuHostState.send(DanmakuPresentation(danmaku, isSelf = true))
+                                }
+                            } else {
+                                danmakuToaster.toast(getString(Lang.danmaku_send_hidden_by_quality))
                             }
                         },
                         onStyleChange = { vm.setDanmakuSendStyle(it) },
@@ -707,6 +712,7 @@ private fun EpisodeScreenSidebar(
                                 page.loadError?.let { vm.retryLoad(it) }
                             },
                             danmakuListState = vm.danmakuListState.collectAsStateWithLifecycle().value,
+                            onSetDanmakuQuality = vm::setDanmakuQualityFilter,
                             onBeforeOpenMediaSelector = {
                                 if (vm.mediaSelectorMode == null && !page.isLoading) {
                                     vm.mediaSelectorMode = page.initialMediaSelectorMode
@@ -868,6 +874,7 @@ private fun EpisodeScreenPhoneDetails(
                     },
                     modifier = Modifier.fillMaxSize(),
                     danmakuListState = vm.danmakuListState.collectAsStateWithLifecycle().value,
+                    onSetDanmakuQuality = vm::setDanmakuQualityFilter,
                     onBeforeOpenMediaSelector = {
                         if (vm.mediaSelectorMode == null && !page.isLoading) {
                             vm.mediaSelectorMode = page.initialMediaSelectorMode

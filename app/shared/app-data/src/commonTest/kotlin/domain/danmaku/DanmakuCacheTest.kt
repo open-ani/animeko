@@ -18,24 +18,37 @@ import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
 import me.him188.ani.app.data.models.preference.AnalyticsSettings
 import me.him188.ani.app.data.models.preference.AnitorrentConfig
@@ -78,9 +91,11 @@ import me.him188.ani.app.domain.foundation.UserAgentFeature
 import me.him188.ani.app.domain.media.cache.GetMediaCacheUseCase
 import me.him188.ani.app.domain.media.cache.MediaCache
 import me.him188.ani.app.domain.media.cache.MediaCacheState
+import me.him188.ani.app.domain.player.extension.loadMedia
 import me.him188.ani.app.domain.settings.NoProxyProvider
 import me.him188.ani.client.apis.DanmakuAniApi
 import me.him188.ani.danmaku.api.DanmakuContent
+import me.him188.ani.danmaku.api.DanmakuEvent
 import me.him188.ani.danmaku.api.DanmakuInfo
 import me.him188.ani.danmaku.api.DanmakuLocation
 import me.him188.ani.danmaku.api.DanmakuServiceId
@@ -90,6 +105,7 @@ import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
 import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.danmaku.ui.DanmakuConfig
+import me.him188.ani.danmaku.ui.DanmakuTextConversion
 import me.him188.ani.datasources.api.CachedMedia
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.PackedDate
@@ -101,6 +117,38 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 class DanmakuCacheTest {
+    @Test
+    fun `first successful display already includes the arriving sources`() = runTest {
+        val dao = TestDanmakuDao().apply {
+            entries = List(3000) {
+                DanmakuEntity(
+                    "$it", SUBJECT_ID, EPISODE_ID, DanmakuServiceId.Animeko, DanmakuServiceId.Animeko, "user",
+                    DanmakuContent(100, 0, "cached $it", DanmakuLocation.NORMAL),
+                )
+            }
+        }
+        val repository = createRepository(
+            DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE, true, UnifiedCollectionType.WISH, dao,
+            api = object : ApiInvoker<DanmakuAniApi> {
+                override suspend fun <R> invoke(action: suspend DanmakuAniApi.() -> R): R = awaitCancellation()
+            },
+            serverPoolEnabled = { true },
+        )
+        val player = TestMediampPlayer(StandardTestDispatcher(testScheduler))
+        try {
+            val loader = EpisodeDanmakuLoader(
+                player, flowOf(null), flowOf(createBundle(UnifiedCollectionType.WISH, SUBJECT_ID, EPISODE_ID)),
+                repository, { flowOf(emptyList()) }, backgroundScope,
+            )
+            val first = loader.displayFlow.first { !it.isLoading }
+            assertEquals(DanmakuLoadingState.Success, first.loadingState)
+            assertEquals(DanmakuServiceId.Animeko, first.sources.single().serviceId)
+            assertEquals(3000, first.timeline.items.size)
+        } finally {
+            player.close()
+        }
+    }
+
     @Test
     fun `DON_NOT_CACHE never saves`() = runTest {
         val dao = TestDanmakuDao()
@@ -143,7 +191,7 @@ class DanmakuCacheTest {
 
         repository.cacheDanmakuIfNeeded(SUBJECT_ID, EPISODE_ID, createFetchResults()).join()
 
-        assertEquals(1, dao.upsertCalls.single().size)
+        assertEquals(0, dao.upsertCalls.single().single().quality)
     }
 
     @Test
@@ -223,6 +271,211 @@ class DanmakuCacheTest {
     }
 
     @Test
+    fun `quality identity survives subscription restarts and ignores source settings`() = runTest {
+        val player = TestMediampPlayer(StandardTestDispatcher(testScheduler))
+        val quality = MutableStateFlow(DanmakuQualityFilter.STANDARD)
+        val conversion = MutableStateFlow(DanmakuTextConversionSettings.Default)
+        val repository = createRepository(
+            DanmakuCacheStrategy.DON_NOT_CACHE, false, UnifiedCollectionType.WISH, TestDanmakuDao(),
+        )
+        try {
+            val loader = EpisodeDanmakuLoader(
+                player, flowOf(null), flowOf(null), repository, { flowOf(emptyList()) }, backgroundScope,
+                sharingStarted = SharingStarted.WhileSubscribed(5_000),
+                qualityFilter = quality, danmakuTextConversion = conversion,
+            )
+            val standard = loader.displayFlow.first()
+            advanceTimeBy(10_001)
+            quality.value = DanmakuQualityFilter.HIGH_ONLY
+            val updated = loader.displayFlow.first { it.qualityFilter == DanmakuQualityFilter.HIGH_ONLY }
+            assertNotEquals(standard.timeline.displayRevision, updated.timeline.displayRevision)
+            loader.setEnabled(DanmakuServiceId.Animeko, false)
+            loader.setShiftMillis(DanmakuServiceId.Dandanplay, 500)
+            conversion.value = DanmakuTextConversionSettings(DanmakuTextConversion.TAIWAN)
+            val converted = loader.displayFlow.first { it.textConversion == conversion.value }
+            assertEquals(updated.timeline.displayRevision, converted.timeline.displayRevision)
+        } finally {
+            player.close()
+        }
+    }
+
+    @Test
+    fun `source toggles and timing changes keep incremental repopulation`() = runTest {
+        withReadyPools(
+            ani = listOf("one" to 1), dandanplay = listOf("two" to 2),
+        ) { loader, _ ->
+            val frames = loader.danmakuEventFlow.filterIsInstance<DanmakuEvent.Repopulate>().produceIn(this)
+            frames.receiveAsFlow().first { it.list.size == 2 }
+            loader.setShiftMillis(DanmakuServiceId.Animeko, 500)
+            val shifted = frames.receiveAsFlow().first { frame -> frame.list.any { it.playTimeMillis == 600L } }
+            assertFalse(shifted.replaceExisting)
+            loader.setEnabled(DanmakuServiceId.Dandanplay, false)
+            val single = frames.receiveAsFlow().first { it.list.size == 1 }
+            assertEquals("one", single.list.single().text)
+            assertFalse(single.replaceExisting)
+        }
+    }
+
+    @Test
+    fun `paused player alone replaces the current window on every quality change without refetching`() = runTest {
+        withReadyPools(
+            ani = listOf("zero" to 0, "one" to 1),
+            dandanplay = listOf("unrated" to null, "two" to 2),
+        ) { loader, quality ->
+            val frames = loader.danmakuEventFlow.filterIsInstance<DanmakuEvent.Repopulate>().produceIn(this)
+            val initial = frames.receiveAsFlow().first { it.list.size == 3 }
+            assertEquals(listOf("one", "two", "unrated"), initial.list.map { it.text }.sorted())
+
+            quality.value = DanmakuQualityFilter.HIGH_ONLY
+            val high = frames.receive()
+            assertTrue(high.replaceExisting)
+            assertEquals(initial.playTimeMillis, high.playTimeMillis)
+            assertEquals(listOf("two"), high.list.map { it.text })
+
+            quality.value = DanmakuQualityFilter.ALL
+            val all = frames.receive()
+            assertTrue(all.replaceExisting)
+            assertEquals(initial.playTimeMillis, all.playTimeMillis)
+            assertEquals(listOf("one", "two", "unrated", "zero"), all.list.map { it.text }.sorted())
+        }
+    }
+
+    @Test
+    fun `player and list recover filtered pools using valid text from enabled sources only`() = runTest {
+        withReadyPools(
+            ani = listOf(" zero " to 0, "   " to 1),
+            dandanplay = listOf("unrated" to null, "hidden" to null),
+            regex = listOf("hidden"),
+        ) { loader, quality ->
+            val frames = loader.danmakuEventFlow.filterIsInstance<DanmakuEvent.Repopulate>().produceIn(this)
+            val snapshots = loader.displayFlow.produceIn(this)
+            val initial = snapshots.receiveAsFlow().first { it.sources.size == 2 }
+            assertNull(initial.recoveryFilter)
+            assertEquals(listOf("unrated", "hidden"), loader.allDanmakuFlow.first().map { it.text })
+            val playing = frames.receiveAsFlow().first { it.list.isNotEmpty() }
+            assertEquals("unrated", playing.list.single().text)
+
+            quality.value = DanmakuQualityFilter.HIGH_ONLY
+            val empty = snapshots.receive()
+            assertEquals(DanmakuQualityFilter.HIGH_ONLY, empty.qualityFilter)
+            assertEquals(DanmakuQualityFilter.STANDARD, empty.recoveryFilter)
+            assertEquals(emptyList(), empty.timeline.items)
+            assertEquals(initial.sources, empty.sources)
+            assertEquals(listOf(2, 2), empty.sources.map { it.matchInfo.count })
+            assertEquals(emptyList(), frames.receiveAsFlow().first { it.replaceExisting }.list)
+
+            loader.setEnabled(DanmakuServiceId.Dandanplay, false)
+            val onlyZero = snapshots.receive()
+            assertEquals(DanmakuQualityFilter.ALL, onlyZero.recoveryFilter)
+            loader.setEnabled(DanmakuServiceId.Animeko, false)
+            assertNull(snapshots.receive().recoveryFilter)
+            loader.setEnabled(DanmakuServiceId.Animeko, true)
+            assertEquals(DanmakuQualityFilter.ALL, snapshots.receive().recoveryFilter)
+
+            loader.setShiftMillis(DanmakuServiceId.Animeko, 250)
+            val shifted = snapshots.receive()
+            quality.value = checkNotNull(shifted.recoveryFilter)
+            val recovered = snapshots.receive()
+            assertNull(recovered.recoveryFilter)
+            val item = recovered.timeline.items.single()
+            assertEquals("zero", item.text)
+            assertEquals(350L, item.playTimeMillis)
+            assertEquals(listOf(item), loader.allDanmakuFlow.first())
+            assertEquals(listOf(item), frames.receiveAsFlow().first { it.list.isNotEmpty() }.list)
+        }
+    }
+
+    @Test
+    fun `empty READY pools stay matched and offer no quality recovery`() = runTest {
+        withReadyPools(ani = emptyList(), dandanplay = emptyList()) { loader, quality ->
+            val snapshots = loader.displayFlow.produceIn(this)
+            val initial = snapshots.receiveAsFlow().first { it.sources.size == 2 }
+            assertEquals(DanmakuLoadingState.Success, loader.danmakuLoadingStateFlow.value)
+            assertNull(initial.recoveryFilter)
+            val pool = initial.sources.single { it.serviceId == DanmakuServiceId.Dandanplay }
+            assertEquals(0, pool.matchInfo.count)
+            assertIs<DanmakuMatchMethod.ExactId>(pool.matchInfo.method)
+            for (filter in listOf(DanmakuQualityFilter.HIGH_ONLY, DanmakuQualityFilter.ALL)) {
+                quality.value = filter
+                val snapshot = snapshots.receive()
+                assertEquals(filter, snapshot.qualityFilter)
+                assertEquals(initial.sources, snapshot.sources)
+                assertEquals(emptyList(), snapshot.timeline.items)
+                assertNull(snapshot.recoveryFilter)
+            }
+        }
+    }
+
+    private suspend fun TestScope.withReadyPools(
+        ani: List<Pair<String, Int?>>,
+        dandanplay: List<Pair<String, Int?>>,
+        regex: List<String> = emptyList(),
+        test: suspend CoroutineScope.(EpisodeDanmakuLoader, MutableStateFlow<DanmakuQualityFilter>) -> Unit,
+    ) {
+        val base = "/v2/danmaku/episodes/$EPISODE_ID"
+        val engine = MockEngine { request ->
+            val (origin, pool) = when (request.url.encodedPath) {
+                "$base/ani" -> "ANIMEKO" to ani
+                "$base/dandanplay" -> "DANDANPLAY" to dandanplay
+                else -> error("Unexpected request ${request.url}")
+            }
+            val items = pool.mapIndexed { id, (text, score) ->
+                """{"id":"$id","playTime":100,"color":0,"location":"NORMAL","text":"$text","origin":"$origin","senderId":"u","quality":$score}"""
+            }.joinToString(",")
+            respond(
+                """{"status":"READY","dandanplayEpisodeId":42,"items":[$items]}""",
+                headers = headersOf("Content-Type", "application/json"),
+            )
+        }
+        val client = HttpClient(engine) { install(ContentNegotiation) { json() } }
+        val player = TestMediampPlayer(StandardTestDispatcher(testScheduler))
+        val direct = CompletableDeferred<Unit>()
+        try {
+            player.loadMedia(durationMs = 60_000, startPositionMillis = 1_000)
+            val repository = createRepository(
+                DanmakuCacheStrategy.DON_NOT_CACHE, false, UnifiedCollectionType.WISH, TestDanmakuDao(),
+                api = ApiInvoker(client.asScopedHttpClient()) { DanmakuAniApi("https://test.invalid", it) },
+                serverPoolEnabled = { true },
+                httpClientProvider = rejectDirectRequests(direct),
+            )
+            withContext(Dispatchers.Default) {
+                withTimeout(10.seconds) {
+                    val quality = MutableStateFlow(DanmakuQualityFilter.STANDARD)
+                    val loader = EpisodeDanmakuLoader(
+                        player, flowOf(null), flowOf(createBundle(UnifiedCollectionType.WISH, SUBJECT_ID, EPISODE_ID)),
+                        repository, { flowOf(regex) }, this, qualityFilter = quality,
+                    )
+                    try {
+                        test(loader, quality)
+                    } finally {
+                        coroutineContext.cancelChildren()
+                    }
+                }
+            }
+            assertEquals(
+                listOf("$base/ani", "$base/dandanplay"),
+                engine.requestHistory.map { it.url.encodedPath }.sorted(),
+            )
+            assertFalse(direct.isCompleted, "Unexpected direct Dandanplay request")
+        } finally {
+            player.close()
+            client.close()
+            engine.close()
+        }
+    }
+
+    private fun TestScope.rejectDirectRequests(direct: CompletableDeferred<Unit>): HttpClientProvider =
+        DefaultHttpClientProvider(
+            NoProxyProvider, backgroundScope,
+            featureHandlers = listOf(object : ScopedHttpClientFeatureHandler<ScopedHttpClientUserAgent>(UserAgentFeature) {
+                override fun applyToConfig(config: HttpClientConfig<*>, value: ScopedHttpClientUserAgent) {
+                    direct.complete(Unit)
+                    error("Unexpected direct Dandanplay request")
+                }
+            }),
+        )
+
+    @Test
     fun `both v2 requests start before either completes and publish in response order`() = runTest {
         val request = DanmakuFetchRequest(
             SUBJECT_ID, "subject", listOf("subject"), PackedDate.Invalid, EPISODE_ID, EpisodeSort(1), null, "episode",
@@ -245,18 +498,12 @@ class DanmakuCacheTest {
             }
             val client = HttpClient(engine) { install(ContentNegotiation) { json() } }
             try {
+                val direct = CompletableDeferred<Unit>()
                 val repository = createRepository(
                     DanmakuCacheStrategy.DON_NOT_CACHE, false, UnifiedCollectionType.WISH, TestDanmakuDao(),
                     api = ApiInvoker(client.asScopedHttpClient()) { DanmakuAniApi("https://test.invalid", it) },
                     serverPoolEnabled = { true },
-                    httpClientProvider = DefaultHttpClientProvider(
-                        NoProxyProvider, backgroundScope,
-                        featureHandlers = listOf(object : ScopedHttpClientFeatureHandler<ScopedHttpClientUserAgent>(UserAgentFeature) {
-                            override fun applyToConfig(config: HttpClientConfig<*>, value: ScopedHttpClientUserAgent) {
-                                error("Unexpected direct Dandanplay request")
-                            }
-                        }),
-                    ),
+                    httpClientProvider = rejectDirectRequests(direct),
                 )
                 withContext(Dispatchers.Default) {
                     withTimeout(10.seconds) {
@@ -274,6 +521,7 @@ class DanmakuCacheTest {
                         collector.join()
                     }
                 }
+                assertFalse(direct.isCompleted, "Unexpected direct Dandanplay request")
             } finally {
                 client.close()
                 engine.close()
@@ -333,6 +581,7 @@ class DanmakuCacheTest {
                     id = "id-$subjectId-$episodeId",
                     serviceId = DanmakuServiceId.Animeko,
                     senderId = "sender",
+                    quality = 0,
                     content = DanmakuContent(
                         playTimeMillis = 0,
                         color = 0,

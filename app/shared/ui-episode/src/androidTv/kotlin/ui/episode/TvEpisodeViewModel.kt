@@ -77,6 +77,7 @@ import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.tv.ui.episode.controls.TvSubtitleOption
 import me.him188.ani.tv.ui.episode.danmaku.TvDanmakuMatchState
 import me.him188.ani.tv.ui.episode.danmaku.TvDanmakuOrigin
+import me.him188.ani.tv.ui.episode.danmaku.TvDanmakuProperty
 import me.him188.ani.tv.ui.episode.danmaku.adjustForTv
 import me.him188.ani.tv.ui.episode.playback.TvPlaybackInteractionState
 import me.him188.ani.tv.ui.episode.playback.TvSkipPrompt
@@ -298,12 +299,17 @@ class TvEpisodeViewModel(
         .onStart { emit(null) }
         .catch { emit(emptyList()) }
 
-    private val panelState = combine(panelRecommendations, episodeDanmakuLoader.fetchResults) { recommendations, fetchResults ->
+    private val danmakuListStatus = episodeDanmakuLoader.displayFlow
+        .map { it.isLoading to it.loadFailed }
+        .onStart { emit(true to false) }
+        .distinctUntilChanged()
+
+    private val panelState = combine(panelRecommendations, danmakuListStatus) { recommendations, (loading, failed) ->
         TvPlayerPanelState(
             recommendations = recommendations.orEmpty(),
             recommendationsLoading = recommendations == null,
-            // Keep the same loading/empty distinction as the shared DanmakuListStateProducer.
-            danmakuLoading = fetchResults.isEmpty(),
+            danmakuLoading = loading,
+            danmakuLoadFailed = failed,
         )
     }
 
@@ -623,7 +629,13 @@ class TvEpisodeViewModel(
     }
 
     private fun adjustDanmaku(intent: TvEpisodeIntent.AdjustDanmaku) = runAction {
-        settingsRepository.danmakuConfig.update { adjustForTv(intent.property, intent.direction) }
+        if (intent.property == TvDanmakuProperty.Quality) {
+            settingsRepository.danmakuFilterConfig.update {
+                copy(qualityFilter = qualityFilter.adjustForTv(intent.direction))
+            }
+        } else {
+            settingsRepository.danmakuConfig.update { adjustForTv(intent.property, intent.direction) }
+        }
     }
 
     private fun cancelAutoSkip() {
@@ -729,8 +741,11 @@ class TvEpisodeViewModel(
                 settingsRepository.videoScaffoldConfig.flow,
                 settingsRepository.danmakuEnabled.flow,
                 settingsRepository.danmakuConfig.flow,
-            ) { video, enabled, danmaku ->
-                playerOptions.update { it.copy(videoConfig = video, danmakuEnabled = enabled, danmakuConfig = danmaku) }
+                danmakuQualityFilterFlow,
+            ) { video, enabled, danmaku, quality ->
+                playerOptions.update {
+                    it.copy(videoConfig = video, danmakuEnabled = enabled, danmakuConfig = danmaku, danmakuQuality = quality)
+                }
             }.collect()
         }
         backgroundScope.launch {
@@ -864,6 +879,7 @@ class TvEpisodeViewModel(
                     is UIDanmakuEvent.Repopulate -> danmakuHostState.repopulate(
                         event.list,
                         event.currentPositionMillis,
+                        replaceExisting = event.replaceExisting,
                     )
                 }
             }

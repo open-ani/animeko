@@ -48,6 +48,7 @@ data class TvPlayerPanelState(
     val danmaku: List<DanmakuPresentation> = emptyList(),
     val recommendationsLoading: Boolean = false,
     val danmakuLoading: Boolean = false,
+    val danmakuLoadFailed: Boolean = false,
 )
 
 data class TvEpisodeUiState(

@@ -13,7 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.domain.usecase.UseCase
@@ -38,8 +40,9 @@ class GetDanmakuRegexFilterListFlowUseCaseImpl(
     private val danmakuRegexFilterRepository: DanmakuRegexFilterRepository by inject()
 
     override fun invoke(): Flow<List<String>> {
-        return combine(settingsRepository.danmakuFilterConfig.flow, danmakuRegexFilterRepository.flow) { config, list ->
-            if (!config.enableRegexFilter) emptyList()
+        val enabled = settingsRepository.danmakuFilterConfig.flow.map { it.enableRegexFilter }.distinctUntilChanged()
+        return combine(enabled, danmakuRegexFilterRepository.flow) { isEnabled, list ->
+            if (!isEnabled) emptyList()
             else list.filter { it.enabled }.map { it.regex }
         }.flowOn(flowContext)
             .catch { e ->

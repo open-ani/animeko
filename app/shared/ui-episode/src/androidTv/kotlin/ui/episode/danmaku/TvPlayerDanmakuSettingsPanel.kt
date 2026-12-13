@@ -24,9 +24,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.domain.danmaku.DanmakuTextConversionPreview
 import me.him188.ani.app.domain.danmaku.DanmakuTextConversionSample
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmakuQualityDescription
+import me.him188.ani.app.ui.lang.danmakuQualityText
+import me.him188.ani.app.ui.lang.danmaku_quality
+import me.him188.ani.app.ui.lang.danmaku_quality_scope
 import me.him188.ani.app.ui.lang.episode_danmaku_sources_timing
 import me.him188.ani.app.ui.lang.episode_danmaku_timing
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_list_title
@@ -92,6 +97,7 @@ internal class TvDanmakuSettingsPanelState(val listState: LazyListState) {
 @Composable
 internal fun TvPlayerDanmakuSettingsPanel(
     config: DanmakuConfig,
+    qualityFilter: DanmakuQualityFilter,
     origins: List<TvDanmakuOrigin>,
     onIntent: (TvEpisodeIntent) -> Boolean,
     onOpenList: () -> Unit,
@@ -118,6 +124,7 @@ internal fun TvPlayerDanmakuSettingsPanel(
                     else -> stringResource(Lang.subject_episode_video_settings_density_sparse)
                 }
                 TvDanmakuProperty.Area -> stringResource(Lang.subject_episode_video_settings_display_area) to if (config.displayArea == 0f) stringResource(Lang.video_player_off) else "${(config.displayArea * 100).roundToInt()}%"
+                TvDanmakuProperty.Quality -> stringResource(Lang.danmaku_quality) to danmakuQualityText(qualityFilter)
                 TvDanmakuProperty.Stroke -> stringResource(Lang.subject_episode_video_settings_stroke_width) to "${(config.style.strokeWidth / DanmakuStyle.Default.strokeWidth * 100).roundToInt()}%"
                 TvDanmakuProperty.Weight -> stringResource(Lang.subject_episode_video_settings_font_weight) to config.style.fontWeight.weight.toString()
                 TvDanmakuProperty.TextConversion -> stringResource(Lang.subject_episode_video_settings_text_conversion) to config.textConversion.displayText
@@ -140,6 +147,9 @@ internal fun TvPlayerDanmakuSettingsPanel(
                     TvDanmakuAdjustmentRow(
                         label, value,
                         adjusting = isAdjusting,
+                        adjustmentDescription = if (property == TvDanmakuProperty.Quality) {
+                            stringResource(Lang.danmaku_quality_scope) + "\n" + danmakuQualityDescription(qualityFilter)
+                        } else null,
                         onAdjustingChange = { entered -> onDanmakuAdjustmentChange(adjustment.takeIf { entered }) },
                         onStep = { onIntent(TvEpisodeIntent.AdjustDanmaku(property, it)) },
                         modifier = (if (property == TvDanmakuProperty.FontSize) entryModifier else Modifier)
