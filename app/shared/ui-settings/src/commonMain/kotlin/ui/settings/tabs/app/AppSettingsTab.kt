@@ -10,6 +10,7 @@
 package me.him188.ani.app.ui.settings.tabs.app
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,8 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
@@ -567,14 +570,18 @@ fun SettingsScope.PlayerGroup(
             },
         )
         HorizontalDividerItem()
-        DropdownItem(
-            selected = { danmakuFilterConfig.value.qualityFilter },
-            values = { DanmakuQualityFilter.entries },
-            itemText = { Text(danmakuQualityText(it)) },
-            onSelect = { quality -> onUpdateDanmakuFilter { copy(qualityFilter = quality) } },
-            title = { Text(stringResource(Lang.danmaku_quality)) },
-            description = { Text(danmakuQualityDescription(danmakuFilterConfig.value.qualityFilter)) },
-        )
+        BoxWithConstraints {
+            DropdownItem(
+                selected = { danmakuFilterConfig.value.qualityFilter },
+                values = { DanmakuQualityFilter.entries },
+                itemText = { Text(danmakuQualityText(it)) },
+                onSelect = { quality -> onUpdateDanmakuFilter { copy(qualityFilter = quality) } },
+                title = { Text(stringResource(Lang.danmaku_quality)) },
+                description = { Text(danmakuQualityDescription(danmakuFilterConfig.value.qualityFilter)) },
+                // 窄屏大字号下让档位独占一行，避免英文标题在单词中间换行。
+                selectionBelow = maxWidth < 260.dp * LocalDensity.current.fontScale,
+            )
+        }
         HorizontalDividerItem()
         SwitchItem(
             danmakuFilterConfig.value.enableRegexFilter,

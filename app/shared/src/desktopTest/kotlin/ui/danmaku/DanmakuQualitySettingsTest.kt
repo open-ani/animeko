@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -41,6 +43,7 @@ import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.SupportedLocales
 import me.him188.ani.app.ui.lang.danmakuQualityDescription
 import me.him188.ani.app.ui.lang.danmakuQualityText
 import me.him188.ani.app.ui.lang.danmaku_quality
@@ -54,6 +57,7 @@ import me.him188.ani.app.ui.subject.episode.video.settings.EpisodeVideoSettings
 import me.him188.ani.danmaku.ui.DanmakuConfig
 import me.him188.ani.utils.platform.annotations.TestOnly
 import org.jetbrains.compose.resources.stringResource
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -111,6 +115,42 @@ class DanmakuQualitySettingsTest {
     }
 
     @Test
+    fun `large localized quality selection leaves the full width for the description`() {
+        val previous = Locale.getDefault()
+        try {
+            for (locale in SupportedLocales) {
+                Locale.setDefault(Locale.forLanguageTag(locale.toLanguageTag()))
+                runAniComposeUiTest {
+                    val config = mutableStateOf(DanmakuFilterConfig.Default)
+                    lateinit var title: String
+                    lateinit var standard: String
+                    lateinit var description: String
+                    setContent {
+                        ProvideCompositionLocalsForPreview {
+                            val density = Density(LocalDensity.current.density, fontScale = 2f)
+                            CompositionLocalProvider(LocalDensity provides density) {
+                                title = stringResource(Lang.danmaku_quality)
+                                standard = danmakuQualityText(DanmakuQualityFilter.STANDARD)
+                                description = danmakuQualityDescription(DanmakuQualityFilter.STANDARD)
+                                Box(Modifier.width(300.dp)) { GlobalSettings(config) }
+                            }
+                        }
+                    }
+                    onNodeWithText(title).performScrollTo()
+                    val text = onNodeWithText(description, useUnmergedTree = true).assertIsDisplayed()
+                    val value = onNodeWithText(standard, useUnmergedTree = true).assertIsDisplayed()
+                    assertTrue(
+                        text.fetchSemanticsNode().boundsInRoot.bottom <= value.fetchSemanticsNode().boundsInRoot.top,
+                        "Selection crowds the description in $locale",
+                    )
+                }
+            }
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
     fun `player and global dropdown share quality independently of regex`() = runAniComposeUiTest {
         val config = mutableStateOf(DanmakuFilterConfig.Default)
         var inPlayer by mutableStateOf(false)
@@ -132,16 +172,7 @@ class DanmakuQualitySettingsTest {
                             onSetQuality = { config.value = config.value.copy(qualityFilter = it) },
                         )
                     } else {
-                        SettingsTab(Modifier.verticalScroll(rememberScrollState())) {
-                            PlayerGroup(
-                                rememberTestSettingsState(VideoScaffoldConfig.Default),
-                                rememberTestSettingsState(PlayerKernelConfig.Default),
-                                config,
-                                { config.value = it(config.value) },
-                                createTestDanmakuRegexFilterState(),
-                                showDebug = false,
-                            )
-                        }
+                        GlobalSettings(config)
                     }
                 }
             }
@@ -162,6 +193,20 @@ class DanmakuQualitySettingsTest {
         runOnIdle {
             assertEquals(true, config.value.enableRegexFilter)
             assertEquals(DanmakuQualityFilter.ALL, config.value.qualityFilter)
+        }
+    }
+
+    @Composable
+    private fun GlobalSettings(config: MutableState<DanmakuFilterConfig>) {
+        SettingsTab(Modifier.verticalScroll(rememberScrollState())) {
+            PlayerGroup(
+                rememberTestSettingsState(VideoScaffoldConfig.Default),
+                rememberTestSettingsState(PlayerKernelConfig.Default),
+                config,
+                { config.value = it(config.value) },
+                createTestDanmakuRegexFilterState(),
+                showDebug = false,
+            )
         }
     }
 }
