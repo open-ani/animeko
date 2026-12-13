@@ -43,8 +43,10 @@ import androidx.compose.ui.text.intl.Locale as ComposeLocale
 import androidx.compose.ui.unit.Density
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.math.abs
 import kotlin.test.assertTrue
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuRegexFilter
 import me.him188.ani.app.data.models.preference.NsfwMode
 import me.him188.ani.app.data.models.preference.ProxyAuthorization
@@ -78,7 +80,7 @@ class TvSettingsUiTest {
                                 is TvSettingsIntent.Appearance -> state.copy(appearance = intent.update(state.appearance))
                                 is TvSettingsIntent.Theme -> state.copy(theme = intent.update(state.theme))
                                 is TvSettingsIntent.Video -> state.copy(video = intent.update(state.video))
-                                is TvSettingsIntent.Filter -> state.copy(filter = state.filter.copy(enableRegexFilter = intent.enabled))
+                                is TvSettingsIntent.Filter -> state.copy(filter = intent.update(state.filter))
                                 is TvSettingsIntent.Preference -> state.copy(preference = intent.update(state.preference))
                                 is TvSettingsIntent.Selector -> state.copy(selector = intent.update(state.selector))
                                 is TvSettingsIntent.Resolver -> state.copy(resolver = intent.update(state.resolver))
@@ -215,6 +217,47 @@ class TvSettingsUiTest {
         assertEquals(true, state.subscriptions.single().enabled)
         key(Key.Back)
         awaitFocus("tv-settings-section-Sources")
+    }
+
+    @Test
+    fun qualityChoiceRequiresConfirmationAndPreservesRegexAndVisibility() = runAniComposeUiTest {
+        state = state.copy(danmakuEnabled = false, filter = state.filter.copy(enableRegexFilter = false))
+        mount()
+        repeat(2) { key(Key.DirectionDown) }
+        key(Key.DirectionCenter)
+        awaitFocus("tv-settings-item-player-Playback")
+        select("tv-settings-item-player-Danmaku")
+        awaitFocus("tv-settings-item-danmaku")
+        val row = "tv-settings-item-danmaku-quality"
+        select(row)
+        awaitFocus("tv-settings-choice-1")
+        key(Key.DirectionUp)
+        awaitFocus("tv-settings-choice-0")
+        key(Key.Back)
+        awaitFocus(row)
+        assertTrue(intents.none { it is TvSettingsIntent.Filter })
+        assertEquals(DanmakuQualityFilter.STANDARD, state.filter.qualityFilter)
+
+        key(Key.DirectionCenter)
+        awaitFocus("tv-settings-choice-1")
+        key(Key.DirectionDown)
+        awaitFocus("tv-settings-choice-2")
+        assertEquals(DanmakuQualityFilter.STANDARD, state.filter.qualityFilter)
+        key(Key.DirectionCenter)
+        awaitFocus(row)
+        assertEquals(DanmakuQualityFilter.HIGH_ONLY, state.filter.qualityFilter)
+        assertFalse(state.filter.enableRegexFilter)
+        assertFalse(state.danmakuEnabled)
+        key(Key.DirectionDown)
+        awaitFocus("tv-settings-item-regex-enabled")
+        key(Key.DirectionCenter)
+        assertTrue(state.filter.enableRegexFilter)
+        assertEquals(DanmakuQualityFilter.HIGH_ONLY, state.filter.qualityFilter)
+        key(Key.DirectionUp)
+        key(Key.DirectionCenter)
+        awaitFocus("tv-settings-choice-2")
+        key(Key.Back)
+        awaitFocus(row)
     }
 
     @Test

@@ -91,7 +91,7 @@ class TvSettingsViewModel(
                     is TvSettingsIntent.Theme -> settings.themeSettings.update(intent.update)
                     is TvSettingsIntent.Video -> settings.videoScaffoldConfig.update(intent.update)
                     is TvSettingsIntent.Kernel -> settings.playerKernelConfig.update(intent.update)
-                    is TvSettingsIntent.Filter -> settings.danmakuFilterConfig.update { copy(enableRegexFilter = intent.enabled) }
+                    is TvSettingsIntent.Filter -> settings.danmakuFilterConfig.update(intent.update)
                     is TvSettingsIntent.Danmaku -> settings.danmakuEnabled.set(intent.enabled)
                     is TvSettingsIntent.Preference -> settings.defaultMediaPreference.update(intent.update)
                     is TvSettingsIntent.Selector -> settings.mediaSelectorSettings.update(intent.update)

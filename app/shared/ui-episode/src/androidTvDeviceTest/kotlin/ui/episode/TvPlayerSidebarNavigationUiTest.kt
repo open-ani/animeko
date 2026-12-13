@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithTag
@@ -37,6 +38,10 @@ import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.ui.framework.AniComposeUiTest
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmaku_quality_high_only
+import me.him188.ani.app.ui.lang.danmaku_quality_high_only_description
+import me.him188.ani.app.ui.lang.danmaku_quality_scope
+import me.him188.ani.app.ui.lang.danmaku_quality_standard
 import me.him188.ani.app.ui.lang.tv_player_adjusting
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
@@ -47,6 +52,7 @@ import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.danmaku.ui.DanmakuPresentation
 import me.him188.ani.tv.ui.episode.danmaku.TvDanmakuOrigin
 import me.him188.ani.tv.ui.episode.danmaku.TvDanmakuProperty
+import me.him188.ani.tv.ui.episode.danmaku.adjustForTv
 import me.him188.ani.tv.ui.episode.presentation.TvPlaybackCommand
 import me.him188.ani.tv.ui.episode.presentation.TvPlaybackSnapshot
 import me.him188.ani.tv.ui.episode.presentation.TvPlayerPanel
@@ -63,8 +69,9 @@ import kotlin.test.assertTrue
 class TvPlayerSidebarNavigationUiTest {
     private class Fixture(
         val together: TvTogetherState = TvTogetherState(requiresLogin = true),
-        val options: TvPlayerOptionsState = TvPlayerOptionsState(),
+        options: TvPlayerOptionsState = TvPlayerOptionsState(),
     ) {
+        var options by mutableStateOf(options)
         val commands = mutableListOf<TvPlaybackCommand>()
         val intents = mutableListOf<TvEpisodeIntent>()
         val togetherIntents = mutableListOf<TvTogetherIntent>()
@@ -83,6 +90,9 @@ class TvPlayerSidebarNavigationUiTest {
 
         fun onIntent(intent: TvEpisodeIntent): Boolean {
             intents += intent
+            if (intent is TvEpisodeIntent.AdjustDanmaku && intent.property == TvDanmakuProperty.Quality) {
+                options = options.copy(danmakuQuality = options.danmakuQuality.adjustForTv(intent.direction))
+            }
             return true
         }
     }
@@ -132,12 +142,53 @@ class TvPlayerSidebarNavigationUiTest {
     }
 
     @Test
+    fun danmakuQualityStepsOnlyWhileAdjustingAndKeepsTheSelectedValueOnBack() = runAniComposeUiTest {
+        val fixture = Fixture()
+        showPlayer(fixture)
+        openPanel(TvPlayerPanel.DanmakuSettings)
+        repeat(TvDanmakuProperty.Area.ordinal) { key(Key.DirectionDown) }
+        onNodeWithTag("tv-danmaku-property-Area").assertIsFocused()
+        key(Key.DirectionDown)
+        val quality = onNodeWithTag("tv-danmaku-property-Quality")
+        quality.assertIsFocused().assertTextContains(playerTestString(Lang.danmaku_quality_standard))
+        val scope = playerTestString(Lang.danmaku_quality_scope)
+        onNodeWithText(scope, substring = true).assertDoesNotExist()
+        key(Key.DirectionCenter)
+        quality.assertIsFocused().assertTextContains(scope, substring = true)
+        key(Key.DirectionRight)
+        quality.assertIsFocused()
+            .assertTextContains(playerTestString(Lang.danmaku_quality_high_only))
+            .assertTextContains(playerTestString(Lang.danmaku_quality_high_only_description), substring = true)
+        runOnIdle { fixture.backDispatcher.onBackPressed() }
+        quality.assertIsFocused().assertTextContains(playerTestString(Lang.danmaku_quality_high_only))
+        onNodeWithText(scope, substring = true).assertDoesNotExist()
+
+        key(Key.DirectionCenter)
+        key(Key.DirectionLeft)
+        key(Key.DirectionCenter)
+        quality.assertIsFocused().assertTextContains(playerTestString(Lang.danmaku_quality_standard))
+        onNodeWithText(scope, substring = true).assertDoesNotExist()
+        key(Key.DirectionCenter)
+        key(Key.DirectionDown)
+        onNodeWithTag("tv-danmaku-property-Stroke").assertIsFocused()
+        onNodeWithText(scope, substring = true).assertDoesNotExist()
+        key(Key.DirectionUp)
+        quality.assertIsFocused()
+        key(Key.DirectionLeft)
+        assertPanelClosed(TvPlayerPanel.DanmakuSettings)
+        assertEquals(
+            listOf(1, -1),
+            fixture.intents.filterIsInstance<TvEpisodeIntent.AdjustDanmaku>().map { it.direction },
+        )
+        assertTrue(fixture.commands.isEmpty())
+    }
+
+    @Test
     fun danmakuTextConversionShowsASampleOnlyWhileAdjusting() = runAniComposeUiTest {
         val fixture = Fixture()
         showPlayer(fixture)
         openPanel(TvPlayerPanel.DanmakuSettings)
 
-        // 「弹幕文字」是 FontSize 之后的第 8 行
         repeat(TvDanmakuProperty.entries.indexOf(TvDanmakuProperty.TextConversion)) { key(Key.DirectionDown) }
         onNodeWithTag("tv-danmaku-property-TextConversion").assertIsFocused()
         // 不调节时不占版面

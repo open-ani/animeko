@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuRegexFilter
 import me.him188.ani.app.data.models.preference.NsfwMode
 import me.him188.ani.app.data.models.preference.ProxyAuthorization
@@ -104,6 +105,8 @@ class TvSettingsViewModelTest {
                 copy(searchSettings = searchSettings.copy(ignoreDoneAndDroppedSubjects = true))
             })
             vm.dispatchAndAwait(TvSettingsIntent.Theme { copy(seedColorValue = 123uL, useDynamicTheme = false) })
+            vm.dispatchAndAwait(TvSettingsIntent.Filter { copy(enableRegexFilter = false) })
+            vm.dispatchAndAwait(TvSettingsIntent.Filter { copy(qualityFilter = DanmakuQualityFilter.HIGH_ONLY) })
             runCurrent()
             val restored = PreferencesRepositoryImpl(store)
             val video = restored.videoScaffoldConfig.flow.first()
@@ -116,6 +119,9 @@ class TvSettingsViewModelTest {
             assertEquals(NsfwMode.HIDE, restored.uiSettings.flow.first().searchSettings.nsfwMode)
             assertTrue(restored.uiSettings.flow.first().searchSettings.ignoreDoneAndDroppedSubjects)
             assertEquals(123uL, restored.themeSettings.flow.first().seedColorValue)
+            val filter = restored.danmakuFilterConfig.flow.first()
+            assertEquals(DanmakuQualityFilter.HIGH_ONLY, filter.qualityFilter)
+            assertFalse(filter.enableRegexFilter)
         } finally {
             vm.backgroundScope.coroutineContext.job.cancelAndJoin()
         }

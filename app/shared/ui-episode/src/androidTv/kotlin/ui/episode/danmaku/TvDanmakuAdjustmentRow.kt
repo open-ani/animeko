@@ -32,11 +32,13 @@ internal fun TvDanmakuAdjustmentRow(
     onStep: (Int) -> Unit,
     modifier: Modifier = Modifier,
     onReset: (() -> Unit)? = null,
+    supportingText: String? = null,
 ) {
     val adjustingText = stringResource(Lang.tv_player_adjusting)
     TvOptionRow(
         title,
         value,
+        supportingText = supportingText,
         adjustable = adjusting,
         valueIcon = if (adjusting) null else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
         modifier = modifier

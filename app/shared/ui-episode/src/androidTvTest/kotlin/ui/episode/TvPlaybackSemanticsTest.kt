@@ -10,6 +10,7 @@
 package me.him188.ani.tv.ui.episode
 
 import androidx.compose.ui.unit.dp
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.domain.media.fetch.MediaSourceFetchState
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.ui.subject.episode.video.loading.shouldShowVideoLoadingIndicator
@@ -80,6 +81,20 @@ class TvPlaybackSemanticsTest {
         }
         assertEquals(9f, config.style.fontSize.value, .001f)
         assertEquals(17.6f, config.speed, .001f)
+    }
+
+    @Test
+    fun danmakuQualityStepsOneLevelAndStopsAtBothEnds() {
+        val standard = TvPlayerOptionsState().danmakuQuality
+        assertEquals(DanmakuQualityFilter.STANDARD, standard)
+        val all = standard.adjustForTv(-1)
+        val high = standard.adjustForTv(1)
+        assertEquals(DanmakuQualityFilter.ALL, all)
+        assertEquals(DanmakuQualityFilter.HIGH_ONLY, high)
+        assertEquals(all, all.adjustForTv(-1))
+        assertEquals(high, high.adjustForTv(1))
+        assertEquals(standard, all.adjustForTv(1))
+        assertEquals(standard, high.adjustForTv(-1))
     }
 
     @Test
