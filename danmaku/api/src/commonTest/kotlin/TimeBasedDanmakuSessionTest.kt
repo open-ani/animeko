@@ -187,6 +187,38 @@ internal class TimeBasedDanmakuSessionTest {
     }
 
     @Test
+    fun `display change replaces retained direct comments even while paused`() = runTest {
+        val source = DanmakuServiceId("dummy")
+        val direct = DanmakuTimeline(listOf(dummyDanmaku(8.0, "direct")), matchInfo(), services = setOf(source))
+        val updates = MutableStateFlow(direct)
+        val session = TimeBasedDanmakuSession.createWithUpdates(updates).at(
+            MutableStateFlow(10.seconds), { 1f }, MutableStateFlow(emptyList()),
+        )
+        val events = mutableListOf<DanmakuEvent>()
+        backgroundScope.launch { session.events.collect { events += it } }
+        advanceTimeBy(100)
+        events.clear()
+        val pool = DanmakuTimeline(
+            listOf(dummyDanmaku(9.0, "pool")), matchInfo(), direct.sourceRevision, setOf(source),
+        )
+        updates.value = pool
+        advanceTimeBy(100)
+        assertEquals(emptyList(), events)
+
+        updates.value = pool.copy(displayRevision = 1)
+        advanceTimeBy(100)
+        assertEquals(DanmakuEvent.Repopulate(pool.items, 10_000, replaceExisting = true), events.single())
+        events.clear()
+        updates.value = pool.copy(items = emptyList(), displayRevision = 2)
+        advanceTimeBy(100)
+        assertEquals(DanmakuEvent.Repopulate(emptyList(), 10_000, replaceExisting = true), events.single())
+        events.clear()
+        session.requestRepopulate()
+        advanceTimeBy(100)
+        assertEquals(DanmakuEvent.Repopulate(emptyList(), 10_000), events.single())
+    }
+
+    @Test
     fun `test filter`() = runTest {
         val danmakuList = listOf(
             dummyDanmaku(1.0, "1"),

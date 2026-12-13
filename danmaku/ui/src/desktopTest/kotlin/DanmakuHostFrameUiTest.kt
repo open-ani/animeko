@@ -188,6 +188,39 @@ class DanmakuHostFrameUiTest {
     }
 
     @Test
+    fun `display filter replaces older on-screen comments while paused`() = runAniComposeUiTest {
+        mainClock.autoAdvance = false
+        val state = DanmakuHostState(mutableStateOf(DanmakuConfig(displayArea = 1f, speed = 20f)))
+        val scope = CoroutineScope(Dispatchers.Main + Job())
+        try {
+            setContent { DanmakuHost(state, Modifier.size(500.dp, 300.dp)) }
+            waitUntil("tracks created", timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                state.floatingTrack.isNotEmpty()
+            }
+            val keep = danmaku("keep", 6_000)
+            val populate = scope.launch {
+                state.setPaused(true)
+                state.repopulate(listOf(danmaku("old", 5_500), keep), currentPlayMillis = 6_000)
+            }
+            waitUntil("paused frame populated", timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                populate.isCompleted && state.allFloating().size == 2
+            }
+            val replace = scope.launch {
+                state.repopulate(listOf(keep), currentPlayMillis = 6_000, replaceExisting = true)
+            }
+            waitUntil("paused frame refreshed", timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                replace.isCompleted
+            }
+            assertEquals("keep", state.allFloating().single().danmaku.presentation.danmaku.id)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `frame traversal preserves track order`() = runAniComposeUiTest {
         mainClock.autoAdvance = false
         val state = DanmakuHostState(

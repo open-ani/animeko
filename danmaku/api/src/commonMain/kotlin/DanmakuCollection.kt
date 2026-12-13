@@ -62,7 +62,11 @@ sealed class DanmakuEvent {
      * @param list 顺序为由距离当前时间近到远.
      * @param playTimeMillis 当前播放器的时间
      */
-    data class Repopulate(val list: List<DanmakuInfo>, val playTimeMillis: Long) : DanmakuEvent()
+    data class Repopulate(
+        val list: List<DanmakuInfo>,
+        val playTimeMillis: Long,
+        val replaceExisting: Boolean = false,
+    ) : DanmakuEvent()
 }
 
 fun emptyDanmakuCollection(): DanmakuCollection {
@@ -269,9 +273,12 @@ internal class DanmakuSessionFlowState(
     /**
      * @see DanmakuSession.requestRepopulate
      */
-    fun requestRepopulate() {
+    fun requestRepopulate(replaceExisting: Boolean = false) {
+        if (replaceExisting) this.replaceExisting = true
         lastTime = Duration.INFINITE
     }
+
+    var replaceExisting = false
 
     fun updateList(newList: List<DanmakuInfo>) {
         list = newList
@@ -310,7 +317,7 @@ internal class DanmakuSessionAlgorithm(
         val list = state.list
 
         try {
-            if (state.lastTime == Duration.INFINITE // 第一帧
+            if (state.replaceExisting || state.lastTime == Duration.INFINITE // 第一帧
                 || (curTime - state.lastTime).absoluteValue >= state.repopulateThreshold().coerceAtLeast(3.seconds)
             ) {
                 // 移动太远, 重新装填屏幕弹幕
@@ -348,7 +355,7 @@ internal class DanmakuSessionAlgorithm(
 
                 // 发送所有在 repopulateDistance 时间内的弹幕
                 val curTimeMillis = curTime.inWholeMilliseconds
-                sendEvent(
+                val sent = sendEvent(
                     DanmakuEvent.Repopulate(
                         buildList seq@{
                             var emitted = 0
@@ -365,8 +372,10 @@ internal class DanmakuSessionAlgorithm(
                             }
                         },
                         curTimeMillis,
+                        replaceExisting = state.replaceExisting,
                     ),
                 )
+                if (sent) state.replaceExisting = false
                 return
             }
         } finally { // 总是更新

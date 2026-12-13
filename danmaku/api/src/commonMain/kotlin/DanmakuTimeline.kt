@@ -21,6 +21,8 @@ data class DanmakuTimeline(
     val sourceRevision: DanmakuMatchInfo? = null,
     val continuesFrom: DanmakuMatchInfo? = null,
     val services: Set<DanmakuServiceId> = emptySet(),
+    /** 同一播放会话内的显示设置版本。切换版本时，旧窗口中的弹幕也要重新筛选。 */
+    val displayRevision: Int = 0,
 )
 
 /** 在连续播放期间保存交接前的回填窗口。跳转或重新应用显示设置时使用完整的新列表。 */
@@ -30,12 +32,12 @@ internal class PlayingDanmakuTimeline {
     private var retainedServices: Set<DanmakuServiceId> = emptySet()
     private var throughMillis: Long? = null
 
-    fun reset(state: DanmakuSessionFlowState) {
+    fun reset(state: DanmakuSessionFlowState, replaceExisting: Boolean = false) {
         throughMillis = null
         retained = emptyList()
         retainedServices = emptySet()
         state.updateList(current.items)
-        state.requestRepopulate()
+        state.requestRepopulate(replaceExisting)
     }
 
     fun update(next: DanmakuTimeline, state: DanmakuSessionFlowState) {
@@ -43,6 +45,10 @@ internal class PlayingDanmakuTimeline {
                 state.lastTime.isFinite() && state.curTimeShared.isFinite() && !isSeeking(state)
         val old = current
         current = next
+        if (next.displayRevision != old.displayRevision) {
+            reset(state, replaceExisting = true)
+            return
+        }
         if (handoff) {
             val played = state.lastTime.inWholeMilliseconds
             throughMillis = played

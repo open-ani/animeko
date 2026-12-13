@@ -691,9 +691,18 @@ class DanmakuHostState(
      *
      * @see DanmakuRepopulator.repopulate
      */
-    suspend fun repopulate(list: List<DanmakuPresentation>, currentPlayMillis: Long) {
+    suspend fun repopulate(
+        list: List<DanmakuPresentation>,
+        currentPlayMillis: Long,
+        replaceExisting: Boolean = false,
+    ) {
         val newDanmaku = withContext(Dispatchers.Main.immediate) {
-            prepareRepopulate(list, currentPlayMillis)
+            if (replaceExisting) {
+                clearPresentDanmaku()
+                list
+            } else {
+                prepareRepopulate(list, currentPlayMillis)
+            }
         }
 
         if (newDanmaku.isNotEmpty()) {
