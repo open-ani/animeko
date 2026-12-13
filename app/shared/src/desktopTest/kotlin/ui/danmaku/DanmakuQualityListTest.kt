@@ -31,6 +31,7 @@ import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.danmakuQualityText
+import me.him188.ani.app.ui.lang.danmaku_load_failed
 import me.him188.ani.app.ui.lang.danmaku_quality_empty
 import me.him188.ani.app.ui.lang.danmaku_quality_switch
 import me.him188.ani.app.ui.lang.danmaku_sources_disabled
@@ -51,6 +52,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DanmakuQualityListTest {
+    @Test
+    fun `failed list shows a danmaku load error`() = runAniComposeUiTest {
+        lateinit var error: String
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                error = stringResource(Lang.danmaku_load_failed)
+                val failed = DanmakuListState.Loading.copy(isLoading = false, loadFailed = true)
+                DanmakuListContent(failed, { _, _ -> }, {}, {}, Modifier.width(300.dp))
+            }
+        }
+        onNodeWithText(error).assertIsDisplayed()
+    }
+
     @OptIn(TestOnly::class)
     @Test
     fun `list counts and order reflect the same filtered snapshot`() = runTest {
@@ -106,5 +120,10 @@ class DanmakuQualityListTest {
         runOnIdle { state = state.copy(sourceItems = listOf(source.copy(enabled = false))) }
         onNodeWithText(disabled).assertIsDisplayed()
         onNodeWithText(switch).assertDoesNotExist()
+        val unmatched = source.copy(serviceId = DanmakuServiceId.Dandanplay, matchMethod = DanmakuMatchMethod.NoMatch)
+        runOnIdle { state = state.copy(sourceItems = listOf(source.copy(enabled = false), unmatched)) }
+        onNodeWithText(disabled).assertIsDisplayed()
+        runOnIdle { state = state.copy(sourceItems = listOf(unmatched)) }
+        onNodeWithText(empty).assertIsDisplayed()
     }
 }

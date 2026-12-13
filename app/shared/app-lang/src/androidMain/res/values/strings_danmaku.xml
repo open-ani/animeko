@@ -18,9 +18,10 @@
     <string name="danmaku_quality_scope">Applies to all episodes</string>
     <string name="danmaku_quality_current">Danmaku quality · %1$s</string>
     <string name="danmaku_quality_empty">No danmaku match this quality setting</string>
+    <string name="danmaku_load_failed">Could not load danmaku</string>
     <string name="danmaku_sources_disabled">All danmaku sources are off</string>
     <string name="danmaku_quality_switch">Switch to %1$s</string>
-    <string name="danmaku_send_hidden_by_quality">Sent. Only top-rated danmaku are shown.</string>
+    <string name="danmaku_send_hidden_by_quality">Sent. Your quality filter hides this danmaku.</string>
 
     <string name="danmaku_send_rejected">This danmaku cannot be sent</string>
     <string name="danmaku_send_rate_limited">You are sending too frequently. Try again later</string>

@@ -57,18 +57,19 @@ import me.him188.ani.app.ui.episode.danmaku.DanmakuSourceChips
 import me.him188.ani.app.ui.foundation.lists.LazyListVerticalScrollbar
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.danmakuQualityText
+import me.him188.ani.app.ui.lang.danmaku_load_failed
 import me.him188.ani.app.ui.lang.danmaku_quality_current
 import me.him188.ani.app.ui.lang.danmaku_quality_empty
 import me.him188.ani.app.ui.lang.danmaku_quality_scope
 import me.him188.ani.app.ui.lang.danmaku_quality_switch
 import me.him188.ani.app.ui.lang.danmaku_sources_disabled
-import me.him188.ani.app.ui.lang.episode_danmaku_match_failed
 import me.him188.ani.app.ui.lang.subject_episode_collapse
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_list_empty
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_list_empty_filtered
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_list_title
 import me.him188.ani.app.ui.lang.subject_episode_expand
 import me.him188.ani.danmaku.api.DanmakuServiceId
+import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
 import me.him188.ani.danmaku.ui.DanmakuTextConversion
 import org.jetbrains.compose.resources.stringResource
 
@@ -201,9 +202,10 @@ fun DanmakuListContent(
                 if (state.isLoading) {
                     CircularProgressIndicator()
                 } else {
+                    val matchedSources = state.sourceItems.filterNot { it.matchMethod is DanmakuMatchMethod.NoMatch }
                     val message = when {
-                        state.loadFailed -> Lang.episode_danmaku_match_failed
-                        state.sourceItems.isNotEmpty() && state.sourceItems.none { it.enabled } -> Lang.danmaku_sources_disabled
+                        state.loadFailed -> Lang.danmaku_load_failed
+                        matchedSources.isNotEmpty() && matchedSources.none { it.enabled } -> Lang.danmaku_sources_disabled
                         state.recoveryFilter != null -> Lang.danmaku_quality_empty
                         state.isEmpty -> Lang.subject_episode_danmaku_list_empty
                         else -> Lang.subject_episode_danmaku_list_empty_filtered
