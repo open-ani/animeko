@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
-import me.him188.ani.app.domain.danmaku.DanmakuLoadingState
 import me.him188.ani.app.domain.episode.DanmakuDisplaySnapshot
 import me.him188.ani.app.ui.episode.danmaku.DanmakuSourceItem
 import me.him188.ani.danmaku.api.DanmakuServiceId
@@ -68,11 +67,10 @@ data class DanmakuListState(
 class DanmakuListStateProducer(
     displayFlow: Flow<DanmakuDisplaySnapshot>,
     selfId: Flow<String?>,
-    loadingState: Flow<DanmakuLoadingState>,
 ) {
     val stateFlow: Flow<DanmakuListState> = combine(
-        displayFlow, selfId, loadingState,
-    ) { snapshot, currentUser, loading ->
+        displayFlow, selfId,
+    ) { snapshot, currentUser ->
         val danmakuList = snapshot.timeline.items
         val counts = danmakuList.groupingBy { it.serviceId }.eachCount()
         val sourceItems = snapshot.sources.map { result ->
@@ -96,13 +94,12 @@ class DanmakuListStateProducer(
             )
         }.sortedBy { it.timeMillis }
 
-        val failed = loading is DanmakuLoadingState.Failed && sourceItems.isEmpty()
         DanmakuListState(
             danmakuItems = items,
             sourceItems = sourceItems,
-            isLoading = sourceItems.isEmpty() && !failed && loading != DanmakuLoadingState.Success,
-            isEmpty = items.isEmpty() && (sourceItems.isNotEmpty() || loading == DanmakuLoadingState.Success),
-            loadFailed = failed,
+            isLoading = snapshot.isLoading,
+            isEmpty = items.isEmpty() && !snapshot.isLoading && !snapshot.loadFailed,
+            loadFailed = snapshot.loadFailed,
             qualityFilter = snapshot.qualityFilter,
             recoveryFilter = snapshot.recoveryFilter,
             globalTextConversion = snapshot.textConversion.global,

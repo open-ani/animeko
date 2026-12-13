@@ -13,6 +13,9 @@ import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -34,10 +37,29 @@ import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.datasources.api.EpisodeSort
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.fail
 
 class DanmakuLoaderTest {
+    @Test
+    fun `empty completion and failure terminate loading without a source`() = runTest {
+        val error = IllegalStateException("fetch failed")
+        for (failure in listOf(error, null)) {
+            val loader = createLoader(emptyFlow(), flow { if (failure != null) throw failure })
+            val results = loader.fetchResultFlow.produceIn(backgroundScope)
+            runCurrent()
+            val state = loader.danmakuLoadingStateFlow.value
+            assertEquals(emptyList(), results.receive())
+            if (failure == null) {
+                assertEquals(DanmakuLoadingState.Success, state)
+            } else {
+                assertEquals(failure.message, assertIs<DanmakuLoadingState.Failed>(state).cause.message)
+            }
+            results.cancel()
+        }
+    }
+
     @Test
     fun `remote no match does not override local cache`() = runTest {
         val localResults = MutableSharedFlow<List<DanmakuFetchResult>>()

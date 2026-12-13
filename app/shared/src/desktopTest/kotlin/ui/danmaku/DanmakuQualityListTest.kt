@@ -53,6 +53,25 @@ import kotlin.test.assertTrue
 
 class DanmakuQualityListTest {
     @Test
+    fun `loading failure and successful empty results are distinct list states`() = runTest {
+        suspend fun listState(loading: DanmakuLoadingState): DanmakuListState {
+            val snapshot = DanmakuDisplaySnapshot(
+                DanmakuTimeline(emptyList()), emptyList(), DanmakuTextConversionSettings.Default,
+                DanmakuQualityFilter.STANDARD, recoveryFilter = null, loadingState = loading,
+            )
+            return DanmakuListStateProducer(flowOf(snapshot), flowOf(null)).stateFlow.first()
+        }
+        val loading = DanmakuListState.Loading
+        assertEquals(loading, listState(DanmakuLoadingState.Idle))
+        assertEquals(loading, listState(DanmakuLoadingState.Loading))
+        assertEquals(loading.copy(isLoading = false, isEmpty = true), listState(DanmakuLoadingState.Success))
+        assertEquals(
+            loading.copy(isLoading = false, loadFailed = true),
+            listState(DanmakuLoadingState.Failed(IllegalStateException())),
+        )
+    }
+
+    @Test
     fun `failed list shows a danmaku load error`() = runAniComposeUiTest {
         lateinit var error: String
         setContent {
@@ -75,10 +94,10 @@ class DanmakuQualityListTest {
         }
         val snapshot = DanmakuDisplaySnapshot(
             DanmakuTimeline(items), sources, DanmakuTextConversionSettings.Default,
-            DanmakuQualityFilter.HIGH_ONLY, recoveryFilter = null,
+            DanmakuQualityFilter.HIGH_ONLY, recoveryFilter = null, loadingState = DanmakuLoadingState.Success,
         )
         val state = DanmakuListStateProducer(
-            flowOf(snapshot), flowOf("me"), flowOf(DanmakuLoadingState.Success),
+            flowOf(snapshot), flowOf("me"),
         ).stateFlow.first()
         assertEquals(listOf(2, 0), state.sourceItems.map { it.count })
         assertEquals(listOf(100L, 200L), state.danmakuItems.map { it.timeMillis })

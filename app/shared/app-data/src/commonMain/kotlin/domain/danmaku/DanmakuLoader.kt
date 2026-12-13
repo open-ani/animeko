@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onEmpty
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
 import me.him188.ani.app.data.models.episode.allNames
@@ -42,6 +45,11 @@ sealed interface DanmakuLoader {
     val danmakuLoadingStateFlow: StateFlow<DanmakuLoadingState>
     val fetchResultFlow: Flow<List<DanmakuFetchResult>?>
 }
+
+internal data class DanmakuLoadSnapshot(
+    val results: List<DanmakuFetchResult>,
+    val state: DanmakuLoadingState,
+)
 
 class DanmakuLoaderImpl internal constructor(
     requestFlow: Flow<SearchDanmakuRequest?>,
@@ -64,22 +72,22 @@ class DanmakuLoaderImpl internal constructor(
     @Volatile
     private var currentEpisode: EpisodeKey? = null
 
-    override val fetchResultFlow: Flow<List<DanmakuFetchResult>?> = requestFlow
+    /** 结果与加载状态来自同一批更新。手动匹配覆盖对应来源，其他来源保留各自的最新结果。 */
+    internal val loadFlow: Flow<DanmakuLoadSnapshot> = requestFlow
         .distinctUntilChangedBy { it?.let { EpisodeKey(it.subjectInfo.subjectId, it.episodeId) } }
         .flatMapLatest { request ->
             val episode = request?.let { EpisodeKey(it.subjectInfo.subjectId, it.episodeId) }
             if (currentEpisode != episode) manualResults.value = null
             currentEpisode = episode
             if (request == null) {
-                danmakuLoadingStateFlow.value = DanmakuLoadingState.Idle
-                return@flatMapLatest flowOf(emptyList())
+                return@flatMapLatest flowOf(DanmakuLoadSnapshot(emptyList(), DanmakuLoadingState.Idle))
             }
 
+            val sources = mutableMapOf<DanmakuProviderId, List<DanmakuFetchResult>>()
+            fun snapshot(state: DanmakuLoadingState) = sources.toMap() to state
             val automatic = flow {
-                val sources = mutableMapOf<DanmakuProviderId, List<DanmakuFetchResult>>()
-                danmakuLoadingStateFlow.value = DanmakuLoadingState.Loading
-                emit(sources.toMap())
-                fetchUpdates(request).collect { batch ->
+                emit(snapshot(DanmakuLoadingState.Loading))
+                fetchUpdates(request).onEmpty { emit(emptyList()) }.collect { batch ->
                     for ((provider, results) in batch.groupBy { it.sourceProvider }) {
                         val current = sources[provider]
                         val isLocal = results.first().providerId == DanmakuProviderId.Local
@@ -91,18 +99,21 @@ class DanmakuLoaderImpl internal constructor(
                         }
                         sources[provider] = results
                     }
-                    danmakuLoadingStateFlow.value = DanmakuLoadingState.Success
-                    emit(sources.toMap())
+                    emit(snapshot(DanmakuLoadingState.Success))
                 }
             }.catch { error ->
                 if (error is CancellationException) throw error
-                danmakuLoadingStateFlow.value = DanmakuLoadingState.Failed(error)
+                emit(snapshot(DanmakuLoadingState.Failed(error)))
             }
-            combine(automatic, manualResults) { sources, manual ->
+            combine(automatic, manualResults) { (automaticSources, state), manual ->
                 val selected = manual?.takeIf { it.episode == episode }?.providers.orEmpty()
-                (sources + selected).values.flatten()
+                DanmakuLoadSnapshot((automaticSources + selected).values.flatten(), state)
             }.distinctUntilChanged()
-        }.shareIn(flowScope, started = sharingStarted, replay = 1)
+        }
+        .onEach { danmakuLoadingStateFlow.value = it.state }
+        .shareIn(flowScope, started = sharingStarted, replay = 1)
+
+    override val fetchResultFlow: Flow<List<DanmakuFetchResult>?> = loadFlow.map { it.results }.distinctUntilChanged()
 
     fun overrideResults(subjectId: Int, episodeId: Int, provider: DanmakuProviderId, result: List<DanmakuFetchResult>) {
         val episode = EpisodeKey(subjectId, episodeId)

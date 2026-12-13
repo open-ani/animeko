@@ -113,6 +113,34 @@ import kotlin.time.Duration.Companion.seconds
 
 class DanmakuCacheTest {
     @Test
+    fun `first successful display already includes the arriving sources`() = runTest {
+        val dao = TestDanmakuDao().apply {
+            entries = List(3000) {
+                DanmakuEntity(
+                    "$it", SUBJECT_ID, EPISODE_ID, DanmakuServiceId.Animeko, DanmakuServiceId.Animeko, "user",
+                    DanmakuContent(100, 0, "cached $it", DanmakuLocation.NORMAL),
+                )
+            }
+        }
+        val repository = createRepository(
+            DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE, true, UnifiedCollectionType.WISH, dao,
+            serverPoolEnabled = { true },
+        )
+        val player = TestMediampPlayer(StandardTestDispatcher(testScheduler))
+        try {
+            val loader = EpisodeDanmakuLoader(
+                player, flowOf(null), flowOf(createBundle(UnifiedCollectionType.WISH, SUBJECT_ID, EPISODE_ID)),
+                repository, { flowOf(emptyList()) }, backgroundScope,
+            )
+            val first = loader.displayFlow.first { !it.isLoading }
+            assertEquals(DanmakuLoadingState.Success, first.loadingState)
+            assertTrue(first.sources.isNotEmpty())
+        } finally {
+            player.close()
+        }
+    }
+
+    @Test
     fun `DON_NOT_CACHE never saves`() = runTest {
         val dao = TestDanmakuDao()
         val repository = createRepository(

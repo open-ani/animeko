@@ -123,9 +123,9 @@ class EpisodeDanmakuLoader(
 
     /** 设置只影响展示，播放器和详情共用一次清洗及繁简转换。 */
     val displayFlow: Flow<DanmakuDisplaySnapshot> = combine(
-        danmakuLoader.fetchResultFlow, displaySettings, ::Pair,
-    ).mapLatest { (results, settings) ->
-        prepareDisplay(results.orEmpty(), settings.value, settings.index)
+        danmakuLoader.loadFlow, displaySettings, ::Pair,
+    ).mapLatest { (load, settings) ->
+        prepareDisplay(load.results, settings.value, settings.index, load.state)
     }.shareIn(flowScope, started = sharingStarted, replay = 1)
 
     private val session = TimeBasedDanmakuSession.createWithUpdates(displayFlow.map { it.timeline }).at(
@@ -188,6 +188,7 @@ class EpisodeDanmakuLoader(
         results: List<DanmakuFetchResult>,
         settings: DisplaySettings,
         revision: Int,
+        loadingState: DanmakuLoadingState,
     ): DanmakuDisplaySnapshot {
         val dandanplay = results.filter { it.providerId == DanmakuProviderId.Dandanplay }
         val items = results.flatMap { result ->
@@ -218,6 +219,7 @@ class EpisodeDanmakuLoader(
                 displayRevision = revision,
             ),
             sources = results.map { it.withConfig(settings.origins) },
+            loadingState = loadingState,
             textConversion = settings.conversion,
             qualityFilter = settings.quality,
             recoveryFilter = if (items.isEmpty()) findRecoveryFilter(results, settings) else null,
@@ -274,7 +276,12 @@ class DanmakuDisplaySnapshot(
     val textConversion: DanmakuTextConversionSettings,
     val qualityFilter: DanmakuQualityFilter,
     val recoveryFilter: DanmakuQualityFilter?,
-)
+    val loadingState: DanmakuLoadingState,
+) {
+    val isLoading: Boolean = sources.isEmpty() &&
+            (loadingState == DanmakuLoadingState.Idle || loadingState == DanmakuLoadingState.Loading)
+    val loadFailed: Boolean = sources.isEmpty() && loadingState is DanmakuLoadingState.Failed
+}
 
 /**
  * 配置一个弹幕数据源

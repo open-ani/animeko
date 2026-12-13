@@ -891,7 +891,6 @@ open class EpisodeViewModel(
     val danmakuListState = DanmakuListStateProducer(
         displayFlow = episodeDanmakuLoader.displayFlow,
         selfId = danmakuRepository.selfId,
-        loadingState = episodeDanmakuLoader.danmakuLoadingStateFlow,
     ).stateFlow.stateIn(
         backgroundScope,
         started = SharingStarted.WhileSubscribed(5000),
