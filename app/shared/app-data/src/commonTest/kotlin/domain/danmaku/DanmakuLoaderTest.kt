@@ -93,6 +93,31 @@ class DanmakuLoaderTest {
     }
 
     @Test
+    fun `late filtered cache supersedes direct comments but never a fresh pool`() = runTest {
+        val local = MutableSharedFlow<List<DanmakuFetchResult>>()
+        val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
+        val loader = createLoader(local, remote)
+        val filtered = cachedResult(filteredEpisodeId = 42)
+        val direct = DanmakuFetchResult(
+            DanmakuProviderId.Dandanplay, filtered.matchInfo,
+            listOf(danmakuInfo("direct", DanmakuServiceId.Dandanplay)),
+        )
+
+        loader.fetchResultFlow.test {
+            assertEquals(emptyList(), awaitItem())
+            remote.emit(listOf(direct))
+            assertEquals(listOf(direct), awaitItem())
+            local.emit(listOf(filtered))
+            assertEquals(listOf(filtered), awaitItem())
+            remote.emit(listOf(dandanplayResult()))
+            assertResultIds(emptyList(), awaitItem())
+            local.emit(listOf(filtered))
+            remote.emit(listOf(remoteResult()))
+            assertResultIds(listOf("remote"), awaitItem())
+        }
+    }
+
+    @Test
     fun `late local data cannot replace a successful empty pool`() = runTest {
         val local = MutableSharedFlow<List<DanmakuFetchResult>>()
         val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
@@ -192,22 +217,63 @@ class DanmakuLoaderTest {
     }
 
     @Test
-    fun `unmatched new file clears the previous file result and retains Ani`() = runTest {
+    fun `changing files and correcting a title match clear only direct comments`() = runTest {
         val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
         val loader = createLoader(MutableSharedFlow(), remote)
         loader.fetchResultFlow.test {
             awaitItem()
             remote.emit(listOf(remoteResult()))
             awaitResultIds(listOf("remote"))
-            remote.emit(listOf(DanmakuFetchResult(
-                DanmakuProviderId.Dandanplay,
-                DanmakuMatchInfo(DanmakuServiceId.Dandanplay, 1, DanmakuMatchMethod.Fuzzy("release A", "episode")),
-                listOf(danmakuInfo("file A", DanmakuServiceId.Dandanplay)),
-            )))
-            awaitResultIds(listOf("remote", "file A"))
-            remote.emit(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Dandanplay, DanmakuServiceId.Dandanplay)))
-            awaitResultIds(listOf("remote"))
+            for (method in listOf(
+                DanmakuMatchMethod.Fuzzy("release A", "episode"),
+                DanmakuMatchMethod.Exact("title", "episode"),
+            )) {
+                val direct = DanmakuFetchResult(
+                    DanmakuProviderId.Dandanplay,
+                    DanmakuMatchInfo(DanmakuServiceId.Dandanplay, 1, method),
+                    listOf(danmakuInfo("direct", DanmakuServiceId.Dandanplay)),
+                    directDandanplayEpisodeId = 99, isProvisional = true,
+                )
+                remote.emit(listOf(direct))
+                awaitResultIds(listOf("remote", "direct"))
+                remote.emit(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Dandanplay, DanmakuServiceId.Dandanplay)))
+                awaitResultIds(listOf("remote"))
+            }
             cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `revoking a stale local pool preserves Ani and accepts the corrected episode`() = runTest {
+        val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
+        val loader = createLoader(MutableSharedFlow(), remote)
+        loader.fetchResultFlow.test {
+            awaitItem()
+            remote.emit(listOf(remoteResult(), cachedResult(99)))
+            awaitResultIds(listOf("remote", "cached"))
+            remote.emit(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Local, DanmakuServiceId.Dandanplay)))
+            awaitResultIds(listOf("remote"))
+            remote.emit(listOf(dandanplayResult("correct")))
+            awaitResultIds(listOf("remote", "correct"))
+        }
+    }
+
+    @Test
+    fun `confirming the same provisional group avoids replaying comments`() = runTest {
+        val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
+        val loader = createLoader(MutableSharedFlow(), remote)
+        val group = cachedResult()
+        fun direct(provisional: Boolean) = DanmakuFetchResult(
+            DanmakuProviderId.Dandanplay, group.matchInfo, group.list,
+            directDandanplayEpisodeId = 99, isProvisional = provisional,
+        )
+        loader.fetchResultFlow.test {
+            awaitItem()
+            remote.emit(listOf(direct(true)))
+            awaitResultIds(listOf("cached"))
+            remote.emit(listOf(direct(false)))
+            remote.emit(listOf(remoteResult()))
+            assertResultIds(listOf("cached", "remote"), awaitItem())
         }
     }
 
@@ -251,7 +317,7 @@ class DanmakuLoaderTest {
         )
     }
 
-    private fun cachedResult(): DanmakuFetchResult {
+    private fun cachedResult(filteredEpisodeId: Long? = null): DanmakuFetchResult {
         return DanmakuFetchResult(
             providerId = DanmakuProviderId.Local,
             matchInfo = DanmakuMatchInfo(
@@ -260,6 +326,7 @@ class DanmakuLoaderTest {
                 method = DanmakuMatchMethod.ExactId(SUBJECT_ID, EPISODE_ID),
             ),
             list = listOf(danmakuInfo("cached", DanmakuServiceId.Dandanplay)),
+            filteredDandanplayEpisodeId = filteredEpisodeId,
         )
     }
 

@@ -82,12 +82,22 @@ class DanmakuLoaderImpl internal constructor(
                 fetchUpdates(request).collect { batch ->
                     for ((provider, results) in batch.groupBy { it.sourceProvider }) {
                         val current = sources[provider]
-                        val isLocal = results.first().providerId == DanmakuProviderId.Local
                         if (current != null && current.any { it.isMatch }) {
-                            // 文件匹配只对所选视频有效。切换到无匹配的文件时清除上一个文件的弹幕。
-                            val wasFileMatch = current.first().matchInfo.method is DanmakuMatchMethod.Fuzzy
-                            if (results.none { it.isMatch } && !wasFileMatch) continue
-                            if (isLocal && current.first().providerId != DanmakuProviderId.Local) continue
+                            val previous = current.first()
+                            // 临时匹配确认后仅更新缓存，播放器沿用同一次请求的分组。
+                            if (previous.isProvisional && previous.matchInfo === results.first().matchInfo) continue
+                            val wasDirect = previous.providerId == DanmakuProviderId.Dandanplay &&
+                                    previous.filteredDandanplayEpisodeId == null
+                            // 文件变化或服务端纠正映射时，可以撤销临时直连结果。
+                            val fileMatch = previous.matchInfo.method is DanmakuMatchMethod.Fuzzy
+                            val revokedCache = results.first().providerId == DanmakuProviderId.Local &&
+                                    previous.filteredDandanplayEpisodeId != null
+                            if (results.none { it.isMatch } && !wasDirect && !fileMatch && !revokedCache) continue
+                            if (results.first().providerId == DanmakuProviderId.Local &&
+                                previous.providerId != DanmakuProviderId.Local
+                            ) {
+                                if (!wasDirect || results.first().filteredDandanplayEpisodeId == null) continue
+                            }
                         }
                         sources[provider] = results
                     }

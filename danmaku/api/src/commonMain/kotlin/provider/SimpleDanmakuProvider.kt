@@ -29,6 +29,10 @@ class DanmakuFetchResult(
     val filteredDandanplayEpisodeId: Long? = null,
     /** 此快照接替同一次加载中已发布的直连分组, 其在屏弹幕可继续播放. */
     val continuesFrom: DanmakuMatchInfo? = null,
+    /** 直连所用的弹弹play 剧集 ID，只有同一集的过滤池能延续在屏弹幕。 */
+    val directDandanplayEpisodeId: Long? = null,
+    /** 等待服务端确认映射的直连结果仅供当前播放使用。 */
+    val isProvisional: Boolean = false,
 ) {
     companion object {
         @JvmStatic

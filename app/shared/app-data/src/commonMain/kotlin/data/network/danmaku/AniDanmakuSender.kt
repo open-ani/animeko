@@ -12,8 +12,6 @@ package me.him188.ani.app.data.network.danmaku
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
@@ -22,6 +20,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.him188.ani.app.data.repository.user.UserRepository
+import me.him188.ani.app.domain.foundation.ServerListFeatureHandler
+import me.him188.ani.app.domain.foundation.isDanmakuRejection
 import me.him188.ani.client.apis.DanmakuAniApi
 import me.him188.ani.client.models.AniDanmakuInfo
 import me.him188.ani.client.models.AniDanmakuLocation
@@ -34,6 +34,8 @@ import me.him188.ani.danmaku.api.canSendDanmaku
 import me.him188.ani.utils.ktor.ApiInvoker
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.uuid.Uuid
 
 sealed class SendDanmakuException(cause: Throwable? = null) : Exception(cause)
 class AuthorizationFailureException(cause: Throwable?) : SendDanmakuException(cause)
@@ -70,8 +72,11 @@ class AniDanmakuSender(
                     ).body().toDanmakuInfo()
                 }
             } catch (e: ClientRequestException) {
-                // 旧服务端缺少 v2 路由时返回空的 404；剧集不存在时响应体包含错误原因。
-                if (e.response.status != HttpStatusCode.NotFound || e.response.bodyAsText().isNotBlank()) throw e
+                // 旧服务端缺少 v2 路由时返回没有业务错误码和正文的 404。
+                if (e.response.status != HttpStatusCode.NotFound ||
+                    e.response.headers.contains(ServerListFeatureHandler.ERROR_CODE_HEADER) ||
+                    e.response.bodyAsText().isNotBlank()
+                ) throw e
                 aniDanmakuApi {
                     postDanmaku(
                         episodeId.toString(),
@@ -91,9 +96,12 @@ class AniDanmakuSender(
             throw e
         } catch (e: ClientRequestException) {
             throw when (e.response.status.value) {
-                400, 441 -> DanmakuRejectedException(e)
+                400, 403, 441 -> when {
+                    !e.response.isDanmakuRejection() -> RequestFailedException(e.message, e)
+                    e.response.status == HttpStatusCode.Forbidden -> DanmakuSuspendedException(e)
+                    else -> DanmakuRejectedException(e)
+                }
                 401 -> AuthorizationFailureException(e)
-                403 -> DanmakuSuspendedException(e)
                 429 -> DanmakuRateLimitedException(e)
                 else -> RequestFailedException(e.message, e)
             }

@@ -13,6 +13,8 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -112,28 +114,48 @@ class DanmakuRepository(
                 emptyList()
             }
         }
+        // 解除旧池的自动关联不阻塞播放，正确剧集入库前需等待它完成。
+        val mappingCheck = atomic<Job?>(null)
         val dandanplay = dandanplayProvider.fetchAutomaticUpdates(
             request,
-            filteredCache = {
-                local.await().filter { it.filteredDandanplayEpisodeId != null }.takeIf { it.isNotEmpty() }
+            cachedResults = {
+                local.await().filter { it.sourceProvider == DanmakuProviderId.Dandanplay }.takeIf { it.isNotEmpty() }
             },
             fileMatchRequests = fileMatchRequests,
+            onServerEpisode = { id ->
+                val previous = mappingCheck.value
+                mappingCheck.value = launch {
+                    previous?.join()
+                    val cachedId = local.await().firstNotNullOfOrNull { it.filteredDandanplayEpisodeId } ?: return@launch
+                    if (cachedId == id) return@launch
+                    try {
+                        danmakuDao.clearAutomaticMapping(request.subjectId, request.episodeId, cachedId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.error(e) { "Failed to clear stale danmaku mapping" }
+                    }
+                }
+            },
         ).catch { error ->
             if (error is CancellationException) throw error
             logger.error(error) { "Failed to fetch Dandanplay danmaku" }
             emit(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Dandanplay, DanmakuServiceId.Dandanplay)))
         }
         val updates = merge(
-            flow { emit(local.await()) },
+            flow { emit(local.await().filter { it.sourceProvider == DanmakuProviderId.Animeko }) },
             flow { emit(DanmakuFetcher(aniProvider).fetch(request)) },
             dandanplay,
         )
         var canCache: Boolean? = null
         updates.onEach { if (it.isNotEmpty()) send(it) }.buffer().collect { results ->
-            if (results.none { it.providerId != DanmakuProviderId.Local }) return@collect
+            if (results.none { it.providerId != DanmakuProviderId.Local && !it.isProvisional }) return@collect
             try {
                 val enabled = canCache ?: cacheAllowed().also { canCache = it }
-                if (enabled) saveToLocal(request.subjectId, request.episodeId, results, isAutomatic = true)
+                if (enabled) {
+                    if (results.first().providerId == DanmakuProviderId.Dandanplay) mappingCheck.value?.join()
+                    saveToLocal(request.subjectId, request.episodeId, results, isAutomatic = true)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -172,12 +194,14 @@ class DanmakuRepository(
         list: List<DanmakuFetchResult>,
         isAutomatic: Boolean,
     ) {
-        val (filtered, successful) = list.filter {
-            it.providerId != DanmakuProviderId.Local && it.matchInfo.method !is DanmakuMatchMethod.NoMatch
+        val (filtered, ordinary) = list.filter {
+            !it.isProvisional && it.providerId != DanmakuProviderId.Local && it.matchInfo.method !is DanmakuMatchMethod.NoMatch
         }.partition { it.filteredDandanplayEpisodeId != null }
         if (filtered.isNotEmpty()) {
             localProvider.saveFilteredDandanplay(subjectId, episodeId, filtered, isAutomatic)
         }
+        // 普通缓存只按当前番剧和剧集索引，手选的其他剧集只能按弹弹play ID 保存过滤池。
+        val successful = if (isAutomatic) ordinary else ordinary.filterNot { it.providerId == DanmakuProviderId.Dandanplay }
         if (successful.isEmpty()) return
         val services = buildSet {
             if (successful.any { it.providerId == DanmakuProviderId.Animeko }) add(DanmakuServiceId.Animeko)

@@ -112,8 +112,11 @@ interface DanmakuDao {
     @Query("SELECT dandanplayEpisodeId FROM filtered_danmaku_pool WHERE subjectId = :subjectId AND episodeId = :episodeId AND isAutomatic")
     suspend fun getAutomaticPoolId(subjectId: Int, episodeId: Int): Long?
 
-    @Query("UPDATE filtered_danmaku_pool SET isAutomatic = 0 WHERE subjectId = :subjectId AND episodeId = :episodeId AND isAutomatic")
-    suspend fun clearAutomaticMapping(subjectId: Int, episodeId: Int)
+    @Query(
+        "UPDATE filtered_danmaku_pool SET isAutomatic = 0 " +
+                "WHERE subjectId = :subjectId AND episodeId = :episodeId AND dandanplayEpisodeId = :previousId AND isAutomatic",
+    )
+    suspend fun clearAutomaticMapping(subjectId: Int, episodeId: Int, previousId: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun replacePool(pool: FilteredDanmakuPoolEntity): Long
@@ -134,7 +137,7 @@ interface DanmakuDao {
         })
         val previousId = getAutomaticPoolId(subjectId, episodeId)
         if (isAutomatic && previousId != null && previousId != dandanplayId) {
-            clearAutomaticMapping(subjectId, episodeId)
+            clearAutomaticMapping(subjectId, episodeId, previousId)
         }
         val automatic = isAutomatic || previousId == dandanplayId
         // REPLACE 通过外键级联清除上一次快照的条目，空池同样替换原有条目。

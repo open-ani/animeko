@@ -35,7 +35,9 @@ class AniDandanplayPoolSource(
         onEpisodeMatched: (Long) -> Unit,
     ): DandanplayPoolResult? = fetch {
         val pool = api { getDandanplayDanmaku(bangumiEpisodeId.toLong()).body() }
-        pool.dandanplayEpisodeId?.takeIf { it > 0 }?.let(onEpisodeMatched)
+        if (pool.status == AniDanmakuPoolStatus.PENDING || pool.status == AniDanmakuPoolStatus.UNAVAILABLE) {
+            pool.dandanplayEpisodeId?.takeIf { it > 0 }?.let(onEpisodeMatched)
+        }
         pool
     }
 
