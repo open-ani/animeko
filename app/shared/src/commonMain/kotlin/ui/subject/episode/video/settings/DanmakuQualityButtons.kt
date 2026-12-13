@@ -47,7 +47,7 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun DanmakuQualityButtons(
-    selected: DanmakuQualityFilter,
+    selected: DanmakuQualityFilter?,
     onSelect: (DanmakuQualityFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -93,7 +93,8 @@ internal fun DanmakuQualityButtons(
                         Modifier.weight(weight)
                             .heightIn(min = 48.dp)
                             .testTag("danmaku-quality-${filter.name}")
-                            .selectable(checked, role = Role.RadioButton) { if (!checked) onSelect(filter) },
+                            // 已勾选的档位可能仍是上次写入的回显，用户可以在新值到达前切回它。
+                            .selectable(checked, role = Role.RadioButton) { onSelect(filter) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Surface(
@@ -114,10 +115,12 @@ internal fun DanmakuQualityButtons(
                 }
             }
         }
-        Text(
-            danmakuQualityDescription(selected),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-        )
+        if (selected != null) {
+            Text(
+                danmakuQualityDescription(selected),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
     }
 }

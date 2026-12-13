@@ -84,7 +84,7 @@ class TvSettingsViewModel(
             reload.update { it + 1 }
             return
         }
-        backgroundScope.launch {
+        suspend fun applyIntent() {
             try {
                 when (intent) {
                     is TvSettingsIntent.Appearance -> settings.uiSettings.update(intent.update)
@@ -111,7 +111,7 @@ class TvSettingsViewModel(
                         current.copy(enabled = intent.enabled)
                     }
                     is TvSettingsIntent.SaveRegex -> {
-                        if (intent.filter.regex.isBlank() || !isTvSettingsRegexValid(intent.filter.regex)) return@launch
+                        if (intent.filter.regex.isBlank() || !isTvSettingsRegexValid(intent.filter.regex)) return
                         if (intent.isNew) regexRepository.add(intent.filter)
                         else regexRepository.update(intent.filter.id, intent.filter)
                     }
@@ -128,6 +128,11 @@ class TvSettingsViewModel(
             } catch (_: Exception) {
                 eventsChannel.send(TvSettingsEvent.SaveFailed)
             }
+        }
+        if (intent is TvSettingsIntent.Filter) {
+            danmakuFilterWrites.launchNext { applyIntent() }
+        } else {
+            backgroundScope.launch { applyIntent() }
         }
     }
 

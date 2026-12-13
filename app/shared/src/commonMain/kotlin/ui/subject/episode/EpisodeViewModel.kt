@@ -150,6 +150,7 @@ import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
 import me.him188.ani.app.navigation.EpisodeNavigationGuardRegistry
 import me.him188.ani.app.platform.Context
+import me.him188.ani.app.tools.MonoTasker
 import me.him188.ani.app.ui.comment.BangumiCommentSticker
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentMapperContext
@@ -798,8 +799,10 @@ open class EpisodeViewModel(
         .map { it.qualityFilter }
         .distinctUntilChanged()
 
+    private val danmakuFilterWrites = MonoTasker(backgroundScope)
+
     fun setDanmakuQualityFilter(filter: DanmakuQualityFilter) {
-        launchInBackground {
+        danmakuFilterWrites.launchNext {
             settingsRepository.danmakuFilterConfig.update { copy(qualityFilter = filter) }
         }
     }

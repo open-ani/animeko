@@ -67,14 +67,13 @@ class DanmakuQualitySettingsTest {
     @Test
     fun `player has one selected quality and supports keyboard selection`() = runAniComposeUiTest {
         var quality by mutableStateOf(DanmakuQualityFilter.STANDARD)
-        var changes = 0
         lateinit var highOnlyDescription: String
         setContent {
             ProvideCompositionLocalsForPreview {
                 highOnlyDescription = danmakuQualityDescription(DanmakuQualityFilter.HIGH_ONLY)
                 DanmakuQualityButtons(
                     quality,
-                    onSelect = { quality = it; changes++ },
+                    onSelect = { quality = it },
                     modifier = Modifier.width(300.dp),
                 )
             }
@@ -85,15 +84,47 @@ class DanmakuQualitySettingsTest {
         val bounds = buttons.map { it.fetchSemanticsNode().boundsInRoot }
         assertTrue(bounds.zipWithNext().all { (a, b) -> a.right < b.left && a.top == b.top })
         buttons[0].assertIsNotSelected()
-        buttons[1].assertIsSelected().performClick()
-        runOnIdle { assertEquals(0, changes) }
+        buttons[1].assertIsSelected().performClick().assertIsSelected()
         buttons[1].requestFocus()
         buttons[1].performKeyInput { pressKey(Key.Tab) }
         buttons[2].assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         buttons[2].assertIsSelected()
         buttons[1].assertIsNotSelected()
         onNodeWithText(highOnlyDescription).assertIsDisplayed()
-        runOnIdle { assertEquals(1, changes) }
+        runOnIdle { assertEquals(DanmakuQualityFilter.HIGH_ONLY, quality) }
+    }
+
+    @Test
+    fun `player can select standard before loading and return to it before a write is observed`() = runAniComposeUiTest {
+        var loaded by mutableStateOf<DanmakuQualityFilter?>(null)
+        val selections = mutableListOf<DanmakuQualityFilter>()
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                EpisodeVideoSettings(
+                    DanmakuConfig.Default, {}, null, {}, {},
+                    qualityFilter = loaded,
+                    onSetQuality = { selections.add(it) },
+                )
+            }
+        }
+        for (filter in DanmakuQualityFilter.entries) {
+            onNodeWithTag("danmaku-quality-${filter.name}").assertIsNotSelected()
+        }
+        val standard = onNodeWithTag("danmaku-quality-STANDARD")
+        standard.performClick()
+        runOnIdle {
+            assertEquals(DanmakuQualityFilter.STANDARD, selections.single())
+            loaded = selections.single()
+        }
+        standard.assertIsSelected()
+        onNodeWithTag("danmaku-quality-HIGH_ONLY").performClick()
+        standard.performClick()
+        runOnIdle {
+            assertEquals(
+                listOf(DanmakuQualityFilter.STANDARD, DanmakuQualityFilter.HIGH_ONLY, DanmakuQualityFilter.STANDARD),
+                selections,
+            )
+        }
     }
 
     @Test

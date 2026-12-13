@@ -211,7 +211,7 @@ fun AppSettingsTab(
     videoScaffoldConfig: SettingsState<VideoScaffoldConfig>,
     playerKernelConfig: SettingsState<PlayerKernelConfig>,
     watchTogetherSettings: SettingsState<WatchTogetherSettings>,
-    danmakuFilterConfig: State<DanmakuFilterConfig>,
+    danmakuFilterConfig: State<DanmakuFilterConfig?>,
     onUpdateDanmakuFilter: (DanmakuFilterConfig.() -> DanmakuFilterConfig) -> Unit,
     danmakuRegexFilterState: DanmakuRegexFilterState,
     showDebug: Boolean,
@@ -517,7 +517,7 @@ fun SettingsScope.SoftwareUpdateGroup(
 fun SettingsScope.PlayerGroup(
     videoScaffoldConfig: SettingsState<VideoScaffoldConfig>,
     playerKernelConfig: SettingsState<PlayerKernelConfig>,
-    danmakuFilterConfig: State<DanmakuFilterConfig>,
+    danmakuFilterConfig: State<DanmakuFilterConfig?>,
     onUpdateDanmakuFilter: (DanmakuFilterConfig.() -> DanmakuFilterConfig) -> Unit,
     danmakuRegexFilterState: DanmakuRegexFilterState,
     showDebug: Boolean
@@ -569,25 +569,27 @@ fun SettingsScope.PlayerGroup(
                 Text(stringResource(Lang.settings_player_video_enhancement_default_description))
             },
         )
-        HorizontalDividerItem()
-        BoxWithConstraints {
-            DropdownItem(
-                selected = { danmakuFilterConfig.value.qualityFilter },
-                values = { DanmakuQualityFilter.entries },
-                itemText = { Text(danmakuQualityText(it)) },
-                onSelect = { quality -> onUpdateDanmakuFilter { copy(qualityFilter = quality) } },
-                title = { Text(stringResource(Lang.danmaku_quality)) },
-                description = { Text(danmakuQualityDescription(danmakuFilterConfig.value.qualityFilter)) },
-                // 窄屏大字号下让档位独占一行，避免英文标题在单词中间换行。
-                selectionBelow = maxWidth < 260.dp * LocalDensity.current.fontScale,
+        danmakuFilterConfig.value?.let { filter ->
+            HorizontalDividerItem()
+            BoxWithConstraints {
+                DropdownItem(
+                    selected = { danmakuFilterConfig.value?.qualityFilter ?: filter.qualityFilter },
+                    values = { DanmakuQualityFilter.entries },
+                    itemText = { Text(danmakuQualityText(it)) },
+                    onSelect = { quality -> onUpdateDanmakuFilter { copy(qualityFilter = quality) } },
+                    title = { Text(stringResource(Lang.danmaku_quality)) },
+                    description = { Text(danmakuQualityDescription(filter.qualityFilter)) },
+                    // 窄屏大字号下让档位独占一行，避免英文标题在单词中间换行。
+                    selectionBelow = maxWidth < 260.dp * LocalDensity.current.fontScale,
+                )
+            }
+            HorizontalDividerItem()
+            SwitchItem(
+                filter.enableRegexFilter,
+                onCheckedChange = { enabled -> onUpdateDanmakuFilter { copy(enableRegexFilter = enabled) } },
+                title = { Text(stringResource(Lang.settings_player_enable_regex_filter)) },
             )
         }
-        HorizontalDividerItem()
-        SwitchItem(
-            danmakuFilterConfig.value.enableRegexFilter,
-            onCheckedChange = { enabled -> onUpdateDanmakuFilter { copy(enableRegexFilter = enabled) } },
-            title = { Text(stringResource(Lang.settings_player_enable_regex_filter)) },
-        )
         HorizontalDividerItem()
         DanmakuRegexFilterGroup(
             state = danmakuRegexFilterState,
