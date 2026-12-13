@@ -20,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
@@ -32,6 +33,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -42,6 +44,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
 import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
@@ -101,6 +104,7 @@ import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
 import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
 import me.him188.ani.danmaku.ui.DanmakuConfig
+import me.him188.ani.danmaku.ui.DanmakuTextConversion
 import me.him188.ani.datasources.api.CachedMedia
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.PackedDate
@@ -258,6 +262,52 @@ class DanmakuCacheTest {
             assertNull(loader.getInteractiveDanmakuFetcherOrNull(sources.single { it.serviceId == DanmakuServiceId.Animeko }.providerId))
         } finally {
             player.close()
+        }
+    }
+
+    @Test
+    fun `quality identity survives subscription restarts and ignores source settings`() = runTest {
+        val player = TestMediampPlayer(StandardTestDispatcher(testScheduler))
+        val quality = MutableStateFlow(DanmakuQualityFilter.STANDARD)
+        val conversion = MutableStateFlow(DanmakuTextConversionSettings.Default)
+        val repository = createRepository(
+            DanmakuCacheStrategy.DON_NOT_CACHE, false, UnifiedCollectionType.WISH, TestDanmakuDao(),
+        )
+        try {
+            val loader = EpisodeDanmakuLoader(
+                player, flowOf(null), flowOf(null), repository, { flowOf(emptyList()) }, backgroundScope,
+                sharingStarted = SharingStarted.WhileSubscribed(5_000),
+                qualityFilter = quality, danmakuTextConversion = conversion,
+            )
+            val standard = loader.displayFlow.first()
+            advanceTimeBy(10_001)
+            quality.value = DanmakuQualityFilter.HIGH_ONLY
+            val updated = loader.displayFlow.first { it.qualityFilter == DanmakuQualityFilter.HIGH_ONLY }
+            assertNotEquals(standard.timeline.displayRevision, updated.timeline.displayRevision)
+            loader.setEnabled(DanmakuServiceId.Animeko, false)
+            loader.setShiftMillis(DanmakuServiceId.Dandanplay, 500)
+            conversion.value = DanmakuTextConversionSettings(DanmakuTextConversion.TAIWAN)
+            val converted = loader.displayFlow.first { it.textConversion == conversion.value }
+            assertEquals(updated.timeline.displayRevision, converted.timeline.displayRevision)
+        } finally {
+            player.close()
+        }
+    }
+
+    @Test
+    fun `source toggles and timing changes keep incremental repopulation`() = runTest {
+        withReadyPools(
+            ani = listOf("one" to 1), dandanplay = listOf("two" to 2),
+        ) { loader, _ ->
+            val frames = loader.danmakuEventFlow.filterIsInstance<DanmakuEvent.Repopulate>().produceIn(this)
+            frames.receiveAsFlow().first { it.list.size == 2 }
+            loader.setShiftMillis(DanmakuServiceId.Animeko, 500)
+            val shifted = frames.receiveAsFlow().first { frame -> frame.list.any { it.playTimeMillis == 600L } }
+            assertFalse(shifted.replaceExisting)
+            loader.setEnabled(DanmakuServiceId.Dandanplay, false)
+            val single = frames.receiveAsFlow().first { it.list.size == 1 }
+            assertEquals("one", single.list.single().text)
+            assertFalse(single.replaceExisting)
         }
     }
 

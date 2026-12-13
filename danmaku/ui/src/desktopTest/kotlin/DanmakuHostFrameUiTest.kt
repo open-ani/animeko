@@ -207,6 +207,16 @@ class DanmakuHostFrameUiTest {
                 mainClock.advanceTimeByFrame()
                 populate.isCompleted && state.allFloating().size == 2
             }
+            val visible = assertNotNull(state.floatingById("keep"))
+            val incremental = scope.launch {
+                state.repopulate(listOf(keep), currentPlayMillis = 6_000)
+            }
+            waitUntil("incremental refresh done", timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                incremental.isCompleted
+            }
+            assertSame(visible, state.floatingById("keep"))
+            assertNotNull(state.floatingById("old"), "An incremental update preserves items before the covered window")
             val replace = scope.launch {
                 state.repopulate(listOf(keep), currentPlayMillis = 6_000, replaceExisting = true)
             }

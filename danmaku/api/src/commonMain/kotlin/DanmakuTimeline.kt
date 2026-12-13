@@ -21,13 +21,15 @@ data class DanmakuTimeline(
     val sourceRevision: DanmakuMatchInfo? = null,
     val continuesFrom: DanmakuMatchInfo? = null,
     val services: Set<DanmakuServiceId> = emptySet(),
-    /** 同一播放会话内的显示设置版本。切换版本时，旧窗口中的弹幕也要重新筛选。 */
+    /** 跨订阅稳定的质量档位标识。切换档位时，旧窗口中的弹幕也要重新筛选。 */
     val displayRevision: Int = 0,
+    /** 来源开关、时间偏移和文字转换等影响交接窗口的设置，按值比较。 */
+    val handoffKey: Any? = null,
 )
 
 /** 在连续播放期间保存交接前的回填窗口。跳转或重新应用显示设置时使用完整的新列表。 */
-internal class PlayingDanmakuTimeline {
-    private var current = DanmakuTimeline(emptyList())
+internal class PlayingDanmakuTimeline(private val initialDisplayRevision: Int?) {
+    private var current: DanmakuTimeline? = null
     private var retained: List<DanmakuInfo> = emptyList()
     private var retainedServices: Set<DanmakuServiceId> = emptySet()
     private var throughMillis: Long? = null
@@ -36,19 +38,21 @@ internal class PlayingDanmakuTimeline {
         throughMillis = null
         retained = emptyList()
         retainedServices = emptySet()
-        state.updateList(current.items)
+        state.updateList(current?.items.orEmpty())
         state.requestRepopulate(replaceExisting)
     }
 
     fun update(next: DanmakuTimeline, state: DanmakuSessionFlowState) {
-        val handoff = next.continuesFrom != null && next.continuesFrom === current.sourceRevision &&
-                state.lastTime.isFinite() && state.curTimeShared.isFinite() && !isSeeking(state)
         val old = current
         current = next
-        if (next.displayRevision != old.displayRevision) {
-            reset(state, replaceExisting = true)
+        val previousRevision = old?.displayRevision ?: initialDisplayRevision
+        val replaceExisting = previousRevision != null && previousRevision != next.displayRevision
+        if (old == null || replaceExisting || old.handoffKey != next.handoffKey) {
+            reset(state, replaceExisting)
             return
         }
+        val handoff = next.continuesFrom != null && next.continuesFrom === old.sourceRevision &&
+                state.lastTime.isFinite() && state.curTimeShared.isFinite() && !isSeeking(state)
         if (handoff) {
             val played = state.lastTime.inWholeMilliseconds
             throughMillis = played

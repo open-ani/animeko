@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.withIndex
 import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.repository.danmaku.SearchDanmakuRequest
 import me.him188.ani.app.domain.danmaku.DanmakuFetcher
@@ -116,16 +115,14 @@ class EpisodeDanmakuLoader(
 
     private val danmakuTextConverter = DanmakuTextConverter()
 
-    // 同一批显示设置下的多次来源更新共用版本号，允许弹弹play直连与服务端池平滑交接。
     private val displaySettings = combine(config, danmakuTextConversion, qualityFilter, ::DisplaySettings)
         .distinctUntilChanged()
-        .withIndex()
 
     /** 设置只影响展示，播放器和详情共用一次清洗及繁简转换。 */
     val displayFlow: Flow<DanmakuDisplaySnapshot> = combine(
         danmakuLoader.loadFlow, displaySettings, ::Pair,
     ).mapLatest { (load, settings) ->
-        prepareDisplay(load.results, settings.value, settings.index, load.state)
+        prepareDisplay(load.results, settings, load.state)
     }.shareIn(flowScope, started = sharingStarted, replay = 1)
 
     private val session = TimeBasedDanmakuSession.createWithUpdates(displayFlow.map { it.timeline }).at(
@@ -187,7 +184,6 @@ class EpisodeDanmakuLoader(
     private suspend fun prepareDisplay(
         results: List<DanmakuFetchResult>,
         settings: DisplaySettings,
-        revision: Int,
         loadingState: DanmakuLoadingState,
     ): DanmakuDisplaySnapshot {
         val dandanplay = results.filter { it.providerId == DanmakuProviderId.Dandanplay }
@@ -216,7 +212,8 @@ class EpisodeDanmakuLoader(
                 sourceRevision = dandanplay.firstOrNull()?.matchInfo,
                 continuesFrom = dandanplay.firstOrNull()?.continuesFrom,
                 services = dandanplay.mapTo(mutableSetOf()) { it.matchInfo.serviceId },
-                displayRevision = revision,
+                displayRevision = settings.quality.ordinal,
+                handoffKey = settings.origins to settings.conversion,
             ),
             sources = results.map { it.withConfig(settings.origins) },
             loadingState = loadingState,

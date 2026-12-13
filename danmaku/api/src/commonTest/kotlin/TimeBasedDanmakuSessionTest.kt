@@ -12,6 +12,8 @@ package me.him188.ani.danmaku.api
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -184,6 +186,60 @@ internal class TimeBasedDanmakuSessionTest {
         advanceTimeBy(100)
         assertEquals(listOf("pool"), assertIs<DanmakuEvent.Repopulate>(events.single()).list.map { it.id })
         job.cancel()
+    }
+
+    @Test
+    fun `source settings retire handoff history with an incremental refresh`() = runTest {
+        val source = DanmakuServiceId("dummy")
+        val direct = DanmakuTimeline(listOf(dummyDanmaku(8.0, "direct")), matchInfo(), services = setOf(source))
+        val updates = MutableStateFlow(direct)
+        val session = TimeBasedDanmakuSession.createWithUpdates(updates).at(
+            MutableStateFlow(10.seconds), { 1f }, MutableStateFlow(emptyList()),
+        )
+        val events = mutableListOf<DanmakuEvent>()
+        backgroundScope.launch { session.events.collect { events += it } }
+        advanceTimeBy(100)
+        events.clear()
+        val pool = DanmakuTimeline(
+            listOf(dummyDanmaku(9.0, "pool")), matchInfo(), direct.sourceRevision, setOf(source),
+        )
+        updates.value = pool
+        advanceTimeBy(100)
+        assertEquals(emptyList(), events)
+
+        val shifted = listOf(dummyDanmaku(9.5, "pool"))
+        updates.value = pool.copy(items = shifted, handoffKey = 500L)
+        advanceTimeBy(100)
+        assertEquals(DanmakuEvent.Repopulate(shifted, 10_000), events.single())
+    }
+
+    @Test
+    fun `initial and repeated display selections do not force replacement`() = runTest {
+        val items = listOf(dummyDanmaku(9.0))
+        val updates = MutableStateFlow(DanmakuTimeline(items, displayRevision = 2))
+        val session = TimeBasedDanmakuSession.createWithUpdates(updates).at(
+            MutableStateFlow(10.seconds), { 1f }, MutableStateFlow(emptyList()),
+        )
+        repeat(2) {
+            val frame = session.events.filterIsInstance<DanmakuEvent.Repopulate>().first { it.list.isNotEmpty() }
+            assertEquals(DanmakuEvent.Repopulate(items, 10_000), frame)
+        }
+    }
+
+    @Test
+    fun `a different display selection while unsubscribed replaces the previous window`() = runTest {
+        val keep = dummyDanmaku(9.0)
+        val updates = MutableStateFlow(DanmakuTimeline(listOf(dummyDanmaku(8.0), keep), displayRevision = 1))
+        val session = TimeBasedDanmakuSession.createWithUpdates(updates).at(
+            MutableStateFlow(10.seconds), { 1f }, MutableStateFlow(listOf("no match")),
+        )
+        val frames = session.events.filterIsInstance<DanmakuEvent.Repopulate>()
+        frames.first { it.list.size == 2 }
+        updates.value = DanmakuTimeline(listOf(keep), displayRevision = 0)
+        assertEquals(
+            DanmakuEvent.Repopulate(listOf(keep), 10_000, replaceExisting = true),
+            frames.first { it.list.isNotEmpty() },
+        )
     }
 
     @Test

@@ -137,6 +137,8 @@ class TimeBasedDanmakuSession private constructor(
         danmakuRegexFilterList: Flow<List<String>>,
     ): DanmakuSession {
         val repopulations = MutableStateFlow(0L)
+        // 同一会话的在屏弹幕可跨订阅保留，只记录成功送入事件流的档位。
+        val lastDisplayRevision = MutableStateFlow<Int?>(null)
         return object : DanmakuSession {
             override val events: Flow<DanmakuEvent> = channelFlow {
                 val state = DanmakuSessionFlowState(
@@ -146,10 +148,10 @@ class TimeBasedDanmakuSession private constructor(
                     repopulateMaxCount = Int.MAX_VALUE,
                 )
                 val algorithm = DanmakuSessionAlgorithm(state)
-                val timeline = PlayingDanmakuTimeline()
+                val timeline = PlayingDanmakuTimeline(lastDisplayRevision.value)
                 val filterChannel = danmakuRegexFilterList.produceIn(this)
                 val danmakuChannel = listFlow.produceIn(this)
-                var current = DanmakuTimeline(emptyList())
+                var current: DanmakuTimeline? = null
                 var filters = emptyList<String>()
                 var appliedRepopulation = repopulations.value
 
@@ -162,8 +164,12 @@ class TimeBasedDanmakuSession private constructor(
                     this@channelFlow.channel.close()
                 }
 
-                val sendItem: (DanmakuEvent) -> Boolean = {
-                    trySend(it).isSuccess
+                val sendItem: (DanmakuEvent) -> Boolean = { event ->
+                    val sent = trySend(event).isSuccess
+                    if (sent && event is DanmakuEvent.Repopulate) {
+                        current?.let { lastDisplayRevision.value = it.displayRevision }
+                    }
+                    sent
                 }
 
                 while (true) {
@@ -174,7 +180,7 @@ class TimeBasedDanmakuSession private constructor(
                     if (newFilters != null) filters = newFilters
                     if (incoming != null) current = incoming
                     if (filterChanged || incoming != null) {
-                        timeline.update(current.copy(items = filterList(current.items, filters)), state)
+                        current?.let { timeline.update(it.copy(items = filterList(it.items, filters)), state) }
                     }
                     val repopulation = repopulations.value
                     if (filterChanged || appliedRepopulation != repopulation) {
