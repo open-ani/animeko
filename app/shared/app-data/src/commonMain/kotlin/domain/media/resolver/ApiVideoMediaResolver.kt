@@ -70,7 +70,7 @@ class ApiVideoMediaResolver(
             video.m3u8Url,
             media.originalTitle,
             video.headers,
-            media.extraFiles.toMediampMediaExtraFiles(),
+            (video.extraFiles ?: media.extraFiles).toMediampMediaExtraFiles(),
         )
     }
 

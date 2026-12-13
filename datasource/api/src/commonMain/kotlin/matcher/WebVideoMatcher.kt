@@ -12,6 +12,7 @@ package me.him188.ani.datasources.api.matcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import me.him188.ani.datasources.api.Media
+import me.him188.ani.datasources.api.MediaExtraFiles
 import me.him188.ani.datasources.api.source.MediaSource
 
 /**
@@ -98,4 +99,6 @@ data class WebVideo(
      * - `Referer`
      */
     val headers: Map<String, String>
+    /** Files for the media version selected by the resolver. */
+    val extraFiles: MediaExtraFiles? = null,
 )

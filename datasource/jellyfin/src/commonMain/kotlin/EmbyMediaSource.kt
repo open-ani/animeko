@@ -26,6 +26,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import me.him188.ani.datasources.api.DefaultMedia
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
+import me.him188.ani.datasources.api.MediaExtraFiles
 import me.him188.ani.datasources.api.MediaProperties
 import me.him188.ani.datasources.api.matcher.ApiVideoResolver
 import me.him188.ani.datasources.api.matcher.WebVideo
@@ -372,7 +373,10 @@ class EmbyMediaSource(
                 }
             }
         }.buildString()
-        return WebVideo(resolvedUrl, headers)
+        val extraFiles = source?.MediaStreams?.takeUnless { playMode == PLAY_MODE_DOWNLOAD }?.let { streams ->
+            MediaExtraFiles(getSubtitles(itemId, selectedSourceId, streams, authorization.accessToken))
+        }
+        return WebVideo(resolvedUrl, headers, extraFiles = extraFiles)
     }
 }
 
@@ -390,6 +394,7 @@ private data class EmbyPlaybackSource(
     val DirectStreamUrl: String? = null,
     val RequiredHttpHeaders: Map<String, String> = emptyMap(),
     val AddApiKeyToDirectStreamUrl: Boolean = false,
+    val MediaStreams: List<MediaStream>? = null,
 ) {
     val directPlayUrl: String?
         get() = Path?.takeIf { path ->
