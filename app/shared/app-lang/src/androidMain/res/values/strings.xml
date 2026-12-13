@@ -1527,7 +1527,7 @@
     <string name="comment_image_limit_reached">You can add up to %1$d images</string>
     <string name="comment_send_blocked_failed_images">Some images failed to upload. Retry or remove them</string>
     <string name="foundation_browser_open_failed_copied">Unable to open the link. It has been copied to the clipboard. Please open it in your browser</string>
-    <string name="foundation_richtext_external_app_link_warning_prefix">This link may open another app. ani will not open this link:\n</string>
+    <string name="foundation_richtext_external_app_link_warning_prefix">This link may open another app. Ani will not open this link:\n</string>
     <string name="foundation_richtext_open_failed_prefix">Unable to open this link:\n</string>
     <string name="foundation_nsfw_hidden">This content cannot be shown</string>
     <string name="foundation_nsfw_temporary_display">Show temporarily</string>
