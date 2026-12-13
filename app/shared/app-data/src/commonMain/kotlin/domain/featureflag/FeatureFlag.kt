@@ -38,6 +38,9 @@ enum class FeatureFlag(val key: String) {
      * [FeatureFlagManager.consume] 一次; 抽样由客户端按 `threshold` 完成, 服务端的取值比例与灰度配 100% 即可.
      */
     PLAY_FLOW_REPORT("play_flow_report"),
+
+    /** 读 enabled: Boolean, 默认 false. 启用时优先使用服务端过滤的弹弹play池, 不可用时直连. */
+    DANMAKU_SERVER_POOL("danmaku_server_pool"),
 }
 
 /**

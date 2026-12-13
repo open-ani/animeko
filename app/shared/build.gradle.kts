@@ -33,7 +33,7 @@ val enableIosFramework = enableIos && buildIosFramework
 kotlin {
     android {
         namespace = "me.him188.ani"
-        compileSdk = getIntProperty("android.compile.sdk")
+        compileSdk { useAniCompileSdk(project) }
         minSdk = getIntProperty("android.min.sdk")
         // TODO AGP Migration: Test package optimization
 
@@ -118,7 +118,6 @@ kotlin {
 
         // Others
         api(libs.koin.core)
-        implementation(libs.constraintlayout.compose)
     }
 
     // shared by android and desktop

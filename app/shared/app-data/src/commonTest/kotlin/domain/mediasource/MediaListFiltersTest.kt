@@ -215,6 +215,69 @@ class MediaListFiltersTest {
     }
 
     @TestFactory
+    fun `removeSpecials keeps characters that distinguish seasons`() = runDynamicTests {
+        // 搜索时这些字符是边界, 匹配时必须保留: 续作可能只比前作多一个 "？"
+        add("fullwidth question mark") {
+            assertEquals(
+                "辉夜大小姐想让我告白？天才们的恋爱头脑战",
+                removeSpecials("辉夜大小姐想让我告白？～天才们的恋爱头脑战～", removeWhitespace = true, replaceNumbers = true),
+            )
+            assertEquals(
+                "请问您今天要来点兔子吗？？",
+                removeSpecials("请问您今天要来点兔子吗？？", removeWhitespace = true, replaceNumbers = true),
+            )
+        }
+        add("fullwidth brackets") {
+            assertEquals("猫物语（黑）", removeSpecials("猫物语（黑）", removeWhitespace = true, replaceNumbers = true))
+            assertEquals("伤物语〈Ⅲ冷血篇〉", removeSpecials("伤物语〈Ⅲ 冷血篇〉", removeWhitespace = true, replaceNumbers = true))
+        }
+        add("marker words") {
+            assertEquals("机动警察剧场版2和平保卫战", removeSpecials("机动警察剧场版2 和平保卫战", removeWhitespace = true))
+        }
+        add("bracket after a single character") {
+            assertEquals("用【循环利息 强制收回借出的魔力", removeSpecials("用【循环利息】强制收回借出的魔力"))
+        }
+    }
+
+    @TestFactory
+    fun `splitForSearch cases`() = runDynamicTests {
+        fun case(originalTitle: String, vararg expected: String) {
+            add("$originalTitle -> ${expected.toList()}") {
+                assertEquals(expected.toList(), MediaListFilters.splitForSearch(originalTitle))
+            }
+        }
+
+        case("葬送的芙莉莲 第二季", "葬送的芙莉莲 第二季")
+        case("香格里拉·弗陇提亚～屎作猎人向神作发起挑战～ 第二季", "香格里拉", "弗陇提亚", "屎作猎人向神作发起挑战", "第二季")
+        case("Fate/strange Fake", "Fate", "strange Fake")
+        case("Re：从零开始的异世界生活 第三季", "Re：从零开始的异世界生活 第三季")
+        case("K-ON!", "K-ON")
+        case("  多个   空格\t与\u3000全角空格 ", "多个 空格 与 全角空格")
+        case("~~~!测试", "测试")
+        case("！！！")
+        case("")
+
+        // 括号不受最小长度限制
+        case("用【循环利息】强制收回借出的魔力", "用", "循环利息", "强制收回借出的魔力")
+        case("新・福音战士", "新・福音战士")
+
+        // 只在搜索时算特殊字符的写法
+        case("伤物语〈Ⅲ 冷血篇〉", "伤物语", "Ⅲ 冷血篇")
+        case("请问您今天要来点兔子吗？？", "请问您今天要来点兔子吗")
+        case("熊出没•重启未来", "熊出没", "重启未来")
+
+        // 标记词
+        case("剧场版 命运石之门 负荷领域的既视感", "命运石之门 负荷领域的既视感")
+        case("机动警察剧场版2 和平保卫战", "机动警察", "2 和平保卫战")
+        case("剧场版总集篇 OVERLORD 漆黑的英雄", "OVERLORD 漆黑的英雄")
+        case("福音战士新剧场版：破", "福音战士", "破")
+        case("剧场版K-ON!", "K-ON")
+        case("电影少女", "电影少女")
+        case("飙速宅男 GRANDE ROAD", "飙速宅男 GRANDE ROAD")
+        case("猎人 OVA1 友客鑫市完结篇", "猎人", "1 友客鑫市完结篇")
+    }
+
+    @TestFactory
     fun `test ContainsSubjectName`() = runDynamicTests {
         fun case(title: String, subjectName: String, expected: Boolean) {
             add("$title matches $subjectName") {

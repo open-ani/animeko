@@ -16,7 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.him188.ani.app.data.repository.episode.EpisodeCollectionRepository
@@ -44,6 +47,7 @@ import me.him188.ani.app.data.repository.media.SelectorMediaSourceEpisodeCacheRe
 import me.him188.ani.app.data.repository.subject.SubjectCollectionRepository
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.domain.episode.EpisodeCompletionContext.isKnownCompleted
+import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.SubjectRecommendation
 import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
 import me.him188.ani.app.domain.episode.episodeIdFlow
@@ -117,6 +121,7 @@ class TvEpisodeViewModel(
     private val playerOptions = MutableStateFlow(TvPlayerOptionsState())
     private val danmakuMatch = MutableStateFlow(TvDanmakuMatchState())
     private var matchingJob: Job? = null
+    private var matchingEpisodeSession: EpisodeSession? = null
     private val sourceSelection = MutableStateFlow(TvSourceSelectionState())
     private val events = Channel<TvEpisodeEvent>(Channel.BUFFERED)
     val actionEvents = events.receiveAsFlow()
@@ -399,7 +404,8 @@ class TvEpisodeViewModel(
             TvEpisodeIntent.ReleaseHeldSpeed -> setSpeedHold(false)
             TvEpisodeIntent.CycleAspectRatio -> cycleAspectRatio()
             is TvEpisodeIntent.CancelDanmakuMatch -> {
-                if (danmakuMatch.value.requestId == intent.requestId) matchingJob?.cancel()
+                val match = danmakuMatch.value
+                if (match.requestId == intent.requestId && !match.hasAppliedResults) matchingJob?.cancel()
             }
             TvEpisodeIntent.BackDanmakuMatch -> {
                 matchingJob?.cancel()
@@ -468,6 +474,7 @@ class TvEpisodeViewModel(
             is TvEpisodeIntent.AdjustDanmaku -> adjustDanmaku(intent)
             is TvEpisodeIntent.MatchDanmaku -> {
                 if (episodeDanmakuLoader.getInteractiveDanmakuFetcherOrNull(intent.providerId)?.supportsInteractiveMatching != true) return true
+                matchingEpisodeSession = fetchPlayState.episodeSessionFlow.value
                 danmakuMatch.value =
                     TvDanmakuMatchState(providerId = intent.providerId, query = titleFlow.value.subjectName, requestId = intent.requestId)
                 searchDanmaku()
@@ -479,6 +486,7 @@ class TvEpisodeViewModel(
                 val subject = danmakuMatch.value.subjects.find { it.id == intent.id } ?: return@matchAction
                 danmakuMatch.update { it.copy(selectedSubject = subject, episodes = emptyList()) }
                 val episodes = provider.fetchEpisodeList(subject)
+                currentCoroutineContext().ensureActive()
                 danmakuMatch.update { it.copy(episodes = episodes) }
             }
 
@@ -486,10 +494,19 @@ class TvEpisodeViewModel(
                 val state = danmakuMatch.value
                 val subject = state.selectedSubject ?: return@matchAction
                 val episode = state.episodes.find { it.id == intent.id } ?: return@matchAction
-                val results = provider.fetchDanmakuList(subject, episode)
-                episodeDanmakuLoader.overrideResults(state.providerId ?: return@matchAction, results)
-                events.send(TvEpisodeEvent.DanmakuMatched(state.requestId))
-                showMessage(TvPlayerMessage.DanmakuMatched)
+                val session = matchingEpisodeSession ?: return@matchAction
+                provider.fetchDanmakuListUpdates(subject, episode).collect { results ->
+                    currentCoroutineContext().ensureActive()
+                    if (fetchPlayState.episodeSessionFlow.value !== session || danmakuMatch.value.requestId != state.requestId) {
+                        return@collect
+                    }
+                    episodeDanmakuLoader.overrideResults(subjectId, session.episodeId, provider.providerId, results)
+                    if (!danmakuMatch.value.hasAppliedResults) {
+                        danmakuMatch.update { it.copy(hasAppliedResults = true, loading = false) }
+                        events.send(TvEpisodeEvent.DanmakuMatched(state.requestId))
+                        showMessage(TvPlayerMessage.DanmakuMatched)
+                    }
+                }
             }
 
             is TvEpisodeIntent.ToggleDanmakuSource -> playerOptions.value.danmakuOrigins.find { it.serviceId == intent.serviceId }
@@ -622,25 +639,25 @@ class TvEpisodeViewModel(
         }
         danmakuMatch.update { it.copy(selectedSubject = null, subjects = emptyList(), episodes = emptyList()) }
         val subjects = provider.fetchSubjectList(query)
+        currentCoroutineContext().ensureActive()
         danmakuMatch.update { it.copy(subjects = subjects, searched = true) }
     }
 
     private fun matchAction(block: suspend (MatchingDanmakuProvider) -> Unit) {
         val provider = episodeDanmakuLoader.getInteractiveDanmakuFetcherOrNull(danmakuMatch.value.providerId)
             ?.startInteractiveMatch() ?: return
-        val previous = matchingJob
-        previous?.cancel()
+        matchingJob?.cancel()
         matchingJob = backgroundScope.launch(Dispatchers.Main) {
-            previous?.join()
             danmakuMatch.update { it.copy(loading = true, error = null) }
             try {
                 block(provider)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 danmakuMatch.update { it.copy(error = TvPlayerError.DanmakuSearchFailed) }
             } finally {
-                danmakuMatch.update { it.copy(loading = false) }
+                if (isActive) danmakuMatch.update { it.copy(loading = false) }
             }
         }
     }
@@ -698,9 +715,12 @@ class TvEpisodeViewModel(
 
     private fun observePlayerOptions() {
         backgroundScope.launch(Dispatchers.Main) {
-            currentEpisodeIdFlow.collect {
-                matchingJob?.cancel()
-                danmakuMatch.value = TvDanmakuMatchState()
+            fetchPlayState.episodeSessionFlow.collect { session ->
+                if (matchingEpisodeSession !== session) {
+                    matchingJob?.cancel()
+                    matchingEpisodeSession = null
+                    danmakuMatch.value = TvDanmakuMatchState()
+                }
                 playbackInteraction.setPreview(null)
             }
         }

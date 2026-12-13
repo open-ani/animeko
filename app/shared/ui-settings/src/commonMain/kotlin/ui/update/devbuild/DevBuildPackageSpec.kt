@@ -34,7 +34,7 @@ data class DevBuildPackageSpec(
     val debugArtifactNames: List<String> = emptyList(),
     /**
      * 用于增量拼包的 zip 发布包 artifact 的名称, 清单 artifact 的名称是它加 [DeltaPackageAssembler.MANIFEST_SUFFIX].
-     * Windows 和 macOS x64 的安装包就是它; macOS aarch64 的安装包是 dmg, zip 另外上传. 不支持增量拼包时为 `null`.
+     * Windows 的安装包就是它; macOS 的安装包是 dmg, zip 另外上传. 不支持增量拼包时为 `null`.
      */
     val deltaPackageName: String? = null,
 ) {
@@ -79,8 +79,7 @@ data class DevBuildPackageSpec(
                     deltaPackageName = "ani-macos-aarch64.zip",
                 )
 
-                Arch.X86_64 -> desktopZip("ani-macos-x64.zip")
-                Arch.ARMV7A, Arch.ARMV8A -> null
+                Arch.X86_64, Arch.ARMV7A, Arch.ARMV8A -> null
             }
 
             is Platform.Linux -> when (platform.arch) {

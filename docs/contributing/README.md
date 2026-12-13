@@ -7,7 +7,7 @@
 开发文档一直都是一个进行中的工作。如你对项目结构有任何疑问，欢迎通过以下途径寻求帮助：
 
 - Telegram
-  开发者群 [![Group](https://img.shields.io/badge/Telegram-2CA5E0?style=flat-squeare&logo=telegram&logoColor=white)](https://t.me/openani_dev) (
+  开发者群 [![Group](https://img.shields.io/badge/Telegram-2CA5E0?style=flat-squeare&logo=telegram&logoColor=white)](https://t.me/openanidev) (
   推荐，开发者即时回复)
 
 ## 上手指南

@@ -18,6 +18,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderDefaults.TickSize
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -141,21 +142,25 @@ fun SettingsScope.RangeSliderItem(
     description: @Composable (() -> Unit)? = null,
 ) {
     SliderItem(title, modifier, description, valueLabel) {
+        val state = remember(steps, valueRange) {
+            RangeSliderState(value.start, value.endInclusive, steps, valueRange)
+        }
+        state.startValue = value.start
+        state.endValue = value.endInclusive
         RangeSlider(
-            value = value,
+            state = state,
             onValueChange = onValueChange,
             modifier = Modifier,
             enabled = enabled,
-            valueRange = valueRange,
             onValueChangeFinished = onValueChangeFinished,
             colors = colors,
-            startInteractionSource = startInteractionSource,
-            endInteractionSource = endInteractionSource,
+            startThumbInteractionSource = startInteractionSource,
+            endThumbInteractionSource = endInteractionSource,
             startThumb = rangeSliderThumb(
-                startInteractionSource, colors, enabled, { it.activeRangeStart }, valueIndicator,
+                startInteractionSource, colors, enabled, { it.startValue }, valueIndicator,
             ),
             endThumb = rangeSliderThumb(
-                endInteractionSource, colors, enabled, { it.activeRangeEnd }, valueIndicator,
+                endInteractionSource, colors, enabled, { it.endValue }, valueIndicator,
             ),
             track = { rangeSliderState ->
                 // M3E 样式: 小圆角轨道; 刻度点不画 (spec 默认关闭, 密步进下是「豌豆荚」).
@@ -168,7 +173,6 @@ fun SettingsScope.RangeSliderItem(
                     drawTick = { _, _ -> },
                 )
             },
-            steps = steps,
         )
     }
 }
@@ -224,8 +228,10 @@ fun SettingsScope.ThinSliderItem(
     },
 ) {
     SliderItem(title, modifier, description, valueLabel) {
+        val state = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
+        state.value = value
         Slider(
-            value,
+            state,
             onValueChange,
             Modifier,
             enabled,
@@ -247,8 +253,6 @@ fun SettingsScope.ThinSliderItem(
                     drawTick = drawTick,
                 )
             },
-            valueRange = valueRange,
-            steps = steps,
         )
     }
 }

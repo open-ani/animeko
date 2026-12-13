@@ -25,6 +25,7 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TooltipScope
@@ -73,8 +74,11 @@ fun SteppedSlider(
         if (!dragging) displayedValue = value.coerceIn(valueRange)
     }
 
+    val steps = sliderStepsInRange(valueRange)
+    val state = remember(steps, valueRange) { SliderState(displayedValue, steps, valueRange) }
+    state.value = displayedValue
     Slider(
-        value = displayedValue,
+        state = state,
         onValueChange = {
             dragging = true
             val quantizedValue = quantizeSliderValue(it, valueRange)
@@ -85,10 +89,8 @@ fun SteppedSlider(
             dragging = false
             onValueChangeFinished(displayedValue)
         },
-        valueRange = valueRange,
-        steps = sliderStepsInRange(valueRange),
         interactionSource = interactionSource,
-        thumb = { sliderState ->
+        thumb = {
             Label(
                 label = {
                     SliderValueIndicator {
@@ -99,7 +101,6 @@ fun SteppedSlider(
             ) {
                 SliderDefaults.Thumb(
                     interactionSource = interactionSource,
-                    sliderState = sliderState,
                     colors = colors,
                 )
             }

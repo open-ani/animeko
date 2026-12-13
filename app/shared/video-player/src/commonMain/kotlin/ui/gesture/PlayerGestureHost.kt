@@ -88,6 +88,7 @@ import me.him188.ani.app.ui.foundation.ifNotNullThen
 import me.him188.ani.app.ui.foundation.ifThen
 import me.him188.ani.app.ui.foundation.input.LocalActiveInputSource
 import me.him188.ani.app.ui.foundation.input.asGesturePointerType
+import me.him188.ani.app.ui.foundation.input.onPointerMove
 import me.him188.ani.app.ui.foundation.input.trackActiveInputSource
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.video_player_release_to_cancel
@@ -774,7 +775,9 @@ fun PlayerGestureHost(
                 }
                 // 始终挂载, 再按本次事件过滤. 否则触摸后的第一次 Mouse Move 只会切换 family,
                 // 要等第二次 Move 才能显示控制器.
-                .onPointerEventMultiplatform(PointerEventType.Move) { event ->
+                // 只有鼠标真的移动才算: 控制器显隐会引起布局变化, 布局变化后 Compose 会补发一次位置不变的 Move,
+                // 把它也算进来的话, 鼠标停在画面上时控制器刚隐藏就会被重新显示.
+                .onPointerMove { event ->
                     if (event.changes.firstOrNull()?.type == PointerType.Mouse) {
                         controllerState.toggleFullVisible(true)
                         mouseMoveTasker.launch {

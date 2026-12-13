@@ -13,6 +13,7 @@ import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -50,12 +51,12 @@ class DanmakuLoaderTest {
             assertResultIds(listOf("cached"), awaitItem())
 
             remoteResults.emit(noMatchResults())
-            expectNoEvents()
+            assertResultIds(listOf("cached"), awaitItem())
         }
     }
 
     @Test
-    fun `remote matched result overrides local cache`() = runTest {
+    fun `ani result preserves cached dandanplay until its own update arrives`() = runTest {
         val localResults = MutableSharedFlow<List<DanmakuFetchResult>>()
         val remoteResults = MutableSharedFlow<List<DanmakuFetchResult>>()
         val loader = createLoader(localResults, remoteResults)
@@ -67,7 +68,10 @@ class DanmakuLoaderTest {
             assertResultIds(listOf("cached"), awaitItem())
 
             remoteResults.emit(listOf(remoteResult()))
-            assertResultIds(listOf("remote"), awaitItem())
+            assertResultIds(listOf("cached", "remote"), awaitItem())
+
+            remoteResults.emit(listOf(dandanplayResult("filtered")))
+            assertResultIds(listOf("filtered", "remote"), awaitItem())
         }
     }
 
@@ -89,6 +93,41 @@ class DanmakuLoaderTest {
     }
 
     @Test
+    fun `late local data cannot replace a successful empty pool`() = runTest {
+        val local = MutableSharedFlow<List<DanmakuFetchResult>>()
+        val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
+        val loader = createLoader(local, remote)
+
+        loader.fetchResultFlow.test {
+            assertEquals(emptyList(), awaitItem())
+            remote.emit(listOf(dandanplayResult()))
+            assertResultIds(emptyList(), awaitItem())
+            local.emit(listOf(cachedResult()))
+            remote.emit(listOf(remoteResult()))
+            assertResultIds(listOf("remote"), awaitItem())
+        }
+    }
+
+    @Test
+    fun `either remote provider can display before the other`() = runTest {
+        for (dandanplayFirst in listOf(true, false)) {
+            val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
+            val loader = createLoader(MutableSharedFlow(), remote)
+            val results = listOf(remoteResult(), dandanplayResult("pool")).let {
+                if (dandanplayFirst) it.reversed() else it
+            }
+
+            loader.fetchResultFlow.test {
+                assertEquals(emptyList(), awaitItem())
+                remote.emit(results.take(1))
+                assertEquals(results.take(1), awaitItem())
+                remote.emit(results.drop(1))
+                assertEquals(results, awaitItem())
+            }
+        }
+    }
+
+    @Test
     fun `manual override survives resubscription`() = runTest {
         val localResults = MutableSharedFlow<List<DanmakuFetchResult>>()
         val remoteResults = MutableSharedFlow<List<DanmakuFetchResult>>()
@@ -100,7 +139,7 @@ class DanmakuLoaderTest {
             remoteResults.emit(listOf(remoteResult()))
             assertResultIds(listOf("remote"), awaitItem())
 
-            loader.overrideResults(DanmakuProviderId.Animeko, listOf(overrideResult()))
+            loader.overrideResults(SUBJECT_ID, EPISODE_ID, DanmakuProviderId.Animeko, listOf(overrideResult()))
             assertResultIds(listOf("override"), awaitItem())
         }
 
@@ -121,7 +160,7 @@ class DanmakuLoaderTest {
         loader.fetchResultFlow.test {
             assertEquals(emptyList(), awaitItem())
 
-            loader.overrideResults(DanmakuProviderId.Animeko, listOf(overrideResult()))
+            loader.overrideResults(SUBJECT_ID, EPISODE_ID, DanmakuProviderId.Animeko, listOf(overrideResult()))
             assertResultIds(listOf("override"), awaitItem())
 
             requestFlow.value = createRequest(episodeId = OTHER_EPISODE_ID)
@@ -152,6 +191,26 @@ class DanmakuLoaderTest {
         }
     }
 
+    @Test
+    fun `unmatched new file clears the previous file result and retains Ani`() = runTest {
+        val remote = MutableSharedFlow<List<DanmakuFetchResult>>()
+        val loader = createLoader(MutableSharedFlow(), remote)
+        loader.fetchResultFlow.test {
+            awaitItem()
+            remote.emit(listOf(remoteResult()))
+            awaitResultIds(listOf("remote"))
+            remote.emit(listOf(DanmakuFetchResult(
+                DanmakuProviderId.Dandanplay,
+                DanmakuMatchInfo(DanmakuServiceId.Dandanplay, 1, DanmakuMatchMethod.Fuzzy("release A", "episode")),
+                listOf(danmakuInfo("file A", DanmakuServiceId.Dandanplay)),
+            )))
+            awaitResultIds(listOf("remote", "file A"))
+            remote.emit(listOf(DanmakuFetchResult.noMatch(DanmakuProviderId.Dandanplay, DanmakuServiceId.Dandanplay)))
+            awaitResultIds(listOf("remote"))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private fun TestScope.createLoader(
         localResults: Flow<List<DanmakuFetchResult>>,
         remoteResults: Flow<List<DanmakuFetchResult>>,
@@ -161,12 +220,11 @@ class DanmakuLoaderTest {
         return DanmakuLoaderImpl(
             requestFlow = requestFlow,
             flowScope = backgroundScope,
-            fetchFromLocal = { localResults },
-            fetchFromAllRemotes = {
-                onFetchRemote(it)
-                remoteResults
+            fetchUpdates = {
+                onFetchRemote(it.toFetchRequest())
+                merge(localResults, remoteResults)
             },
-            cacheDanmakuIfNeeded = { _, _, _ -> },
+            cacheManualResults = { _, _, _ -> },
         )
     }
 
@@ -216,6 +274,13 @@ class DanmakuLoaderTest {
             list = listOf(danmakuInfo("remote", DanmakuServiceId.Animeko)),
         )
     }
+
+    private fun dandanplayResult(vararg ids: String): DanmakuFetchResult = DanmakuFetchResult(
+        DanmakuProviderId.Dandanplay,
+        DanmakuMatchInfo(DanmakuServiceId.Dandanplay, ids.size, DanmakuMatchMethod.ExactId(SUBJECT_ID, EPISODE_ID)),
+        ids.map { danmakuInfo(it, DanmakuServiceId.Dandanplay) },
+        filteredDandanplayEpisodeId = 42,
+    )
 
     private fun overrideResult(): DanmakuFetchResult {
         return DanmakuFetchResult(

@@ -146,6 +146,8 @@ class DesktopUpdateE2e(
             .toList()
         check(legalFiles.size == 3) { "Need 3 files under a 'legal' directory to derive a new version, found ${legalFiles.size}" }
         val (modified, removed, renamed) = legalFiles
+        // macOS 的运行时里 legal 文本是只读的.
+        check(modified.setWritable(true))
         modified.appendText("\nupdate-e2e: modified\n")
         check(removed.delete())
         check(renamed.renameTo(renamed.resolveSibling(renamed.name + ".renamed")))

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -9,6 +9,8 @@
 
 package me.him188.ani.app.data.network.danmaku
 
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.http.HttpStatusCode
 import me.him188.ani.client.apis.DanmakuAniApi
 import me.him188.ani.client.models.AniDanmakuLocation
 import me.him188.ani.danmaku.api.DanmakuContent
@@ -38,8 +40,24 @@ class AniDanmakuProvider(
     override val mainServiceId: DanmakuServiceId get() = ID
 
     override suspend fun fetchAutomatic(request: DanmakuFetchRequest): List<DanmakuFetchResult> {
-        val list = danmakuApi {
-            getDanmaku(request.episodeId.toString()).body().danmakuList
+        val list = try {
+            danmakuApi { getAniDanmaku(request.episodeId.toLong()).body().items.map { it.toDanmakuInfo() } }
+        } catch (e: ClientRequestException) {
+            if (e.response.status != HttpStatusCode.NotFound) throw e
+            // 兼容没有 v2 弹幕接口的服务端.
+            danmakuApi {
+                getDanmaku(request.episodeId.toString()).body().danmakuList.map {
+                    DanmakuInfo(
+                        it.id, ID, it.senderId,
+                        DanmakuContent(
+                            it.danmakuInfo.playTime,
+                            it.danmakuInfo.color,
+                            it.danmakuInfo.text,
+                            it.danmakuInfo.location.toLocation(),
+                        ),
+                    )
+                }
+            }
         }
         logger.info { "$ID Fetched danmaku list: ${list.size}" }
         return listOf(
@@ -50,18 +68,7 @@ class AniDanmakuProvider(
                     count = list.size,
                     method = DanmakuMatchMethod.ExactId(request.subjectId, request.episodeId),
                 ),
-                list = list.map {
-                    DanmakuInfo(
-                        id = it.id,
-                        serviceId = DanmakuServiceId.Animeko, senderId = it.senderId,
-                        content = DanmakuContent(
-                            it.danmakuInfo.playTime,
-                            it.danmakuInfo.color,
-                            it.danmakuInfo.text,
-                            it.danmakuInfo.location.toLocation(),
-                        ),
-                    )
-                },
+                list = list,
             ),
         )
     }
@@ -74,7 +81,7 @@ object AniBangumiSeverBaseUrls {
     val list = listOf(CN, GLOBAL)
 }
 
-private fun AniDanmakuLocation.toLocation(): DanmakuLocation {
+internal fun AniDanmakuLocation.toLocation(): DanmakuLocation {
     return when (this) {
         AniDanmakuLocation.TOP -> DanmakuLocation.TOP
         AniDanmakuLocation.BOTTOM -> DanmakuLocation.BOTTOM

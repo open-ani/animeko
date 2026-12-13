@@ -18,8 +18,6 @@ import me.him188.ani.app.domain.mediasource.MediaListFilters.minimumLength
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.topic.contains
 import me.him188.ani.utils.platform.deleteAnyCharIn
-import me.him188.ani.utils.platform.deleteInfix
-import me.him188.ani.utils.platform.deletePrefix
 import me.him188.ani.utils.platform.replaceMatches
 import me.him188.ani.utils.platform.trimSB
 
@@ -109,7 +107,32 @@ object MediaListFilters {
     val charsToDeleteForSearch get() = charsToReplaceWithWhitespace // 放在这里, 这样你改 [charsToDelete] 时会注意到
 
     private val charsToReplaceWithWhitespace = """。、，·・[]～“”~—-!@#$%^&*()_+{}|\;':",.<>/?【】：「」！""".toCharCodeIntSet()
+
+    /**
+     * 只在切分搜索关键字 ([splitForSearch]) 时当作特殊字符的字符, 是 [charsToReplaceWithWhitespace] 中字符的全角或其他写法.
+     * 站点对它们的写法与条目名未必一致, 关键字里不能带.
+     *
+     * 匹配时则保留: 有的续作只比前作多一个 "？" ("辉夜大小姐想让我告白？"), 去掉后两季的名字无法区分.
+     */
+    private val charsToSplitForSearch = """？（）《》〈〉『』〜‧•･""".toCharCodeIntSet()
+
+    /**
+     * 成对的括号与引号. 它们只起分隔作用, 不会像 "K-ON" 里的连字符那样是短名字的一部分,
+     * 所以切分搜索关键字时不受 [minimumLength] 限制.
+     */
+    private val bracketChars = """[]【】「」『』《》〈〉()（）{}<>“”""".toCharCodeIntSet()
     private val whitespaceChars = " \t\u3000".toCharCodeIntSet()
+
+    /**
+     * 仅有标记作用的词, 见 [splitForSearch]. 长的在前: "新剧场版" "大电影" 整体是一个标记, 只认出其中的 "剧场版" "电影" 会留下半个词.
+     */
+    private val markerWords = listOf("剧场总集篇", "新剧场版", "剧场版", "总集篇", "大电影", "电影版", "电影", "OVA", "OAD")
+
+    /**
+     * [splitForSearch] 内部用来标出片段边界的字符, 在私有使用区, 不会出现在条目名里.
+     */
+    private const val SEGMENT_BOUNDARY = '\uE000'
+    private val whitespaceRunRegex = Regex("[ \t\u3000]+")
 
     private data class KeepWords(
         val originalWord: String,
@@ -127,12 +150,8 @@ object MediaListFilters {
     /**
      * 处理特殊字符.
      *
-     * 我们定义几类特殊字符(串):
+     * [keepWords] 中的词总是原样保留. 其余字符按以下规则处理:
      *
-     * 1. 无条件保留的特殊字符. [keepWords] 中的词总是会被保留.
-     * 2. 无条件删除的特殊字符. 例如 "电影", "剧场版" 等, 这些字符总是会被删除.
-     *
-     * 基于经过上面两类处理后的字符串, 我们会进一步处理:
      * 1. 条件删除 ([charsToDelete]) 和替换为空格 ([charsToReplaceWithWhitespace]).
      *   这些规则必须满足位置要求才会生效, 即只有当遇到了 [minimumLength] 个非特殊字符后,
      *   才会开始处理这类特殊字符.
@@ -141,42 +160,24 @@ object MediaListFilters {
      *
      * @param removeWhitespace 如果为 true, 则会删除所有空格（包括通过 replaceWithWhitespace 替换出来的空格）
      * @param replaceNumbers 如果为 true, 则会将中文数字替换成阿拉伯数字 (例如 “三” -> “3”)
-     * @param removeMarkers 如果为 true, 则会删除 "电影", "剧场版", "OVA" 等仅有标记作用的词. 注意, 不能在搜索到之后做匹配的时候使用. 详见 #1794
      */
     fun removeSpecials(
         string: String,
         removeWhitespace: Boolean,
         replaceNumbers: Boolean,
-        removeMarkers: Boolean = false,
     ): String {
         // 1. 将 keepWords 替换成掩码
-        var result = keepWords.fold(string) { acc, keepWord ->
-            acc.replace(keepWord.originalWord, keepWord.mask)
-        }
+        val masked = maskKeepWords(string)
 
-        // 2. 无条件删除 "电影", "剧场版", "OVA" 等
-        val sb = StringBuilder(result).apply {
-            if (removeMarkers) {
-                deletePrefix("电影")
-                deleteInfix("电影")
-                deletePrefix("剧场版")
-                deleteInfix("剧场版")
-                deletePrefix("OVA")
-                deleteInfix("OVA")
-                deleteInfix("OAD")
-                deleteInfix("总集篇")
-            }
-        }
-
-        // 3. 基于位置要求，处理特殊字符
+        // 2. 基于位置要求，处理特殊字符
         //   - 开头特殊字符可以直接删除 / 替换
         //   - 只有当我们“看到” >= minimumLength 个非特殊字符后，
         //     才会对后续出现的特殊字符应用 toDelete / replaceWithWhitespace
 
         // 通过扫描一遍的方式实现
-        val processed = applyConditionalRules(sb.toString())
+        val processed = applyConditionalRules(masked, forSearch = false)
 
-        // 4. 如果需要，把中文数字(以及定义的罗马数字)替换成阿拉伯数字
+        // 3. 如果需要，把中文数字(以及定义的罗马数字)替换成阿拉伯数字
         val afterNumberReplace = if (replaceNumbers) {
             StringBuilder(processed).replaceMatches(allNumbersRegex) { match ->
                 replaceNumberConditional(processed, match)
@@ -185,20 +186,79 @@ object MediaListFilters {
             processed
         }
 
-        // 5. 如果需要，删除所有空白字符 + 最后 trim
-        val sb2 = StringBuilder(afterNumberReplace)
+        // 4. 如果需要，删除所有空白字符 + 最后 trim
+        val sb = StringBuilder(afterNumberReplace)
         if (removeWhitespace) {
-            sb2.deleteAnyCharIn(whitespaceChars)
+            sb.deleteAnyCharIn(whitespaceChars)
         }
-        sb2.trimSB()
+        sb.trimSB()
 
-        // 6. 把 keepWords 的掩码还原回原词
-        result = sb2.toString()
-        result = keepWords.fold(result) { acc, keepWord ->
-            acc.replace(keepWord.mask, keepWord.originalWord)
+        // 5. 把 keepWords 的掩码还原回原词
+        return unmaskKeepWords(sb.toString())
+    }
+
+    /**
+     * 把条目名切成用于站点搜索的片段. 特殊字符和标记词是片段之间的边界, 片段内部只剩原名里用空格隔开的词, 词之间是单个空格.
+     *
+     * 特殊字符的规则与 [removeSpecials] 相同, 另外包括 [charsToSplitForSearch], 且括号 ([bracketChars]) 不受 [minimumLength] 限制.
+     *
+     * 区分这两种间隔, 是因为它们在站点上的可靠程度不同: 原名里的空格站点多半照抄, 标点则各写各的 (全角, 半角, 或干脆省略).
+     * 所以关键字可以跨空格 ("NEW GAME"), 不能跨标点 ("Fate/strange Fake" 不能搜 "Fate strange Fake").
+     *
+     * 标记词是 "剧场版" "OVA" 这类只说明载体的词 ([markerWords]). 它们在站点上的位置和写法都不固定
+     * ("剧场版 命运石之门" 与 "命运石之门 剧场版"), 不能留在关键字里. 把它们当作边界, 而不是删掉后把两边接起来:
+     * "机动警察剧场版2" 接起来是原名里没有的 "机动警察2". 只是恰好含有这几个字的词不算标记:
+     * "电影少女" 里的 "电影" 后面还连着字, "RELOAD" 里的 "OAD" 两边是字母.
+     *
+     * 只用于生成搜索关键字. 标记词是条目名的一部分, 匹配搜索结果时不能丢掉 (#1794), 那里用 [removeSpecials].
+     */
+    fun splitForSearch(string: String): List<String> {
+        val processed = applyConditionalRules(replaceMarkers(maskKeepWords(string)), forSearch = true)
+        return unmaskKeepWords(processed)
+            .split(SEGMENT_BOUNDARY)
+            .mapNotNull { segment ->
+                segment.trim().replace(whitespaceRunRegex, " ").ifEmpty { null }
+            }
+    }
+
+    private fun maskKeepWords(string: String): String = keepWords.fold(string) { acc, keepWord ->
+        acc.replace(keepWord.originalWord, keepWord.mask)
+    }
+
+    private fun unmaskKeepWords(string: String): String = keepWords.fold(string) { acc, keepWord ->
+        acc.replace(keepWord.mask, keepWord.originalWord)
+    }
+
+    /**
+     * 把独立成词的 [markerWords] 换成 [SEGMENT_BOUNDARY].
+     */
+    private fun replaceMarkers(string: String): String {
+        if (markerWords.none { it in string }) return string
+        return buildString(string.length) {
+            var index = 0
+            while (index < string.length) {
+                val marker = markerWords.firstOrNull { string.startsWith(it, index) && isMarkerAt(string, index, it) }
+                if (marker == null) {
+                    append(string[index])
+                    index++
+                } else {
+                    append(SEGMENT_BOUNDARY)
+                    index += marker.length
+                }
+            }
         }
+    }
 
-        return result
+    /**
+     * 位于 [index] 的 [marker] 是否独立成词, 而不是另一个词的一部分.
+     */
+    private fun isMarkerAt(string: String, index: Int, marker: String): Boolean {
+        val next = string.getOrNull(index + marker.length)
+        return when (marker) {
+            "电影" -> next?.isLetter() != true
+            "OVA", "OAD" -> string.getOrNull(index - 1)?.isAsciiLetter() != true && next?.isAsciiLetter() != true
+            else -> true
+        }
     }
 
     /**
@@ -221,8 +281,12 @@ object MediaListFilters {
      *  - 如果还是在“开头”，只要发现属于 toDelete 的字符，直接删；或属于 replaceWithWhitespace，直接替换成空格
      *  - 如果已累积达到 minimumLength 个非特殊字符，才对后续的特殊字符删除 / 替换
      *  - 如果非特殊字符不够，跳过“条件删除 / 替换”，直接保留字符
+     *
+     * @param forSearch 为 [splitForSearch] 处理: [charsToSplitForSearch] 也算要替换的字符, 替换成 [SEGMENT_BOUNDARY] 而不是空格,
+     * 括号 ([bracketChars]) 在非特殊字符不够时也替换.
      */
-    private fun applyConditionalRules(original: String): String {
+    private fun applyConditionalRules(original: String, forSearch: Boolean): String {
+        val replacement = if (forSearch) SEGMENT_BOUNDARY else ' '
         val sbResult = StringBuilder()
         var nonSpecialCount = 0
 
@@ -230,29 +294,27 @@ object MediaListFilters {
         var canProcess = false
 
         for (c in original) {
-            if (c.isSpecialChar()) {
+            if (forSearch && c == SEGMENT_BOUNDARY) {
+                // 标记词留下的边界不是名字里的字符, 不计入 minimumLength
+                sbResult.append(c)
+            } else if (c.isSpecialChar(forSearch)) {
                 val code = c.code
                 if (nonSpecialCount == 0) {
                     // 开头特殊字符“无条件”处理
                     if (charsToDelete.contains(code)) {
                         // 删除
                         // => skip
-                    } else if (charsToReplaceWithWhitespace.contains(code)) {
-                        // 替换为空格
-                        sbResult.append(' ')
                     } else {
-                        // 不在 toDelete / replaceWithWhitespace 的规则里，就直接保留
-                        sbResult.append(c)
+                        // 替换
+                        sbResult.append(replacement)
                     }
                 } else {
-                    if (canProcess) {
+                    if (canProcess || (forSearch && bracketChars.contains(code))) {
                         // 可以处理 => 判断是否要删除 / 替换
                         if (charsToDelete.contains(code)) {
                             // 跳过
-                        } else if (charsToReplaceWithWhitespace.contains(code)) {
-                            sbResult.append(' ')
                         } else {
-                            sbResult.append(c)
+                            sbResult.append(replacement)
                         }
                     } else {
                         // 还未达标 => 直接保留
@@ -320,9 +382,10 @@ object MediaListFilters {
         return numberMappings[match.value] ?: match.value
     }
 
-    private fun Char.isSpecialChar(): Boolean {
+    private fun Char.isSpecialChar(forSearch: Boolean): Boolean {
         val code = code
-        return charsToDelete.contains(code) || charsToReplaceWithWhitespace.contains(code)
+        return charsToDelete.contains(code) || charsToReplaceWithWhitespace.contains(code) ||
+                (forSearch && charsToSplitForSearch.contains(code))
     }
 }
 
@@ -332,6 +395,8 @@ private fun String.toCharCodeIntSet(): IntSet {
         chars.forEach { add(it.code) }
     }
 }
+
+private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 
 private fun String.isLetterOrDigit(index: Int): Boolean {
     return getOrNull(index)?.isLetterOrDigit() == true

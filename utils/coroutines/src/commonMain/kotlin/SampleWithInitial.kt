@@ -107,7 +107,7 @@ fun <T> Flow<T>.sampleWithInitialUnless(periodMillis: Long, shouldEmitImmediatel
     }
 }
 
-internal fun <R> scopedFlow(@BuilderInference block: suspend CoroutineScope.(FlowCollector<R>) -> Unit): Flow<R> =
+internal fun <R> scopedFlow(block: suspend CoroutineScope.(FlowCollector<R>) -> Unit): Flow<R> =
     flow {
         coroutineScope {
             block(this@flow)

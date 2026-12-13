@@ -141,9 +141,9 @@ removes an already resolved URL; inspect `resolveStatus`, `probeStatus`, and the
 ./tools/datasource-test-mcp/build/install/datasource-test-mcp/bin/datasource-test-mcp
 ```
 
-WebView/CEF tools must run on a JetBrains Runtime that includes JCEF (prefer JBR 21); a plain OpenJDK can
-still start the server but cannot resolve WebVideo pages. The start scripts prefer a JBR bundled under `jbr/`
-in the distribution over `JAVA_HOME`.
+The server needs Java 25. WebView/CEF tools must run on a JetBrains Runtime 25 that includes JCEF; a plain
+OpenJDK 25 can still start the server but cannot resolve WebVideo pages. The start scripts prefer a JBR bundled
+under `jbr/` in the distribution over `JAVA_HOME`.
 
 Defaults to `http://127.0.0.1:8264/mcp`; override with `--host <host>` / `--port <port>`.
 

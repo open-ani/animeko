@@ -56,6 +56,11 @@ data class PlayerStatsSnapshot(
     val droppedAudioBuffers: Long?,
 )
 
+/**
+ * 在组合期间每秒采集一次 [player] 的播放信息, 离开组合即停止.
+ *
+ * 采集有开销 (桌面端每次同步读取十余个 mpv 属性), 只在信息面板可见时组合.
+ */
 @Composable
 expect fun rememberPlayerStatsState(player: MediampPlayer): State<PlayerStatsSnapshot?>
 

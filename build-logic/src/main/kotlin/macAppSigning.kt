@@ -12,6 +12,9 @@ import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.stream.Collectors
 import kotlin.io.path.isExecutable
 
 /**
@@ -32,14 +35,52 @@ import kotlin.io.path.isExecutable
  */
 fun AbstractJPackageTask.signMacAppBundleAdHoc() {
     if (getOs() != Os.MacOS) return
-    val app = destinationDir.get().asFile.walk().maxDepth(1)
-        .find { it.isDirectory && it.name.endsWith(".app") }
-        ?: throw GradleException("Cannot find .app bundle in ${destinationDir.get().asFile}")
+    val app = findMacAppBundle()
     repeat(2) { signAppBundleAdHocOnce(app, launcher = app.resolve("Contents/MacOS/${packageName.get()}")) }
     // 与安装脚本的校验相同.
     codesign("--verify", "--deep", "--strict", app)
     logger.lifecycle("Ad-hoc signed $app")
 }
+
+/**
+ * 把 macOS 的 `.app` 里的符号链接换成所指文件的副本.
+ *
+ * jlink 把运行时 `legal` 目录下各模块内容相同的许可文件做成指向 `java.base` 的符号链接, jpackage 复制运行时镜像时
+ * 保留它们. zip 发布包不保存符号链接, 存进去的是所指文件的内容, 签名的封印却把它们记作符号链接, 解压出来的 `.app`
+ * 因此通不过 `codesign --verify`. 换成普通文件后封印记录的是文件内容, 与 zip 里的一致.
+ *
+ * 必须在 [signMacAppBundleAdHoc] 之前运行. 非 macOS 时什么都不做.
+ */
+fun AbstractJPackageTask.replaceMacAppSymbolicLinksWithCopies() {
+    if (getOs() != Os.MacOS) return
+    val app = findMacAppBundle()
+    val count = replaceSymbolicLinksWithCopies(app.toPath())
+    logger.lifecycle("Replaced $count symbolic links in $app with copies of their targets.")
+}
+
+/**
+ * 把 [root] 下的每个符号链接换成所指文件的副本, 返回换掉的数量. 链接指向的不是普通文件时抛出 [GradleException].
+ */
+internal fun replaceSymbolicLinksWithCopies(root: Path): Int {
+    // Files.walk 不跟随符号链接, 指向目录的链接也作为链接本身列出.
+    val links = Files.walk(root).use { paths ->
+        paths.filter { Files.isSymbolicLink(it) }.collect(Collectors.toList())
+    }
+    for (link in links) {
+        val target = link.toRealPath()
+        if (!Files.isRegularFile(target)) {
+            throw GradleException("Symbolic link $link points to $target, which is not a regular file")
+        }
+        Files.delete(link)
+        Files.copy(target, link, StandardCopyOption.COPY_ATTRIBUTES)
+    }
+    return links.size
+}
+
+private fun AbstractJPackageTask.findMacAppBundle(): File =
+    destinationDir.get().asFile.walk().maxDepth(1)
+        .find { it.isDirectory && it.name.endsWith(".app") }
+        ?: throw GradleException("Cannot find .app bundle in ${destinationDir.get().asFile}")
 
 private fun signAppBundleAdHocOnce(app: File, launcher: File) {
     val codeFiles = app.walk()

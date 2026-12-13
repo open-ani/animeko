@@ -291,6 +291,12 @@ class JsonApiMediaSource(
 
     override val supportsBrowsing: Boolean get() = true
 
+    override fun defaultSearchKeyword(subjectName: String): String = MediaSourceEngineHelpers.getSearchKeyword(
+        subjectName,
+        searchConfig.autoMatch.searchRemoveSpecial,
+        searchConfig.autoMatch.searchUseOnlyFirstWord,
+    )
+
     override suspend fun searchSubjects(keyword: String): List<BrowseSubject> =
         searchSubjectsOnline(keyword).map { BrowseSubject(name = it.name, url = it.url) }
 
@@ -455,10 +461,7 @@ class JsonApiMediaSource(
         filterContext: MediaListFilterContext,
     ): List<DefaultMedia> {
         val autoMatch = searchConfig.autoMatch
-        val keyword = MediaSourceEngineHelpers.getSearchKeyword(
-            subjectName, autoMatch.searchRemoveSpecial, autoMatch.searchUseOnlyFirstWord,
-        )
-        val subjects = searchSubjectsOnline(keyword)
+        val subjects = searchSubjectsOnline(defaultSearchKeyword(subjectName))
             .let { if (autoMatch.preferShorterName) it.sortedBy { s -> s.name.length } else it }
             .mapNotNull { subject -> subject.withMatchingName(filterContext) }
         return buildList {
