@@ -8,6 +8,7 @@
 
 package me.him188.ani.app.videoplayer.player
 
+import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import kotlin.coroutines.CoroutineContext
@@ -23,11 +24,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
+import me.him188.ani.app.videoplayer.subtitle.SubtitleCue
 import me.him188.ani.app.videoplayer.subtitle.SubtitleCueTimeline
+import me.him188.ani.app.videoplayer.subtitle.SubtitleSampleSource
 import me.him188.ani.app.videoplayer.subtitle.parseSubtitleCues
 import me.him188.ani.utils.coroutines.IO_
 import me.him188.ani.utils.ktor.createDefaultHttpClient
@@ -68,12 +72,15 @@ import platform.Foundation.preferredLanguages
 class AniAVKitMediampPlayer(
     private val delegate: AVKitMediampPlayer,
     parentCoroutineContext: CoroutineContext,
-) : MediampPlayer by delegate {
+) : MediampPlayer by delegate, SubtitleSampleSource {
     override val impl: AVPlayer get() = delegate.impl
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob(parentCoroutineContext[Job]))
     private val subtitles = IosSubtitleTracks(scope, impl) { currentPositionMillis.value }
     val subtitleText get() = subtitles.text
     val subtitleDelayMillis = MutableStateFlow(0L)
+
+    override suspend fun sampleSubtitle(track: SubtitleTrack): List<String> =
+        withContext(Dispatchers.Main) { subtitles.sample(track) }
 
     override val features = buildPlayerFeatures {
         delegate.features[Buffering]?.let { add(Buffering, it) }
@@ -154,12 +161,12 @@ internal class IosSubtitleTracks(
         val native = group?.options.orEmpty().filterIsInstance<AVMediaSelectionOption>().mapIndexed { index, option ->
             val id = "native:$index"
             nativeOptions[id] = option
-            SubtitleTrack(id, id, null, listOf(TrackLabel(null, option.displayName)))
+            SubtitleTrack(id, id, option.extendedLanguageTag, listOf(TrackLabel(null, option.displayName)))
         }
         val external = subtitles.mapIndexed { index, subtitle ->
             val id = "file:$index"
             files[id] = subtitle
-            SubtitleTrack(id, id, null, listOf(TrackLabel(null, subtitle.label?.takeIf { it.isNotBlank() }
+            SubtitleTrack(id, id, subtitle.language, listOf(TrackLabel(null, subtitle.label?.takeIf { it.isNotBlank() }
                 ?: subtitle.language ?: "${index + 1}")))
         }
         candidates.value = native + external
@@ -191,21 +198,13 @@ internal class IosSubtitleTracks(
         val expectedGeneration = generation
         loadJob = scope.launch {
             try {
-                val live = file.uri.startsWith("http://127.0.0.1:") && file.uri.endsWith(".live.srt")
                 createDefaultHttpClient().use { client ->
                     do {
-                        val (parsed, complete) = withContext(Dispatchers.IO_) {
-                            if (file.uri.startsWith("file:")) {
-                                val path = checkNotNull(NSURL.URLWithString(file.uri)?.path)
-                                SubtitleCueTimeline(parseSubtitleCues(SystemFileSystem.source(Path(path)).buffered().use { it.readString() })) to true
-                            } else {
-                                val response = client.get(file.uri)
-                                SubtitleCueTimeline(parseSubtitleCues(response.bodyAsText())) to (!live || response.headers["X-Ani-Complete"] == "1")
-                            }
-                        }
+                        val (parsed, complete) = readCues(client, file.uri)
                         if (generation != expectedGeneration || selected.value?.id != track.id) break
-                        cues.value = parsed
-                        text.value = parsed.textAt(position())
+                        val timeline = SubtitleCueTimeline(parsed)
+                        cues.value = timeline
+                        text.value = timeline.textAt(position())
                         if (complete) break
                         delay(1000)
                     } while (true)
@@ -217,6 +216,36 @@ internal class IosSubtitleTracks(
             }
         }
         return true
+    }
+
+    suspend fun sample(track: SubtitleTrack): List<String> {
+        val file = files[track.id] ?: return emptyList()
+        val expectedGeneration = generation
+        return try {
+            withTimeoutOrNull(4_000) {
+                createDefaultHttpClient().use { client ->
+                    val lines = readCues(client, file.uri).first
+                    if (generation != expectedGeneration) return@withTimeoutOrNull emptyList()
+                    lines.asSequence().map(SubtitleCue::text).distinct().take(16).toList()
+                }
+            }.orEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn(failure) { "Failed to sample video subtitle" }
+            emptyList()
+        }
+    }
+
+    private suspend fun readCues(client: HttpClient, uri: String): Pair<List<SubtitleCue>, Boolean> = withContext(Dispatchers.IO_) {
+        if (uri.startsWith("file:")) {
+            val path = checkNotNull(NSURL.URLWithString(uri)?.path)
+            val content = SystemFileSystem.source(Path(path)).buffered().use { it.readString() }
+            return@withContext parseSubtitleCues(content) to true
+        }
+        val response = client.get(uri)
+        val live = uri.startsWith("http://127.0.0.1:") && uri.endsWith(".live.srt")
+        parseSubtitleCues(response.bodyAsText()) to (!live || response.headers["X-Ani-Complete"] == "1")
     }
 
     private companion object {

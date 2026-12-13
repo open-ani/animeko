@@ -34,6 +34,7 @@ import org.openani.mediamp.source.MediaData
 class RememberSubtitlePreferenceExtension(
     private val context: PlayerExtensionContext,
     koin: Koin,
+    private val fallbackSelector: (suspend (List<SubtitleTrack>, SubtitleTrack?) -> SubtitleTrack?)? = null,
     private val subtitleTracksProvider: (MediampPlayer) -> TrackGroup<SubtitleTrack>? = { it.subtitleTracks },
 ) : PlayerExtension("RememberSubtitlePreference") {
     private val episodePreferencesRepository: EpisodePreferencesRepository by koin.inject()
@@ -90,9 +91,18 @@ class RememberSubtitlePreferenceExtension(
 
                 val pref = episodePreferencesRepository.mediaPreferenceFlow(context.subjectId).first()
 
+                val fallback = if (!pref.subtitleDisabled && !hasSavedSubtitle(pref) &&
+                    stateMutex.withLock { session?.fallbackApplied == false }
+                ) {
+                    if (fallbackSelector != null) fallbackSelector.invoke(candidates, subtitleTracks.selected.value)
+                    else candidates.firstOrNull { it.isSimplifiedChinese() }
+                } else {
+                    null
+                }
+
                 val action: PendingSelection? = stateMutex.withLock {
                     val current = session
-                    if (current == null || current.data !== data || current.userOverrode) {
+                    if (current == null || current.data !== data || context.player.mediaData.value !== data || current.userOverrode) {
                         return@withLock null
                     }
                     when {
@@ -128,7 +138,7 @@ class RememberSubtitlePreferenceExtension(
                             if (current.fallbackApplied) {
                                 null
                             } else {
-                                val target = candidates.firstOrNull { it.isSimplifiedChinese() }
+                                val target = fallback
                                 if (target != null) {
                                     current.fallbackApplied = true
                                     if (subtitleTracks.selected.value?.id != target.id) {

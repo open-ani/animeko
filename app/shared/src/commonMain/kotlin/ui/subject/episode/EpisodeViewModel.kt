@@ -115,6 +115,7 @@ import me.him188.ani.app.domain.foundation.ScopedHttpClientUserAgent
 import me.him188.ani.app.domain.foundation.get
 import me.him188.ani.app.domain.media.DroppedFileMedia
 import me.him188.ani.app.domain.media.cache.EpisodeCacheStatus
+import me.him188.ani.app.domain.media.detectChineseSubtitleScript
 import me.him188.ani.app.domain.media.download.MediaDownloadManager
 import me.him188.ani.app.domain.media.fetch.MediaSourceManager
 import me.him188.ani.app.domain.media.fetch.MediaSourceResultsFilterer
@@ -130,6 +131,7 @@ import me.him188.ani.app.domain.player.extension.AnalyticsExtension
 import me.him188.ani.app.domain.player.extension.AutoSelectExtension
 import me.him188.ani.app.domain.player.extension.CacheOnBtPlayExtension
 import me.him188.ani.app.domain.player.extension.EpisodeExitAnalyticsExtension
+import me.him188.ani.app.domain.player.extension.EpisodePlayerExtensionFactory
 import me.him188.ani.app.domain.player.extension.MarkAsWatchedExtension
 import me.him188.ani.app.domain.player.extension.MediaFetchAnalyticsExtension
 import me.him188.ani.app.domain.player.extension.ObserveWebMediaSourcePreferenceExtension
@@ -425,6 +427,14 @@ open class EpisodeViewModel(
         )
     }
 
+    private val externalSubtitleBinding = MutableStateFlow<ExternalSubtitleBinding?>(null)
+    val externalSubtitles = ExternalSubtitleController(
+        player, backgroundScope,
+        FileExternalSubtitleMemory(context.files.dataDir.resolve("external-subtitles")),
+        externalSubtitleBinding,
+        detectScript = ::detectChineseSubtitleScript,
+    )
+
     @OptIn(UnsafeEpisodeSessionApi::class)
     protected val fetchPlayState = EpisodeFetchSelectPlayState(
         subjectId, initialEpisodeId, player, backgroundScope,
@@ -449,7 +459,16 @@ open class EpisodeViewModel(
             SwitchMediaOnPlayerErrorExtension,
             AutoSelectExtension,
             SaveMediaPreferenceExtension,
-            RememberSubtitlePreferenceExtension,
+            EpisodePlayerExtensionFactory { extensionContext, extensionKoin ->
+                RememberSubtitlePreferenceExtension(
+                    extensionContext, extensionKoin,
+                    subtitleTracksProvider = { externalSubtitles.tracks },
+                    fallbackSelector = { candidates, selected ->
+                        val preferences = settingsRepository.defaultMediaPreference.flow.first().fallbackSubtitleLanguageIds
+                        externalSubtitles.findPreferredTrack(candidates, preferences.orEmpty(), selected)
+                    },
+                )
+            },
             ObserveWebMediaSourcePreferenceExtension,
         ),
         koin,
@@ -469,15 +488,16 @@ open class EpisodeViewModel(
 
     val mediaResolver: MediaResolver get() = fetchPlayState.playerSession.mediaResolver
 
-    val externalSubtitles = ExternalSubtitleController(
-        player, backgroundScope,
-        FileExternalSubtitleMemory(context.files.dataDir.resolve("external-subtitles")),
-        fetchPlayState.playerSession.loadedVideo.map { video ->
-            video?.let {
-                ExternalSubtitleBinding(it.data, Json.encodeToString(listOf(it.episodeId.toString(), it.sourceId, it.mediaId)))
+    init {
+        backgroundScope.launch {
+            fetchPlayState.playerSession.loadedVideo.collect { video ->
+                externalSubtitleBinding.value = video?.let {
+                    ExternalSubtitleBinding(it.data, Json.encodeToString(listOf(it.episodeId.toString(), it.sourceId, it.mediaId)))
+                }
             }
-        },
-    )
+        }
+    }
+
     val openSubtitlesSettings = settingsRepository.openSubtitlesSettings.flow
 
     suspend fun searchOpenSubtitles(query: String, episode: Int?, season: Int?, page: Int): OpenSubtitlePage =

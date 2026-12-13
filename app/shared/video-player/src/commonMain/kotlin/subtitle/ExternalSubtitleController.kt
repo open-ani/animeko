@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.openani.mediamp.InternalForInheritanceMediampApi
 import org.openani.mediamp.InternalMediampApi
+import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.features.subtitleTracks
 import org.openani.mediamp.metadata.SubtitleTrack
@@ -50,6 +51,8 @@ class ExternalSubtitleController(
     private val memory: ExternalSubtitleMemory? = null,
     binding: Flow<ExternalSubtitleBinding?> = flowOf(null),
     private val parseDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    preferredLanguages: Flow<List<String>> = flowOf(emptyList()),
+    private val detectScript: suspend (List<String>) -> String? = { null },
 ) {
     private val mainScope = CoroutineScope(scope.coroutineContext + player.mainDispatcher)
     private val nativeTracks = player.subtitleTracks
@@ -64,7 +67,33 @@ class ExternalSubtitleController(
     private var offsetTrackId: String? = nativeTracks?.selected?.value?.id
     private var memoryKey: String? = null
     private var memoryMedia: MediaData? = null
-    private var selectionRevision = 0L
+    private var selectionChanged = false
+    private val manualSelectionMedia = MutableStateFlow<MediaData?>(null)
+
+    suspend fun findPreferredTrack(
+        candidates: List<SubtitleTrack>,
+        preferences: List<String>,
+        current: SubtitleTrack?,
+    ): SubtitleTrack? {
+        if (preferences.isEmpty() || selected.value != null) return null
+        val detected = mutableMapOf<String, String>()
+        val knownLanguages = candidates.mapNotNull { it.preferredLanguageId() }.toSet()
+        val script = preferences.takeWhile { it !in knownLanguages }.firstOrNull { it == "CHS" || it == "CHT" }
+        val sampler = player as? SubtitleSampleSource
+        if (sampler != null && script != null) {
+            val unknown = candidates.filter {
+                val language = it.preferredLanguageId()
+                language == null || language == UNSPECIFIED_CHINESE_SUBTITLE
+            }.sortedBy { it != current }
+            for (track in unknown.take(3)) {
+                val sample = sampler.sampleSubtitle(track)
+                val language = detectScript(sample) ?: continue
+                detected[track.id] = language
+                if (language == script) break
+            }
+        }
+        return choosePreferredSubtitle(candidates, preferences, current, detected)
+    }
 
     private fun selectOffset(trackId: String?) {
         offsetTrackId?.let { trackOffsets[it] = offsetMillis.value.coerceIn(-600_000, 600_000) }
@@ -110,13 +139,16 @@ class ExternalSubtitleController(
     init {
         scope.launch(player.mainDispatcher) {
             var previous: MediaData? = null
-            combine(player.mediaData, binding) { current, bound ->
+            val mediaBinding = combine(player.mediaData, binding) { current, bound ->
                 current to bound?.takeIf { it.media === current }?.key
-            }.collectLatest { (current, key) ->
+            }.distinctUntilChanged { previous, next -> previous.first === next.first && previous.second == next.second }
+            mediaBinding.collectLatest { (current, key) ->
                 if (previous !== current) {
                     previous = current
                     memoryKey = null
                     memoryMedia = null
+                    selectionChanged = false
+                    if (manualSelectionMedia.value !== current) manualSelectionMedia.value = null
                     imported.value = emptyList()
                     clearSelection()
                     trackOffsets.clear()
@@ -124,36 +156,39 @@ class ExternalSubtitleController(
                     offsetMillis.value = 0
                 }
                 if (current == null || key == null || memoryKey == key || memory == null) return@collectLatest
-                memoryKey = key
-                memoryMedia = current
-                if (imported.value.isNotEmpty()) {
-                    rememberSelection()
-                    return@collectLatest
-                }
-                val revision = selectionRevision
+                // Keep the record read-only until restored tracks and any new imports can be saved together.
                 val saved = try {
                     memory.load(key)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     null
-                } ?: return@collectLatest
-                val restored = withContext(parseDispatcher) {
+                }
+                val restored = if (saved == null) emptyList() else withContext(parseDispatcher) {
                     saved.files.mapNotNull { file ->
                         val cues = runCatching { parseExternalSubtitle(file.bytes) }.getOrNull().orEmpty()
                         if (cues.isEmpty()) null else file to cues
                     }
                 }
-                if (player.mediaData.value !== current || revision != selectionRevision) return@collectLatest
-                imported.value = restored.map { (file, cues) ->
+                if (player.mediaData.value !== current) return@collectLatest
+                val currentImports = imported.value
+                val importedNames = currentImports.mapTo(mutableSetOf()) { it.name }
+                val restoredTracks = restored.filterNot { (file, _) -> file.name in importedNames }.map { (file, cues) ->
                     createSubtitle(file.name, file.bytes, cues, current).also {
                         trackOffsets[it.track.id] = file.offsetMillis.coerceIn(-600_000, 600_000)
                     }
                 }
-                imported.value.find { it.name == saved.selectedName }?.let {
-                    nativeTracks?.select(null)
-                    selectOffset(it.track.id)
-                    _selected.value = it
+                imported.value = restoredTracks + currentImports
+                memoryKey = key
+                memoryMedia = current
+                if (!selectionChanged) {
+                    restoredTracks.find { it.name == saved?.selectedName }?.let {
+                        nativeTracks?.select(null)
+                        selectOffset(it.track.id)
+                        _selected.value = it
+                    }
+                } else {
+                    rememberSelection()
                 }
             }
         }
@@ -171,6 +206,23 @@ class ExternalSubtitleController(
                     }
                     if (offsetTrackId != it.id) selectOffset(it.id)
                 }
+            }
+        }
+        val group = nativeTracks
+        if (group != null) {
+            val autoSelectMedia = combine(player.mediaData, player.state, manualSelectionMedia, selected) { media, state, manual, external ->
+                media?.takeIf { it !== manual && external == null && state.mediaStatus == MediaStatus.Ready }
+            }.distinctUntilChanged()
+            mainScope.launch {
+                combine(autoSelectMedia, nativeCandidates, preferredLanguages.distinctUntilChanged(), ::Triple)
+                    .collectLatest { (media, candidates, preferences) ->
+                        if (media == null || candidates.isEmpty() || preferences.isEmpty()) return@collectLatest
+                        val choice = findPreferredTrack(candidates, preferences, group.selected.value)
+                        if (player.mediaData.value !== media || manualSelectionMedia.value === media || selected.value != null) {
+                            return@collectLatest
+                        }
+                        if (choice != null && choice != group.selected.value) group.select(choice)
+                    }
             }
         }
     }
@@ -209,11 +261,16 @@ class ExternalSubtitleController(
 
     fun setOffsetMillis(value: Long) {
         offsetMillis.value = value.coerceIn(-600_000, 600_000)
-        rememberSelection()
+        saveSelection()
     }
 
     private fun rememberSelection() {
-        selectionRevision++
+        manualSelectionMedia.value = player.mediaData.value
+        selectionChanged = true
+        saveSelection()
+    }
+
+    private fun saveSelection() {
         val store = memory ?: return
         val key = memoryKey ?: return
         val current = player.mediaData.value ?: return

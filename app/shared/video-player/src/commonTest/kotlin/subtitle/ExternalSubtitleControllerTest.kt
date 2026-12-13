@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -29,6 +30,82 @@ import org.openani.mediamp.source.UriMediaData
 import org.openani.mediamp.test.TestMediampPlayer
 
 class ExternalSubtitleControllerTest {
+    @Test
+    fun `samples unnamed tracks and honors manual subtitle off`() = runTest {
+        val traditional = SubtitleTrack("1", "1", null, emptyList())
+        val simplified = SubtitleTrack("2", "2", "und", emptyList())
+        val group = object : TrackGroup<SubtitleTrack> {
+            override val candidates = MutableStateFlow(listOf(traditional, simplified))
+            override val selected = MutableStateFlow<SubtitleTrack?>(traditional)
+            override fun select(track: SubtitleTrack?): Boolean {
+                selected.value = track
+                return true
+            }
+        }
+        val delegate = TestMediampPlayer(backgroundScope.coroutineContext)
+        val samples = mutableListOf<SubtitleTrack>()
+        val player = object : MediampPlayer by delegate, SubtitleSampleSource {
+            override val features = buildPlayerFeatures {
+                add(MediaMetadata, object : MediaMetadata {
+                    override val subtitleTracks = group
+                    override val audioTracks = null
+                    override val chapters = null
+                })
+            }
+
+            override suspend fun sampleSubtitle(track: SubtitleTrack): List<String> {
+                samples += track
+                return listOf(if (track == traditional) "請問這個地方還有什麼問題" else "请问这个地方还有什么问题")
+            }
+        }
+        val preferences = MutableStateFlow(listOf("CHS", "CHT"))
+        val controller = ExternalSubtitleController(
+            player, backgroundScope,
+            preferredLanguages = preferences,
+            detectScript = { if (it.single().startsWith("請")) "CHT" else "CHS" },
+        )
+        player.setMediaData(UriMediaData("https://test/video.mkv"))
+        runCurrent()
+        assertEquals(listOf(traditional, simplified), samples)
+        assertEquals(simplified, controller.tracks.selected.value)
+        assertTrue(controller.tracks.select(null))
+        preferences.value = listOf("CHT", "CHS")
+        runCurrent()
+        assertNull(controller.tracks.selected.value)
+        assertEquals(2, samples.size)
+        player.close()
+    }
+
+    @Test
+    fun `import during restore keeps both subtitle files and the latest selection`() = runTest {
+        val bytes = caption.encodeToByteArray()
+        val stored = CompletableDeferred<RememberedSubtitles>()
+        var lastSave: RememberedSubtitles? = null
+        val memory = object : ExternalSubtitleMemory {
+            override suspend fun load(key: String) = stored.await()
+            override suspend fun save(key: String, subtitles: RememberedSubtitles) {
+                lastSave = subtitles
+            }
+        }
+        val player = TestMediampPlayer(backgroundScope.coroutineContext)
+        val binding = MutableStateFlow<ExternalSubtitleBinding?>(null)
+        val controller = ExternalSubtitleController(player, backgroundScope, memory, binding, StandardTestDispatcher(testScheduler))
+        val media = UriMediaData("https://test/video.mp4")
+        player.setMediaData(media)
+        binding.value = ExternalSubtitleBinding(media, "video")
+        runCurrent()
+
+        assertTrue(controller.select("new.srt", bytes, media))
+        stored.complete(RememberedSubtitles(listOf(RememberedSubtitle("saved.srt", bytes, 100)), "saved.srt"))
+        runCurrent()
+
+        assertEquals(2, controller.tracks.candidates.first().size)
+        assertEquals("new.srt", controller.selected.value?.name)
+        assertEquals(setOf("saved.srt", "new.srt"), lastSave?.files?.map { it.name }?.toSet())
+        assertEquals("new.srt", lastSave?.selectedName)
+        player.close()
+    }
+
     @Test
     fun `saved subtitles are restored for the same video and remain off when disabled`() = runTest {
         val records = mutableMapOf<String, RememberedSubtitles>()
