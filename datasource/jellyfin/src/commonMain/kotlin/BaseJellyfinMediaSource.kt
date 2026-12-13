@@ -18,6 +18,8 @@ import io.ktor.client.request.request
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLBuilder
+import io.ktor.http.appendPathSegments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.serialization.Serializable
@@ -58,7 +60,18 @@ private const val PROVIDER_ID_BANGUMI_SUBJECT = "BangumiSubject"
 abstract class BaseJellyfinMediaSource(
     private val client: ScopedHttpClient,
 ) : HttpMediaSource() {
+    companion object {
+        const val PLAY_MODE_DOWNLOAD = "download"
+        const val PLAY_MODE_STREAM = "stream"
+        const val DEFAULT_TRANSCODE_BITRATE_MBPS = 20
+        private const val BITS_PER_MBPS = 1_000_000L
+    }
+
     abstract val baseUrl: String
+    protected abstract val apiKeyQueryParameterName: String
+    protected open val playMode: String get() = PLAY_MODE_DOWNLOAD
+    protected open val transcode: Boolean get() = false
+    protected open val transcodeBitrateMbps: Int get() = DEFAULT_TRANSCODE_BITRATE_MBPS
 
     protected data class Authorization(
         val userId: String,
@@ -75,7 +88,7 @@ abstract class BaseJellyfinMediaSource(
     protected open val searchUsingBaseTitle: Boolean = false
 
     protected open fun getDownloadLocation(itemId: String, accessToken: String): ResourceLocation =
-        ResourceLocation.HttpStreamingFile(getDownloadUri(itemId, accessToken))
+        ResourceLocation.HttpStreamingFile(getMediaUri(itemId, accessToken))
 
     /**
      * Invalidates [authorization] after the server rejects it.
@@ -485,7 +498,7 @@ abstract class BaseJellyfinMediaSource(
                     subtitleKind = SubtitleKind.EXTERNAL_PROVIDED,
                 ),
                 extraFiles = MediaExtraFiles(
-                    subtitles = getSubtitles(Id, MediaStreams),
+                    subtitles = getSubtitles(Id, Id, MediaStreams, accessToken),
                 ),
                 episodeRange = episodeRange,
                 location = MediaSourceLocation.Lan,
@@ -499,27 +512,77 @@ abstract class BaseJellyfinMediaSource(
         )
     }
 
-    protected abstract fun getDownloadUri(itemId: String, accessToken: String): String
+    protected fun getMediaUri(itemId: String, accessToken: String, mediaSourceId: String = itemId): String =
+        URLBuilder(baseUrl).apply {
+            when (playMode) {
+                PLAY_MODE_DOWNLOAD -> appendPathSegments("Items", itemId, "Download", encodeSlash = true)
+                PLAY_MODE_STREAM -> {
+                    if (transcode) {
+                        appendPathSegments("Videos", itemId, "master.m3u8", encodeSlash = true)
+                        val bitrateBps = transcodeBitrateMbps.coerceAtLeast(1) * BITS_PER_MBPS
+                        parameters.append("MediaSourceId", mediaSourceId)
+                        parameters.append("VideoCodec", "h264")
+                        parameters.append("AudioCodec", "aac")
+                        parameters.append("VideoBitrate", bitrateBps.toString())
+                        parameters.append("MaxStreamingBitrate", bitrateBps.toString())
+                    } else {
+                        appendPathSegments("Videos", itemId, "stream", encodeSlash = true)
+                        parameters.append("static", "true")
+                        parameters.append("MediaSourceId", mediaSourceId)
+                    }
+                }
+                else -> error("Unknown Jellyfin play mode: $playMode")
+            }
+            parameters.append(apiKeyQueryParameterName, accessToken)
+        }.buildString()
 
-    private fun getSubtitles(itemId: String, mediaStreams: List<MediaStream>): List<Subtitle> {
+    internal fun getSubtitles(
+        itemId: String,
+        mediaSourceId: String,
+        mediaStreams: List<MediaStream>,
+        accessToken: String,
+    ): List<Subtitle> {
         return mediaStreams
-            .filter { it.Type == "Subtitle" && it.IsTextSubtitleStream && it.IsExternal && it.Codec != null }
+            .filter { it.Type == "Subtitle" && it.IsTextSubtitleStream && it.IsExternal && it.Index >= 0 }
             .map { stream ->
+                val rawCodec = stream.Codec.orEmpty().lowercase()
+                val (requestFormat, mimeType) = when (rawCodec) {
+                    "ass", "ssa" -> rawCodec to "text/x-ssa"
+                    "", "srt", "subrip" -> rawCodec to "application/x-subrip"
+                    // 将 vtt/webvtt 请求为 srt，避免服务端 VttWriter 附加的 region/line 定位信息导致 mpv 无法渲染
+                    "vtt", "webvtt" -> "srt" to "application/x-subrip"
+                    else -> rawCodec to "application/octet-stream"
+                }
                 Subtitle(
-                    uri = getSubtitleUri(itemId, stream.Index, stream.Codec!!),
+                    uri = getSubtitleUri(itemId, mediaSourceId, stream.Index, requestFormat, accessToken),
                     language = stream.Language,
-                    mimeType = when (stream.Codec.lowercase()) {
-                        "ass" -> "text/x-ass"
-                        else -> "application/octet-stream"
-                    },
-                    label = stream.Title,
+                    mimeType = mimeType,
+                    label = formatSubtitleLabel(stream),
                 )
             }
     }
 
-    private fun getSubtitleUri(itemId: String, index: Int, codec: String): String {
-        return "$baseUrl/Videos/$itemId/$itemId/Subtitles/$index/0/Stream.$codec"
+    private fun formatSubtitleLabel(stream: MediaStream): String? {
+        val title = stream.Title?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals("Undefined", ignoreCase = true) && it != "未定义"
+        }
+        if (title != null) return title
+
+        return when (stream.Language?.trim()?.lowercase()) {
+            "chs", "sc", "zh-cn", "zh-hans" -> "简体中文"
+            "cht", "tc", "zh-tw", "zh-hk", "zh-hant" -> "繁体中文"
+            "chi", "zho", "zh" -> "中文"
+            "jpn", "ja" -> "日语"
+            "eng", "en" -> "英语"
+            else -> stream.Language?.takeIf { it.isNotBlank() } ?: stream.Codec?.uppercase()
+        }
     }
+
+    private fun getSubtitleUri(itemId: String, mediaSourceId: String, index: Int, codec: String, accessToken: String): String =
+        URLBuilder(baseUrl).apply {
+            appendPathSegments("Videos", itemId, mediaSourceId, "Subtitles", index.toString(), "0", "Stream.$codec", encodeSlash = true)
+            parameters.append(apiKeyQueryParameterName, accessToken)
+        }.buildString()
 
     private data class ParsedSubjectName(
         val baseName: String,
@@ -904,6 +967,7 @@ private class SearchResponse(
 @Suppress("PropertyName")
 private data class MediaStream(
     val Title: String? = null,
+    val DisplayTitle: String? = null,
     val Language: String? = null,
     val Type: String,
     val Codec: String? = null,

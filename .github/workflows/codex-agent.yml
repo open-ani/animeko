@@ -269,12 +269,17 @@ jobs:
             --cd "$CLASSIFIER_DIR"
             --output-schema "$CLASSIFIER_DIR/schema.json"
             --output-last-message "$CLASSIFIER_DIR/classification.json"
-            --model gpt-6.1-sol
+            --model gpt-6-sol
             -c 'model_reasoning_effort="high"'
           )
-          codex --ask-for-approval never exec "${CODEX_ARGS[@]}" - \
+          # 完整日志含模型输出, 不进公开日志. 失败时只输出 Codex CLI 报告的错误行,
+          # 并去掉 `::`, 避免日志内容被 runner 当作 workflow command 执行.
+          if ! codex --ask-for-approval never exec "${CODEX_ARGS[@]}" - \
             < "$CLASSIFIER_DIR/prompt.txt" \
-            > "$CLASSIFIER_DIR/codex.log" 2>&1
+            > "$CLASSIFIER_DIR/codex.log" 2>&1; then
+            grep -m 3 -E '^ERROR: ' "$CLASSIFIER_DIR/codex.log" | cut -c1-400 | sed 's/::/:/g' >&2 || true
+            exit 1
+          fi
 
       - name: Validate and apply classification
         env:

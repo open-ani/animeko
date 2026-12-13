@@ -285,6 +285,21 @@ class AniDatabaseMigrationTest {
     }
 
     @Test
+    fun `v29 to v30 creates empty filtered pool tables`() {
+        val helper = createHelper()
+        helper.createDatabase(29).use { connection ->
+            assertFalse("filtered_danmaku_pool" in connection.tableNames())
+        }
+        helper.runMigrationsAndValidate(30, emptyList()).use { connection ->
+            assertContains(connection.tableNames(), "filtered_danmaku_item")
+            connection.prepare("SELECT COUNT(*) FROM filtered_danmaku_pool").use { statement ->
+                assertTrue(statement.step())
+                assertEquals(0L, statement.getLong(0))
+            }
+        }
+    }
+
+    @Test
     fun `MIG-04 缺失手动19-20迁移时从v16迁移到v21失败`() {
         val helper = createHelper()
         helper.createDatabase(16).use {}

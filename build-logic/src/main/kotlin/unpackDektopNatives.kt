@@ -114,11 +114,6 @@ fun AbstractJPackageTask.unpackComposeDesktopNativeLibraries() {
             "libonnxruntime4j_jni.dylib",
         )
 
-        "macos-x64" -> "osx-x64" to listOf(
-            "libonnxruntime.dylib",
-            "libonnxruntime4j_jni.dylib",
-        )
-
         "linux-x64" -> "linux-x64" to listOf(
             "libonnxruntime.so",
             "libonnxruntime4j_jni.so",

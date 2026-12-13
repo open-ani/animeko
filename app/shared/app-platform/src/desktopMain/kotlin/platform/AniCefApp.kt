@@ -201,11 +201,16 @@ object AniCefApp {
 
         CefLog.init(jcefConfig.cefSettings.log_file, jcefConfig.cefSettings.log_severity)
         CefApp.startup(jcefConfig.appArgs)
-        return CefApp.getInstance(jcefConfig.appArgs, jcefConfig.cefSettings)
+        // 第三个参数是 JCEF 进程外模式 (jcef.remote.enabled) 用的 cef_server 可执行文件.
+        // CEF 在本进程内运行, 用不到它.
+        return CefApp.getInstance(jcefConfig.appArgs, jcefConfig.cefSettings, null)
     }
 
     /**
-     * Returns `$JAVA_HOME/../Frameworks`
+     * Returns the directory that holds the CEF framework and `jcef Helper.app`.
+     *
+     * The JBR keeps them inside its CEF server bundle:
+     * `$JAVA_HOME/../Frameworks/cef_server.app/Contents/Frameworks`.
      */
     private fun findMacOsFrameworkPath(): File? {
         /*
@@ -219,12 +224,13 @@ object AniCefApp {
 
         val javaHome = File(System.getProperty("java.home"))
         sequence {
-            yield(javaHome.resolve("../Frameworks/Chromium Embedded Framework.framework"))
-            yield(javaHome.resolve("Frameworks/Chromium Embedded Framework.framework"))
-            yield(javaHome.resolve("lib/Frameworks/Chromium Embedded Framework.framework"))
-        }.forEach {
-            if (it.exists()) {
-                return it.parentFile.normalize()
+            yield(javaHome.resolve("../Frameworks"))
+            yield(javaHome.resolve("Frameworks"))
+            yield(javaHome.resolve("lib/Frameworks"))
+        }.forEach { frameworks ->
+            val cefFrameworks = frameworks.resolve("cef_server.app/Contents/Frameworks")
+            if (cefFrameworks.resolve("Chromium Embedded Framework.framework").exists()) {
+                return cefFrameworks.normalize()
             }
         }
 

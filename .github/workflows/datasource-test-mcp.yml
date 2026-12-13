@@ -39,7 +39,7 @@ jobs:
         shell: bash
     env:
       DIST: tools/datasource-test-mcp/build/install/datasource-test-mcp
-      JBR: jbr_jcef-21.0.11-windows-x64-b1163.116.tar.gz
+      JBR: jbr_jcef-25.0.5.1-windows-x64-b635.117.tar.gz
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +55,7 @@ jobs:
       - name: Setup JBR
         uses: gmitch215/setup-java@6d2c5e1f82f180ae79f799f0ed6e3e5efb4e664d
         with:
-          java-version: '21'
+          java-version: '25'
           distribution: 'jdkfile'
           jdkFile: ${{ steps.jbr.outputs.jbrLocation }}
         env:
@@ -63,7 +63,7 @@ jobs:
 
       - name: Write local.properties
         run: |
-          echo "jvm.toolchain.version=21" >> local.properties
+          echo "jvm.toolchain.version=25" >> local.properties
           echo "kotlin.native.ignoreDisabledTargets=true" >> local.properties
 
       - name: Setup Gradle

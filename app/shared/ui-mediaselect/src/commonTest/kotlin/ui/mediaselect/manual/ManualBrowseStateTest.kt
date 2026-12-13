@@ -176,6 +176,86 @@ class ManualBrowseStateTest {
         assertEquals("石头门", state.presentationFlow.first { it.keyword == "石头门" }.keyword)
     }
 
+    private val firstWord: (String) -> String = { it.substringBefore(' ') }
+    private val targetWithSubtitle = ManualBrowseTarget(1, "命运石之门 负荷领域的既视感", EpisodeSort(12), "12")
+
+    @Test
+    fun `keyword defaults to the default search keyword of the selected source until user types`() = runTest {
+        val keywords = MutableStateFlow(listOf<String>())
+        val state = createState(
+            source = TestBrowsableMediaSource(
+                searchDelegate = { k -> keywords.update { it + k }; TestBrowseSubjects },
+                defaultKeyword = firstWord,
+            ),
+            target = targetWithSubtitle,
+        )
+        assertEquals("命运石之门", state.presentationFlow.first { it.target != null }.keyword)
+
+        // 自动搜索用的就是输入框里的默认关键字
+        state.searchIfNeeded()
+        state.awaitResults()
+        assertEquals(listOf("命运石之门"), keywords.value)
+
+        state.setKeyword("命运石之门 负荷领域的既视感")
+        state.search()
+        keywords.first { it == listOf("命运石之门", "命运石之门 负荷领域的既视感") }
+    }
+
+    @Test
+    fun `default keyword follows the selected source and each source is searched with its own`() = runTest {
+        val a = MutableStateFlow(listOf<String>())
+        val b = MutableStateFlow(listOf<String>())
+        val state = ManualBrowseState(
+            browsableSources = flowOf(
+                listOf(
+                    createTestMediaSourceInstance(
+                        TestBrowsableMediaSource(
+                            "a",
+                            searchDelegate = { k -> a.update { it + k }; TestBrowseSubjects },
+                            defaultKeyword = firstWord,
+                        ),
+                        instanceId = "ia",
+                    ),
+                    createTestMediaSourceInstance(
+                        TestBrowsableMediaSource("b", searchDelegate = { k -> b.update { it + k }; TestBrowseSubjects }),
+                        instanceId = "ib",
+                    ),
+                ),
+            ),
+            webSessionManager = createTestWebSessionManager(backgroundScope),
+            target = flowOf(targetWithSubtitle),
+            preferredSourceId = flowOf(null),
+            rememberSelection = flowOf(true),
+            onRememberSelectionChange = {},
+            onPlay = { _, _ -> },
+            backgroundScope = stateScope,
+        )
+        state.searchIfNeeded()
+        assertEquals("命运石之门", state.presentationFlow.first { it.results is ManualLoadState.Success }.keyword)
+
+        state.selectSource("ib")
+        val onB = state.presentationFlow.first { it.selectedSourceId == "ib" && it.results is ManualLoadState.Success }
+        assertEquals("命运石之门 负荷领域的既视感", onB.keyword)
+
+        // 切回来关键字回到 a 的默认值, 与缓存的那次搜索相同, 不重搜
+        state.selectSource("ia")
+        assertEquals("命运石之门", state.presentationFlow.first { it.selectedSourceId == "ia" }.keyword)
+        runCurrent()
+        assertEquals(listOf("命运石之门"), a.value)
+        assertEquals(listOf("命运石之门 负荷领域的既视感"), b.value)
+
+        // 用户输入后不再跟随源
+        state.setKeyword("石头门")
+        state.selectSource("ib")
+        assertEquals("石头门", state.presentationFlow.first { it.selectedSourceId == "ib" }.keyword)
+    }
+
+    @Test
+    fun `keyword falls back to the subject name when the source gives a blank default`() = runTest {
+        val state = createState(source = TestBrowsableMediaSource(defaultKeyword = { " " }))
+        assertEquals("命运石之门", state.presentationFlow.first { it.target != null }.keyword)
+    }
+
     // endregion
 
     // region 搜索

@@ -10,37 +10,82 @@
 package me.him188.ani.app.ui.foundation
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.platform.FontLoadResult
+import androidx.compose.ui.text.intl.Locale
+import org.jetbrains.skia.FontMgr
+import java.util.concurrent.ConcurrentHashMap
+import java.util.Locale as JavaLocale
 
+private val fontFamilyAvailabilityCache = ConcurrentHashMap<String, Boolean>()
+
+private val currentDesktopOs: DesktopOs by lazy {
+    val osName = System.getProperty("os.name").orEmpty()
+    when {
+        osName.startsWith("Mac", ignoreCase = true) -> DesktopOs.MACOS
+        osName.startsWith("Linux", ignoreCase = true) -> DesktopOs.LINUX
+        else -> DesktopOs.WINDOWS
+    }
+}
+
+/**
+ * 从 JVM 启动属性读取宿主系统的原始语言偏好。
+ *
+ * `user.language` / `user.script` / `user.country` 在 JVM 启动时由宿主系统注入，
+ * 不受应用内 `Locale.setDefault` 覆盖影响。
+ */
+private val hostSystemLocale: Locale by lazy {
+    val language = System.getProperty("user.language")?.trim().orEmpty()
+    if (language.isEmpty()) {
+        Locale(JavaLocale.getDefault().toLanguageTag())
+    } else {
+        val script = System.getProperty("user.script")?.trim().orEmpty()
+        val country = System.getProperty("user.country")?.trim().orEmpty()
+        val tag = buildString {
+            append(language)
+            if (script.isNotEmpty()) {
+                append('-')
+                append(script)
+            }
+            if (country.isNotEmpty()) {
+                append('-')
+                append(country)
+            }
+        }
+        Locale(tag)
+    }
+}
+
+private fun isSystemFontInstalled(name: String): Boolean =
+    fontFamilyAvailabilityCache.computeIfAbsent(name) { familyName ->
+        runCatching {
+            FontMgr.default.matchFamily(familyName).use { it.count() > 0 }
+        }.getOrDefault(false)
+    }
+
+/**
+ * 按当前应用语言与宿主系统语言按需选取单个实际存在的系统主字体与 [LocaleList]。
+ *
+ * Compose Desktop 的 `FontListFontFamily` 按字重只取第一个匹配的 `SystemFont`，后续字体会被丢弃，
+ * 因此通过进程级缓存的 Skia [FontMgr] 探测候选列表并仅构造单个主 [FontFamily]。
+ */
 @OptIn(ExperimentalTextApi::class)
 @Composable
 actual fun rememberPlatformFontFamily(
-    fontName: String?,
+    appLanguage: Locale?,
 ): PlatformFontFamily {
-    if (fontName == null) return PlatformFontFamily(null)
-
-    var resolvedFontFamily by remember { mutableStateOf<FontFamily?>(null) }
-    val fontFamilyResolver = LocalFontFamilyResolver.current
-
-    LaunchedEffect(fontFamilyResolver) {
-        val fontFamily = FontFamily(fontName)
-        resolvedFontFamily = runCatching {
-            val result = fontFamilyResolver.resolve(fontFamily).value as FontLoadResult
-            if (result.typeface == null || result.typeface?.familyName != fontName) {
-                null
-            } else {
-                fontFamily
-            }
-        }.getOrNull()
+    val systemLocale = hostSystemLocale
+    return remember(appLanguage, systemLocale) {
+        val candidates = desktopPrimaryFontCandidates(
+            os = currentDesktopOs,
+            appLanguage = appLanguage,
+            systemLocale = systemLocale,
+        )
+        val picked = candidates.firstOrNull(::isSystemFontInstalled)
+        PlatformFontFamily(
+            defaultFontFamily = picked?.let(::FontFamily),
+            localeList = cjkFallbackLocaleList(appLanguage, systemLocale),
+        )
     }
-
-    return PlatformFontFamily(resolvedFontFamily)
 }

@@ -9,6 +9,16 @@
 
 package me.him188.ani.app.domain.featureflag
 
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,16 +44,6 @@ import me.him188.ani.app.domain.session.SessionState
 import me.him188.ani.app.domain.session.SessionStateProvider
 import me.him188.ani.client.apis.FeatureFlagsAniApi
 import me.him188.ani.utils.ktor.ApiInvoker
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 class FeatureFlagManagerTest {
     private val store = MemoryDataStore(FeatureFlagSnapshot.Empty)
@@ -63,10 +63,12 @@ class FeatureFlagManagerTest {
     /** 每次请求按 [results] 依次返回或 (像真实的服务一样包成 [RepositoryException]) 抛出, 用完后返回 `{}`; 记录请求过的开关名. */
     private class FakeService : AniFeatureFlagService(UnusedInvoker, EmptyCoroutineContext) {
         val results = ArrayDeque<Result<JsonObject>>()
-        val calls = mutableListOf<String>()
+        val allCalls = mutableListOf<String>()
+        val calls get() = allCalls.filter { it == FeatureFlag.PLAY_FLOW_REPORT.key }
 
         override suspend fun getFeatureFlag(key: String): JsonObject {
-            calls += key
+            allCalls += key
+            if (key != FeatureFlag.PLAY_FLOW_REPORT.key) return JsonObject(emptyMap())
             return (results.removeFirstOrNull() ?: Result.success(JsonObject(emptyMap())))
                 .getOrElse { throw RepositoryException.wrapOrThrowCancellation(it) }
         }
@@ -122,9 +124,9 @@ class FeatureFlagManagerTest {
         runCurrent()
 
         // 每个已知的开关各请求一次
-        assertEquals(FeatureFlag.entries.map { it.key }, service.calls)
+        assertEquals(FeatureFlag.entries.map { it.key }, service.allCalls)
         assertTrue(manager.enabled())
-        assertEquals(FeatureFlagSnapshot(flags = mapOf(flag.key to on)), store.data.value)
+        assertEquals(on, store.data.value.flags[flag.key])
     }
 
     @Test
@@ -269,7 +271,7 @@ class FeatureFlagManagerTest {
         assertEquals(FeatureFlagConfig.Empty, manager.config(flag))
 
         // 快照里是最近一次成功拉到的
-        assertEquals(FeatureFlagSnapshot(flags = mapOf(flag.key to empty)), store.data.value)
+        assertEquals(empty, store.data.value.flags[flag.key])
     }
 
     @Test
@@ -282,7 +284,7 @@ class FeatureFlagManagerTest {
         service.results += Result.failure(IOException("offline"))
         assertFailsWith<RepositoryException> { manager.refresh(flag) }
         assertEquals(FeatureFlagConfig(on), manager.config(flag))
-        assertEquals(FeatureFlagSnapshot(flags = mapOf(flag.key to on)), store.data.value)
+        assertEquals(on, store.data.value.flags[flag.key])
     }
 
     // ---------------------------------------------------------------------------------------------------------------

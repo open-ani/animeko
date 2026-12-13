@@ -352,13 +352,7 @@ class SelectorMediaSource(
     ): List<DefaultMedia> = withContext(Dispatchers.Default) {
         delayUntilNextAllowedSearch()
 
-        val searchUrl = buildSearchUrl(
-            MediaSourceEngineHelpers.getSearchKeyword(
-                query.subjectName,
-                searchConfig.autoMatch.searchRemoveSpecial,
-                searchConfig.autoMatch.searchUseOnlyFirstWord,
-            ),
-        )
+        val searchUrl = buildSearchUrl(defaultSearchKeyword(query.subjectName))
 
         val originalSubjects = fetchPageOrThrow(searchUrl, PageExpectation.SearchResults(searchConfig))
             ?: return@withContext emptyList()
@@ -451,6 +445,12 @@ class SelectorMediaSource(
 
     private fun buildSearchUrl(keyword: String): String =
         searchConfig.searchUrl.replace("{keyword}", MediaSourceEngineHelpers.encodeUrlSegment(keyword))
+
+    override fun defaultSearchKeyword(subjectName: String): String = MediaSourceEngineHelpers.getSearchKeyword(
+        subjectName,
+        searchConfig.autoMatch.searchRemoveSpecial,
+        searchConfig.autoMatch.searchUseOnlyFirstWord,
+    )
 
     override suspend fun searchSubjects(keyword: String): List<BrowseSubject> {
         delayUntilNextAllowedSearch()

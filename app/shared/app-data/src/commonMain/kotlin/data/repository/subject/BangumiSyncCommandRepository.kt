@@ -69,7 +69,7 @@ class BangumiSyncCommandRepository(
             override suspend fun load(params: LoadParams<Int>): LoadResult<Int, BangumiSyncCommand> {
                 val page = params.key ?: 0
                 val response = listSyncCommands(
-                    offset = page,
+                    offset = page * pageSize,
                     limit = pageSize,
                 )
                 return LoadResult.Page(

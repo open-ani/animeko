@@ -33,6 +33,8 @@ import me.him188.ani.app.data.persistent.database.dao.EpisodeCollectionEntity
 import me.him188.ani.app.data.persistent.database.dao.EpisodeCollectionPendingOpDao
 import me.him188.ani.app.data.persistent.database.dao.EpisodeCollectionPendingOpEntity
 import me.him188.ani.app.data.persistent.database.dao.EpisodeCommentDao
+import me.him188.ani.app.data.persistent.database.dao.FilteredDanmakuItemEntity
+import me.him188.ani.app.data.persistent.database.dao.FilteredDanmakuPoolEntity
 import me.him188.ani.app.data.persistent.database.dao.HttpCacheDownloadStateDao
 import me.him188.ani.app.data.persistent.database.dao.PlaybackHistoryDao
 import me.him188.ani.app.data.persistent.database.dao.PlaybackHistoryPendingOpEntity
@@ -85,13 +87,15 @@ import me.him188.ani.utils.httpdownloader.DownloadState
         TorrentCacheEpisodeEntity::class,
         DownloadState::class,
         DanmakuEntity::class,
+        FilteredDanmakuPoolEntity::class,
+        FilteredDanmakuItemEntity::class,
 
         PreferredWebMediaSource::class,
         PlaybackHistoryRecordEntity::class,
         PlaybackHistoryPendingOpEntity::class,
         EpisodeCollectionPendingOpEntity::class,
     ],
-    version = 29,
+    version = 30,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = Migrations.Migration_1_2::class),
         AutoMigration(from = 2, to = 3, spec = Migrations.Migration_2_3::class),
@@ -120,6 +124,7 @@ import me.him188.ani.utils.httpdownloader.DownloadState
         AutoMigration(from = 26, to = 27, spec = Migrations.Migration_26_27::class),
         AutoMigration(from = 27, to = 28, spec = Migrations.Migration_27_28::class),
         AutoMigration(from = 28, to = 29, spec = Migrations.Migration_28_29::class),
+        AutoMigration(from = 29, to = 30),
     ],
     exportSchema = true,
 )

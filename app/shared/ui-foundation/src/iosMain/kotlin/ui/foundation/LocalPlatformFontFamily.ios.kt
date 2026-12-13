@@ -10,8 +10,16 @@
 package me.him188.ani.app.ui.foundation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.text.intl.Locale
 
 @Composable
-actual fun rememberPlatformFontFamily(fontName: String?): PlatformFontFamily {
-    return PlatformFontFamily(null)
+actual fun rememberPlatformFontFamily(appLanguage: Locale?): PlatformFontFamily {
+    val systemLocale = Locale.current
+    return remember(appLanguage, systemLocale) {
+        PlatformFontFamily(
+            defaultFontFamily = null,
+            localeList = cjkFallbackLocaleList(appLanguage, systemLocale),
+        )
+    }
 }

@@ -88,18 +88,20 @@ fun PointerType.asGesturePointerType(): PointerType = when (this) {
 /** 观察指针类型, 不消费任何事件. */
 fun Modifier.trackActiveInputSource(state: ActiveInputSourceState): Modifier =
     pointerInput(state) {
+        val movement = PointerMovementTracker()
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                // Enter/Exit 即使用户正在用手指也会带着 PointerType.Mouse 到达 (鼠标指针仍停在窗口里),
-                // 据此判断会把刚切过去的触摸又翻回鼠标.
+                val moved = movement.update(event)
+                // Enter/Exit 以及位置没有变化的 Move 即使用户正在用手指也会带着 PointerType.Mouse 到达
+                // (鼠标指针仍停在窗口里), 据此判断会把刚切过去的触摸又翻回鼠标.
                 val interactive = when (event.type) {
                     PointerEventType.Press,
-                    PointerEventType.Move,
                     PointerEventType.Release,
                     PointerEventType.Scroll,
                         -> true
 
+                    PointerEventType.Move -> moved
                     else -> false
                 }
                 if (!interactive) continue

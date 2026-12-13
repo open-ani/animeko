@@ -109,6 +109,11 @@
 -keep class kotlinx.serialization.json.** { *; } # SerializationException: Serializer for class 'JsonLiteral' is not found.
 
 -keep class kotlin.Metadata { *; }
+# ProGuard 不解析也不改写 Kotlin metadata, @Metadata 注解原样保留.
+# ProGuard 只有认识 metadata 的全部内容才能处理它, 而截至 ProGuard 7.10.0 与 proguard-core 9.4.1 它还不支持 Kotlin 2.5:
+# 不认识 returnsResultOf 契约, 读 kotlin-stdlib 2.5.0 时以 "Encountered unknown enum value for KmEffectType" 失败.
+# 桌面端不混淆, 类与成员的名称不变; 被裁剪或优化掉的成员仍会留在 metadata 里.
+-dontprocesskotlinmetadata
 -keepattributes Kotlin
 -keepattributes Annotation
 -keepattributes RuntimeVisibleAnnotations

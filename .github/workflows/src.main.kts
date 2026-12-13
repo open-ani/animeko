@@ -199,6 +199,11 @@ data class MatrixInstance(
     val gradleHeap: String = "4g",
     val kotlinCompilerHeap: String = "4g",
     /**
+     * 在 Gradle daemon 进程内运行 Kotlin 编译器, 不另起 Kotlin daemon. 编译器与 Gradle 共用 [gradleHeap],
+     * [kotlinCompilerHeap] 不起作用.
+     */
+    val kotlinCompilerInProcess: Boolean = false,
+    /**
      * 只能在内存比较大的时候用.
      */
     private val gradleParallel: Boolean = selfHosted,
@@ -245,8 +250,13 @@ data class MatrixInstance(
             add(quote("-DBoost_INCLUDE_DIR=C:/vcpkg/installed/x64-windows/include"))
         }
 
-        add(quote("-Dorg.gradle.jvmargs=-Xmx${gradleHeap} -Dkotlin.daemon.jvm.options=-Xmx${kotlinCompilerHeap}"))
-        add(quote("-Dkotlin.daemon.jvm.options=-Xmx${kotlinCompilerHeap}"))
+        if (kotlinCompilerInProcess) {
+            add(quote("-Dorg.gradle.jvmargs=-Xmx${gradleHeap}"))
+            add(quote("-Pkotlin.compiler.execution.strategy=in-process"))
+        } else {
+            add(quote("-Dorg.gradle.jvmargs=-Xmx${gradleHeap} -Dkotlin.daemon.jvm.options=-Xmx${kotlinCompilerHeap}"))
+            add(quote("-Dkotlin.daemon.jvm.options=-Xmx${kotlinCompilerHeap}"))
+        }
 
         if (gradleParallel) {
             add(quote("--parallel"))
@@ -351,14 +361,6 @@ sealed class Runner(
         os = OS.WINDOWS,
         arch = Arch.AARCH64,
         labels = setOf("windows-11-arm"),
-    )
-
-    object GithubMacOS15Intel : GithubHosted(
-        id = "github-macos-15-intel",
-        displayName = "macOS 15 x86_64 (GitHub)",
-        os = OS.MACOS,
-        arch = Arch.X64,
-        labels = setOf("macos-15-intel"),
     )
 
     object GithubMacOS15AppleSilicon : GithubHosted(
@@ -473,24 +475,12 @@ run {
         extraGradleArgs = listOf(
         ),
         buildAllAndroidAbis = true,
+        // 机器只有 16 GB 内存, 构建用到的内存必须全部放得进去: 内存耗尽或者开始换页时 runner 会失联,
+        // job 以 "The hosted runner lost communication with the server" 失败, 连日志都没有.
+        // Gradle daemon 的常驻内存比堆上限多 3 到 4 GB. 单独的 Kotlin daemon 即使空闲也占着自己的堆,
+        // build-logic 的编译器版本不同还会再起一个, 所以让编译器在 Gradle 进程内运行, 共用一个堆.
         gradleHeap = "8g",
-        kotlinCompilerHeap = "6g",
-    )
-    val ghMac15Intel = MatrixInstance(
-        runner = Runner.GithubMacOS15Intel,
-        uploadApk = false, // all ABIs
-        runAndroidInstrumentedTests = false,
-        composeResourceTriple = "macos-x64",
-        uploadDesktopInstallers = true,
-        enableIos = true,
-        extraGradleArgs = listOf(
-            "-P$ANI_ANDROID_ABIS=arm64-v8a",
-        ),
-        runTests = false,
-        buildIosFramework = false,
-        buildAllAndroidAbis = false,
-        gradleHeap = "6g",
-        kotlinCompilerHeap = "6g",
+        kotlinCompilerInProcess = true,
     )
     val ghMac15AppleSilicon = MatrixInstance(
         // upload macos aarch64 dmg, see #1479
@@ -533,7 +523,6 @@ run {
         ghWin,
         ghWinArm64,
         ghUbuntu2404,
-        ghMac15Intel,
         selfMac15.copy(
             // 即使自己机器上传的 dmg 安装时会有问题 (#1479), 也在 build 时使用它, 避免使用太多 GitHub 机器占用并行.
             // 发版时还是使用 GitHub
@@ -552,7 +541,6 @@ run {
             extraGradleArgs = selfMac15.extraGradleArgs.filterNot { it.startsWith("-P$ANI_ANDROID_ABIS=") },
         ), // android apks
         ghMac15AppleSilicon, // macos AArch64 installer
-        ghMac15Intel, // macos x64 portable
         ghUbuntu2404, // linux app image + Android APKs
     )
 }
@@ -566,11 +554,11 @@ fun getBuildJobBody(matrix: MatrixInstance): JobBuilder<BuildJobOutputs>.() -> U
 
     with(WithMatrix(matrix)) {
         freeSpace()
-        enableSwap()
+        installEarlyOom()
         deleteLocalProperties()
         writeLocalProperties()
         setupAndroidSdkForWindowsArm64()
-        installJbr21()
+        installJbr25()
         chmod777()
         setupGradle()
 
@@ -716,10 +704,10 @@ fun WorkflowBuilder.addAndroidInstrumentedTestJobs(matrix: MatrixInstance) {
             uses(action = Checkout(submodules_Untyped = "recursive"))
             with(WithMatrix(matrix)) {
                 freeSpace()
-                enableSwap()
+                installEarlyOom()
                 deleteLocalProperties()
                 writeLocalProperties()
-                installJbr21()
+                installJbr25()
                 chmod777()
                 setupGradle()
                 androidInstrumentedTest(testJob)
@@ -744,8 +732,8 @@ object ArtifactNames {
     fun linuxAppImage(arch: Arch) = "ani-linux-${arch}.AppImage"
 
     /**
-     * Windows 和 macOS 的 zip 发布包, 与 Release 的 zip 格式相同. Windows 和 macOS x64 直接安装它,
-     * 三者都用它和 [desktopPackageManifest] 增量拼包.
+     * Windows 和 macOS 的 zip 发布包, 与 Release 的 zip 格式相同. Windows 直接安装它,
+     * 两者都用它和 [desktopPackageManifest] 增量拼包.
      */
     fun desktopPackage(os: OS, arch: Arch) = "ani-${os}-${arch}.zip"
 
@@ -767,7 +755,6 @@ fun getVerifyJobBody(
         // but we are free to remove anything from the GitHub-hosted runners
 
         when (runner.os to runner.arch) {
-            OS.MACOS to Arch.X64,
             OS.MACOS to Arch.AARCH64 -> {
                 run(
                     name = "Delete libraries from system",
@@ -1007,10 +994,11 @@ fun JobBuilder<*>.addDesktopUpdateE2e(runner: Runner) {
         )
     }
     uses(
-        name = "Setup JDK 21 for the update E2E test",
+        name = "Setup JDK 25 for the update E2E test",
         action = SetupJava_Untyped(
-            distribution_Untyped = "temurin",
-            javaVersion_Untyped = "21",
+            // Temurin 没有 Windows ARM64 的 JDK 25. Microsoft Build of OpenJDK 覆盖运行这个测试的所有平台.
+            distribution_Untyped = "microsoft",
+            javaVersion_Untyped = "25",
         ),
     )
     run(
@@ -1297,12 +1285,12 @@ workflow(
             val gitTag = getGitTag()
 
             freeSpace()
-            enableSwap()
+            installEarlyOom()
             deleteLocalProperties()
             writeLocalProperties()
             updateJvmArgsInGradleProperties()
             setupAndroidSdkForWindowsArm64()
-            installJbr21()
+            installJbr25()
             chmod777()
             setupGradle()
 
@@ -1464,7 +1452,29 @@ class WithMatrix(
                     android_Untyped = "false",
                     largePackages_Untyped = "false",
                     // others are true
+                    // swap-storage 也保持开启: 它会关掉镜像自带的 swap 文件. 这些机器一旦开始换页就可能失联,
+                    // 所以不使用 swap, 内存预算见 ghUbuntu2404.
                 ),
+            )
+        }
+    }
+
+    /**
+     * GitHub 托管的 Ubuntu 机器内存耗尽时, runner 进程会一起失联: job 卡到超时, 没有日志, 步骤也无从重试.
+     * earlyoom 在可用内存见底前结束占用内存最多的进程 (Gradle daemon), 让当前步骤立即失败并留下日志.
+     *
+     * 装不上时不影响构建, 只是少了这层保护.
+     */
+    fun JobBuilder<*>.installEarlyOom() {
+        if (matrix.isUbuntu && !matrix.selfHosted) {
+            run(
+                name = "Install earlyoom",
+                command = """
+                    sudo apt-get install -y earlyoom
+                    echo 'EARLYOOM_ARGS="-m 4 -r 0"' | sudo tee /etc/default/earlyoom
+                    sudo systemctl restart earlyoom
+                """.trimIndent(),
+                continueOnError = true,
             )
         }
     }
@@ -1558,16 +1568,16 @@ class WithMatrix(
                     actionVersion = "v3",
                     inputs = mapOf(
                         "accept-android-sdk-licenses" to "true",
-                        // API 37 起 platform 包 id 带上了 minor version (`android-37.0`, 即 "Android SDK Platform 17").
-                        // 写成 `android-37` 会 Failed to find package. 与 gradle.properties 的 android.compile.sdk 对应.
-                        "packages" to "platform-tools platforms;android-37.0 build-tools;36.0.0",
+                        // API 37 起 platform 包 id 带上了 minor version (如 `android-37.1`).
+                        // 写成 `android-37` 会 Failed to find package. 与 gradle.properties 的 android.compile.sdk 和 android.compile.sdk.minor 对应.
+                        "packages" to "platform-tools platforms;android-37.1 build-tools;36.0.0",
                     ),
                 ),
             )
         }
     }
 
-    fun JobBuilder<*>.installJbr21() {
+    fun JobBuilder<*>.installJbr25() {
         // For mac
         fun downloadJbrUnix(
             filename: String,
@@ -1591,7 +1601,7 @@ class WithMatrix(
             ).outputs["jbrLocation"]
 
             runWithAttempts(
-                name = "Get JBR 21 for macOS AArch64",
+                name = "Get JBR 25 for macOS AArch64",
                 command = shell(
                     $$"""
         jbr_location="$jbrLocation"
@@ -1655,17 +1665,13 @@ class WithMatrix(
 
         when (matrix.runner.os) {
             OS.MACOS -> {
-                val jbrLocationExpr = if (matrix.arch == Arch.AARCH64) {
-                    downloadJbrUnix("jbrsdk_jcef-21.0.11-osx-aarch64-b1163.116.tar.gz")
-                } else {
-                    downloadJbrUnix("jbrsdk_jcef-21.0.11-osx-x64-b1163.116.tar.gz")
-                }
+                val jbrLocationExpr = downloadJbrUnix("jbrsdk_jcef-25.0.5.1-osx-aarch64-b635.117.tar.gz")
 
                 uses(
-                    name = "Setup JBR 21 for macOS ",
+                    name = "Setup JBR 25 for macOS ",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1675,15 +1681,15 @@ class WithMatrix(
             OS.WINDOWS -> {
                 val jbrLocationExpr = if (matrix.arch == Arch.AARCH64) {
                     // WoA-only: Windows ARM64 needs a JBR/JCEF build matching the process architecture.
-                    downloadJbrUsingPython("jbrsdk_jcef-21.0.11-windows-aarch64-b1163.116.tar.gz")
+                    downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-windows-aarch64-b635.117.tar.gz")
                 } else {
-                    downloadJbrUsingPython("jbrsdk_jcef-21.0.11-windows-x64-b1163.116.tar.gz")
+                    downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-windows-x64-b635.117.tar.gz")
                 }
                 uses(
-                    name = "Setup JBR 21 for Windows",
+                    name = "Setup JBR 25 for Windows",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1691,12 +1697,12 @@ class WithMatrix(
             }
 
             OS.UBUNTU -> {
-                val jbrLocationExpr = downloadJbrUsingPython("jbrsdk_jcef-21.0.11-linux-x64-b1163.116.tar.gz")
+                val jbrLocationExpr = downloadJbrUsingPython("jbrsdk_jcef-25.0.5.1-linux-x64-b635.117.tar.gz")
                 uses(
-                    name = "Setup JBR 21 for Ubuntu",
+                    name = "Setup JBR 25 for Ubuntu",
                     action = SetupJava_Untyped(
                         distribution_Untyped = "jdkfile",
-                        javaVersion_Untyped = "21",
+                        javaVersion_Untyped = "25",
                         jdkFile_Untyped = expr { jbrLocationExpr },
                     ),
                     env = mapOf("GITHUB_TOKEN" to expr { secrets.GITHUB_TOKEN }),
@@ -1706,7 +1712,7 @@ class WithMatrix(
 
         run(
             name = "Dump Local Properties",
-            command = shell($$"""echo "jvm.toolchain.version=21" >> local.properties"""),
+            command = shell($$"""echo "jvm.toolchain.version=25" >> local.properties"""),
         )
     }
 
@@ -1834,22 +1840,6 @@ class WithMatrix(
                 """.trimIndent(),
             ),
         )
-    }
-
-    fun JobBuilder<*>.enableSwap() {
-        if (matrix.selfHosted) return
-
-        if (matrix.isUbuntu) {
-            run(
-                name = "Enable Swap",
-                command = """
-                sudo fallocate -l 10G /swapfile
-                sudo chmod 600 /swapfile
-                sudo mkswap /swapfile
-                sudo swapon /swapfile
-            """.trimIndent(),
-            )
-        }
     }
 
     fun JobBuilder<*>.compileAndAssemble() {
@@ -2171,19 +2161,11 @@ class WithMatrix(
         }
 
         if (matrix.isMacOS) {
-            if (matrix.isAArch64) {
-                // macOS uses installers
-                runGradle(
-                    name = "Package Desktop",
-                    tasks = arrayOf("packageReleaseDistributionForCurrentOS"), // dmg
-                )
-            } else {
-                // x64 uses portable
-                runGradle(
-                    name = "Package Desktop",
-                    tasks = arrayOf("createReleaseDistributable"),
-                )
-            }
+            // macOS uses installers
+            runGradle(
+                name = "Package Desktop",
+                tasks = arrayOf("packageReleaseDistributionForCurrentOS"), // dmg
+            )
         }
 
         if (matrix.isUbuntu) {
@@ -2192,6 +2174,17 @@ class WithMatrix(
                 name = "Install patchelf",
                 command = "sudo apt-get install -y patchelf",
             )
+            if (!matrix.selfHosted) {
+                // 打完 Android 包的 Gradle daemon 占着十多 GB, 桌面打包还要另起 ProGuard 进程.
+                // 先停掉 daemon 腾出内存, 并记录内存余量便于排查.
+                run(
+                    name = "Stop Gradle daemons before desktop packaging",
+                    command = """
+                        ./gradlew --stop
+                        free -h
+                    """.trimIndent(),
+                )
+            }
             runGradle(
                 name = "Package Desktop",
                 tasks = arrayOf("createReleaseDistributable"),
@@ -2552,7 +2545,6 @@ val MatrixInstance.isUbuntu get() = os == OS.UBUNTU
 val MatrixInstance.isUnix get() = (os == OS.UBUNTU) or (os == (OS.MACOS))
 
 val MatrixInstance.isMacOSAArch64 get() = (os == OS.MACOS) and (arch == Arch.AARCH64)
-val MatrixInstance.isMacOSX64 get() = (os == OS.MACOS) and (arch == Arch.X64)
 val MatrixInstance.isWindowsAArch64 get() = (os == OS.WINDOWS) and (arch == Arch.AARCH64)
 
 // only for highlighting (though this does not work in KT 2.1.0)
