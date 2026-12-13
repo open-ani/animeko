@@ -256,10 +256,13 @@ internal fun buildPendingSyncEpisodes(
     }.sortedWith(compareBy({ it.versionMillis }, { it.episodeId }))
 }
 
+/**
+ * @param onNavigateBack 返回上一页. 为 null 表示本页面是导航栈的根页面 (例如主界面的一个 tab), 不拦截系统返回键.
+ */
 @Composable
 fun PlaybackHistoryScreen(
     vm: PlaybackHistoryViewModel,
-    onNavigateBack: () -> Unit,
+    onNavigateBack: (() -> Unit)? = null,
     onOpenHistory: (PlaybackHistoryUiItem) -> Unit,
     onOpenSyncStatus: () -> Unit,
     modifier: Modifier = Modifier,
@@ -300,7 +303,7 @@ fun PlaybackHistoryScreen(
 fun PlaybackHistoryScreen(
     histories: List<PlaybackHistoryUiItem>,
     pendingOpCount: Int = 0,
-    onNavigateBack: () -> Unit,
+    onNavigateBack: (() -> Unit)? = null,
     onOpenHistory: (PlaybackHistoryUiItem) -> Unit,
     onOpenSyncStatus: () -> Unit = {},
     onDelete: (Collection<Int>) -> Unit,
@@ -330,8 +333,10 @@ fun PlaybackHistoryScreen(
         selectionMode = false
         selectedEpisodeIds = emptySet()
     }
-    BackHandler(!inSelection) {
-        onNavigateBack()
+    if (onNavigateBack != null) {
+        BackHandler(!inSelection) {
+            onNavigateBack()
+        }
     }
 
     if (showDeleteDialog) {

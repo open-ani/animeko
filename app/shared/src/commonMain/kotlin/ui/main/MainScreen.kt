@@ -106,6 +106,8 @@ import me.him188.ani.app.ui.lang.settings_update_version_expired_import_settings
 import me.him188.ani.app.ui.lang.settings_update_version_expired_message
 import me.him188.ani.app.ui.lang.settings_update_version_expired_message_with_latest
 import me.him188.ani.app.ui.lang.settings_update_version_expired_title
+import me.him188.ani.app.ui.playback.PlaybackHistoryScreen
+import me.him188.ani.app.ui.playback.PlaybackHistoryViewModel
 import me.him188.ani.app.ui.settings.SettingsViewModel
 import me.him188.ani.app.ui.settings.account.ProfilePopup
 import me.him188.ani.app.ui.settings.account.ProfileViewModel
@@ -309,6 +311,10 @@ private fun MainScreenNavigationLayout(
                                     MainScreenPage.CacheManagement -> {
                                         // downloadManagementViewModel.lazyGridState.animateScrollToItem(0)
                                     }
+
+                                    MainScreenPage.PlaybackHistory -> {
+                                        // 播放记录页面的列表由 PlaybackHistoryScreen 自行持有, 不支持滚动到顶部.
+                                    }
                                 }
                             }
                         },
@@ -388,6 +394,22 @@ private fun MainScreenNavigationLayout(
                             onPlay = { navigator.navigateEpisodeDetails(it.subjectId, it.episodeId) },
                             onNavigateCacheDetail = { navigator.navigateCacheDetails(it) },
                             onClickLogin = onLogin,
+                            modifier = Modifier.fillMaxSize(),
+                            navigationIcon = { },
+                            windowInsets = pageWindowInsets,
+                        )
+                    }
+
+                    MainScreenPage.PlaybackHistory -> {
+                        PlaybackHistoryScreen(
+                            vm = viewModel { PlaybackHistoryViewModel() },
+                            onOpenHistory = { history ->
+                                val subjectId = history.subjectId
+                                if (subjectId != null) {
+                                    navigator.navigateEpisodeDetails(subjectId, history.episodeId)
+                                }
+                            },
+                            onOpenSyncStatus = { navigator.navigatePlaybackHistorySyncStatus() },
                             modifier = Modifier.fillMaxSize(),
                             navigationIcon = { },
                             windowInsets = pageWindowInsets,
