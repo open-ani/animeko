@@ -9,6 +9,7 @@
 
 package me.him188.ani.app.data.models.recommend
 
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.TestFollowedSubjectInfos
 import me.him188.ani.app.data.models.subject.preferredDisplayName as subjectPreferredDisplayName
 import me.him188.ani.app.data.models.subject.subjectInfo
@@ -29,6 +30,16 @@ data class RecommendedSubjectInfo(
  */
 fun RecommendedSubjectInfo.preferredDisplayName(useOriginalTitle: Boolean): String =
     if (useOriginalTitle) name.ifBlank { nameCn } else nameCn.ifBlank { name }
+
+/**
+ * 按内容语言选择的显示名.
+ *
+ * 推荐条目只有原名与简体中文名: 中文界面用中文名, 其他语言用原名 (通常为日文).
+ */
+fun RecommendedSubjectInfo.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> nameCn.ifBlank { name }
+    else -> name.ifBlank { nameCn }
+}
 
 val RecommendedItemInfo.id: Any
     get() = when (this) {

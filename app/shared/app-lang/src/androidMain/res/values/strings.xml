@@ -996,6 +996,7 @@
     <string name="cache_episode_status_paused">Paused</string>
     <string name="cache_episode_watched_progress">Watched %1$s</string>
     <string name="cache_management_episode_label">Episode %1$d · %2$s</string>
+    <string name="cache_management_episode_label_only">Episode %1$s</string>
     <string name="cache_management_more_actions">More Actions</string>
     <string name="cache_management_play">Play</string>
     <string name="cache_management_invalid_cache_info">Downloads information is invalid and cannot be played</string>

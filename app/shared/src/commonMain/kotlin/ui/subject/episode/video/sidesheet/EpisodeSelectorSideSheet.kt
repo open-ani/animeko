@@ -51,6 +51,7 @@ import me.him188.ani.app.ui.foundation.BackgroundScope
 import me.him188.ani.app.ui.foundation.HasBackgroundScope
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.icons.PlayingIcon
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_close
 import me.him188.ani.app.ui.lang.subject_episode_now_playing
@@ -169,7 +170,7 @@ fun EpisodeVideoSideSheets.EpisodeSelectorSheet(
                 val selected = index == state.currentIndex
                 val color = contentColorForWatchStatus(item.collectionType, item.isKnownBroadcast)
                 ListItem(
-                    headlineContent = { Text(item.title, color = color) },
+                    headlineContent = { Text(localizedTitle(item.title, item.originalTitle), color = color) },
                     Modifier.clickable {
                         state.select(item)
                         onDismissRequest()

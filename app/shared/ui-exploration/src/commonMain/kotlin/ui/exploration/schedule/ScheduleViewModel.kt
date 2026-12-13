@@ -33,6 +33,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import me.him188.ani.app.domain.subject.SubjectEnglishNameStore
 import me.him188.ani.app.domain.episode.AiringScheduleForDate
 import me.him188.ani.app.domain.episode.GetAnimeScheduleFlowUseCase
 import me.him188.ani.app.domain.foundation.LoadError
@@ -67,6 +68,7 @@ open class ScheduleViewModel(
     private val clock: Clock = Clock.System,
 ) : AbstractViewModel() {
     private val getAnimeScheduleFlowUseCase: GetAnimeScheduleFlowUseCase by koin.inject()
+    private val subjectEnglishNameStore: SubjectEnglishNameStore by koin.inject()
 
     private fun currentToday(): LocalDate = clock.now().toLocalDateTime(timeZone).date
 
@@ -127,6 +129,12 @@ open class ScheduleViewModel(
      * 直接读 [StateFlow.value] 不会.
      */
     private val presentationState = mutableStateOf(ScheduleLoad(currentToday(), result = null).toPresentation(clock.now()))
+
+    /** 英文界面下按 subjectId 补全的英文显示名. */
+    val englishNames = subjectEnglishNameStore.names
+
+    /** 请求补全这些条目的英文显示名. 界面只在英文界面下调用. */
+    fun requestEnglishNames(subjectIds: Collection<Int>) = subjectEnglishNameStore.request(subjectIds)
 
     val presentationFlow: StateFlow<SchedulePagePresentation> = combine(airingSchedulesFlow, minuteTicker) { load, _ ->
         load.toPresentation(clock.now())

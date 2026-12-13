@@ -48,7 +48,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.SubjectInfo
+import me.him188.ani.app.data.models.subject.localizedNameIn
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.foundation_loading
 import me.him188.ani.app.ui.lang.subject_details_no_episodes
@@ -159,7 +163,7 @@ fun TvDetailsHero(
                         )
                     } else {
                         TvDetailsTitle(
-                            subject.displayName, textModifier, fontSize, reservedLineHeight, titleMinLines,
+                            subject.localizedDisplayName(), textModifier, fontSize, reservedLineHeight, titleMinLines,
                         )
                         TvDetailsMetadata(subject, airing, onComments ?: {}, scoreModifier, onComments != null)
                     }
@@ -236,7 +240,7 @@ fun TvDetailsMetadata(
                 )
             }
         }
-        detailsMainTag(info)?.let {
+        detailsMainTag(info, LocalContentLanguage.current)?.let {
             Text(
                 it, color = TvSubjectDetailsDefaults.SecondaryContent, style = style, maxLines = 1,
                 modifier = Modifier.widthIn(max = 180.dp), overflow = TextOverflow.Ellipsis,
@@ -277,7 +281,9 @@ internal fun detailsAirMonth(info: SubjectInfo): String =
     info.airDate.year.toString().padStart(4, '0') + "-" + info.airDate.month.toString().padStart(2, '0')
 
 /** Bangumi usually puts the broadcast season before the main genre tag. */
-internal fun detailsMainTag(info: SubjectInfo): String? =
-    info.tags.getOrNull(1)?.name ?: info.tags.firstOrNull()?.name?.takeUnless { name ->
-        name.startsWith(info.airDate.year.toString()) || name.matches(Regex("\\d{4}.*"))
-    }
+internal fun detailsMainTag(info: SubjectInfo, language: ContentLanguage): String? {
+    val tag = info.tags.getOrNull(1) ?: info.tags.firstOrNull()?.takeUnless { candidate ->
+        candidate.name.startsWith(info.airDate.year.toString()) || candidate.name.matches(Regex("\\d{4}.*"))
+    } ?: return null
+    return tag.localizedNameIn(language)
+}

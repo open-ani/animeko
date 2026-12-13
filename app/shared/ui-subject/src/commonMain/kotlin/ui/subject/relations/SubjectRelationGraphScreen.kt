@@ -58,11 +58,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.SubjectRelationGraph
 import me.him188.ani.app.data.models.subject.SubjectRelationGraphSubject
 import me.him188.ani.app.ui.adaptive.AniTopAppBar
 import me.him188.ani.app.ui.adaptive.HorizontalScrollControlScaffoldOnDesktop
 import me.him188.ani.app.ui.foundation.HorizontalScrollControlState
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.rememberHorizontalScrollControlState
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.lang.Lang
@@ -119,7 +121,10 @@ fun SubjectRelationGraphScreen(
             val graph = state.graph
             when {
                 graph != null -> {
-                    val presentation = remember(graph) { SubjectRelationGraphPresentation(graph) }
+                    val language = LocalContentLanguage.current
+                    val presentation = remember(graph, language) {
+                        SubjectRelationGraphPresentation(graph, language)
+                    }
                     if (maxWidth < WIDE_LAYOUT_MIN_WIDTH) {
                         SubjectRelationGraphColumn(
                             presentation, onClickSubject,
@@ -151,6 +156,7 @@ fun SubjectRelationGraphScreen(
 @Immutable
 internal class SubjectRelationGraphPresentation(
     val graph: SubjectRelationGraph,
+    language: ContentLanguage,
 ) {
     /**
      * 用户查看的条目所在的主线位置: 它自己在主线上, 或它是该主线条目的分支. 找不到时为 -1.
@@ -168,7 +174,7 @@ internal class SubjectRelationGraphPresentation(
     }
 
     val seriesName: String = (graph.mainline.firstOrNull { !it.isMinor } ?: graph.mainline.firstOrNull())
-        ?.subject?.displayName.orEmpty()
+        ?.subject?.displayNameIn(language).orEmpty()
 
     /** 时间线走到 [index] 处是否已经经过用户查看的条目 */
     fun isReached(index: Int): Boolean = index <= currentMainIndex

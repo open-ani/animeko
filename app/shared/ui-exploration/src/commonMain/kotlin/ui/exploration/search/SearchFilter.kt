@@ -43,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import me.him188.ani.app.data.models.preference.NsfwMode
 import me.him188.ani.app.data.models.schedule.AnimeSeason
 import me.him188.ani.app.data.models.subject.CanonicalTagKind
+import me.him188.ani.app.data.models.subject.Tag
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
+import me.him188.ani.app.ui.foundation.localizedName
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.exploration_search_filter_audience
 import me.him188.ani.app.ui.lang.exploration_search_filter_category
@@ -183,7 +185,7 @@ fun SearchFilterChip(
         DropdownMenu(expanded = showDropdown, onDismissRequest = { showDropdown = false }) {
             for (value in state.values) {
                 DropdownMenuItem(
-                    text = { Text(value) },
+                    text = { Text(localizedFilterTagName(value)) },
                     {
                         onClickItemText(value)
                         showDropdown = false
@@ -311,12 +313,26 @@ fun SeasonFilterChip(
     )
 }
 
+/**
+ * 筛选候选项是 Bangumi 公共标签名, 同时作为搜索查询参数.
+ *
+ * 这里只为显示构造一个 [Tag] 来获取按界面语言选择的标签名; 筛选与查询仍然使用原始标签名.
+ */
+@Composable
+private fun localizedFilterTagName(name: String): String = Tag(name, count = 0).localizedName()
+
+@Composable
 private fun renderChipLabel(
     state: SearchFilterChipState,
     labels: SearchFilterLabels,
 ): String {
     if (state.hasSelection) {
-        return state.selected.joinToString(",")
+        // 逐个取值再拼接: 不能把 composable 调用放进非 inline 的 lambda (例如 joinToString 的 transform) 里
+        val localizedNames = ArrayList<String>(state.selected.size)
+        for (tag in state.selected) {
+            localizedNames.add(localizedFilterTagName(tag))
+        }
+        return localizedNames.joinToString(",")
     }
     return when (state.kind) {
         CanonicalTagKind.Audience -> labels.audience

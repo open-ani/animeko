@@ -9,9 +9,11 @@
 
 package me.him188.ani.app.ui.subject.episode.list
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import me.him188.ani.app.data.models.episode.EpisodeCollectionInfo
 import me.him188.ani.app.data.models.subject.preferredDisplayName as subjectPreferredDisplayName
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.utils.platform.annotations.TestOnly
@@ -56,6 +58,10 @@ data class EpisodeListItem(
      */
     fun preferredDisplayName(useOriginalTitle: Boolean): String =
         if (useOriginalTitle) nameOrNameCn else displayName
+
+    /** 剧集显示名: 尊重「显示原名」设置与当前界面语言. */
+    @Composable
+    fun localizedDisplayName(): String = localizedTitle(displayName, nameOrNameCn)
 
     companion object {
         /**

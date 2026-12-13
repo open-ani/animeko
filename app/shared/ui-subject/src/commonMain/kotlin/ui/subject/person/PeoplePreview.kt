@@ -43,6 +43,7 @@ import me.him188.ani.app.navigation.LocalNavigator
 import me.him188.ani.app.ui.foundation.ImageViewer
 import me.him188.ani.app.ui.foundation.ImageViewerBackHandler
 import me.him188.ani.app.ui.foundation.ImageViewerHandler
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.foundation.rememberImageViewerHandler
 import me.him188.ani.app.ui.foundation.widgets.ModalSideSheet
 import me.him188.ani.app.ui.foundation.widgets.rememberModalSideSheetState
@@ -152,7 +153,7 @@ private fun PersonPreviewContent(
     val vm = viewModel<PersonDetailsViewModel>(key = "person-preview-$personId") { PersonDetailsViewModel(personId) }
     val details by vm.details.collectAsState()
     Column {
-        PreviewSheetHeader(details?.person?.displayName ?: "", onOpenFullPage, onDismissRequest)
+        PreviewSheetHeader(details?.person?.localizedDisplayName() ?: "", onOpenFullPage, onDismissRequest)
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         ) {
@@ -182,7 +183,7 @@ private fun CharacterPreviewContent(
     }
     val details by vm.details.collectAsState()
     Column {
-        PreviewSheetHeader(details?.character?.displayName ?: "", onOpenFullPage, onDismissRequest)
+        PreviewSheetHeader(details?.character?.localizedDisplayName() ?: "", onOpenFullPage, onDismissRequest)
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         ) {

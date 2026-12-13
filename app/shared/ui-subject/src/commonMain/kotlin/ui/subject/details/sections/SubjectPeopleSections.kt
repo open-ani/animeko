@@ -45,9 +45,10 @@ import me.him188.ani.app.data.models.subject.RatingInfo
 import me.him188.ani.app.data.models.subject.RelatedCharacterInfo
 import me.him188.ani.app.data.models.subject.RelatedPersonInfo
 import me.him188.ani.app.data.models.subject.SubjectCollectionStats
-import me.him188.ani.app.data.models.subject.nameCn
 import me.him188.ani.app.ui.foundation.avatar.AvatarImage
 import me.him188.ani.app.ui.foundation.ifThen
+import me.him188.ani.app.ui.foundation.localizedDisplayName
+import me.him188.ani.app.ui.foundation.localizedName
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_details_characters
 import me.him188.ani.app.ui.lang.subject_details_characters_with_count
@@ -226,7 +227,7 @@ private fun CharacterAvatarCell(
     avatarSize: Dp,
     onClick: () -> Unit,
 ) {
-    val cv = remember(info) { info.character.actors.firstOrNull()?.displayName }
+    val cv = info.character.actors.firstOrNull()?.localizedDisplayName()
     Column(
         Modifier
             .width(itemWidth)
@@ -245,7 +246,7 @@ private fun CharacterAvatarCell(
             )
         }
         Text(
-            info.character.displayName,
+            info.character.localizedDisplayName(),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -253,7 +254,7 @@ private fun CharacterAvatarCell(
             textAlign = TextAlign.Center,
         )
         Text(
-            cv ?: info.role.nameCn,
+            cv ?: info.role.localizedName(),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -346,14 +347,14 @@ private fun StaffGrid(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    person.position.nameCn ?: "",
+                    person.position.localizedName() ?: "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    person.personInfo.displayName,
+                    person.personInfo.localizedDisplayName(),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -389,7 +390,7 @@ private fun StaffKeyValueList(
                     .clickable { onClick(person) },
             ) {
                 Text(
-                    person.position.nameCn ?: "",
+                    person.position.localizedName() ?: "",
                     Modifier.width(labelWidth),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -397,7 +398,7 @@ private fun StaffKeyValueList(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    person.personInfo.displayName,
+                    person.personInfo.localizedDisplayName(),
                     Modifier.weight(1f).padding(start = 8.dp),
                     style = MaterialTheme.typography.bodyMedium,
                 )

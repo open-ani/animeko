@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import me.him188.ani.app.data.models.episode.nameOrNameCn
 import me.him188.ani.app.data.models.subject.SubjectCollectionInfo
 import me.him188.ani.app.data.models.subject.nameCnOrName
 import me.him188.ani.app.data.repository.media.ManualBrowseMemoryRepository
@@ -98,9 +99,13 @@ class SubjectDownloadsPresenter(
         combine(subject, downloads, histories.flow, requestState) { subject, downloads, histories, request ->
             val info = subject.value
             val historyByEpisode = histories.associateBy { it.episodeId }
+            val episodeInfoByEpisodeId = info?.episodes.orEmpty().associate { it.episodeId to it.episodeInfo }
             val items = downloads.value.orEmpty().map { snapshot ->
                 val history = snapshot.metadata.episodeId.toIntOrNull()?.let { historyByEpisode[it] }
-                snapshot.toDownloadItem(info?.collectionType, history)
+                val item = snapshot.toDownloadItem(info?.collectionType, history)
+                // 缓存记录只有一份剧集名, 条目加载完成后用当前的剧集原名补全, 以便按界面语言选择.
+                val episodeInfo = episodeInfoByEpisodeId[item.episodeId]
+                if (episodeInfo == null) item else item.copy(displayNameOriginal = episodeInfo.nameOrNameCn)
             }
             SubjectDownloadsUiState(
                 title = info?.subjectInfo?.nameCnOrName ?: initialTitle,
@@ -112,6 +117,7 @@ class SubjectDownloadsPresenter(
                 episodesFailed = subject.failed,
                 downloadsFailed = downloads.failed,
                 request = request.toRequestUiState(),
+                subjectInfo = info?.subjectInfo,
             )
         }.stateIn(scope, SharingStarted.WhileSubscribed(5000), SubjectDownloadsUiState(title = initialTitle))
 

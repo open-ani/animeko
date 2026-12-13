@@ -9,8 +9,12 @@
 
 package me.him188.ani.app.ui.download.subject
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import me.him188.ani.app.data.models.subject.SubjectInfo
 import me.him188.ani.app.ui.download.components.DownloadItem
+import me.him188.ani.app.ui.foundation.localizedDisplayName
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 
@@ -24,6 +28,12 @@ data class EpisodeDownloadItem(
     /** 剧集原名, 供"显示原名"设置开启时使用; 默认与 [title] 相同. */
     val originalTitle: String = title,
 )
+
+/**
+ * 剧集显示名: 按界面语言与「显示原名」设置, 在 [EpisodeDownloadItem.title] 与 [EpisodeDownloadItem.originalTitle] 中选择.
+ */
+@Composable
+fun EpisodeDownloadItem.localizedDisplayName(): String = localizedTitle(title, originalTitle)
 
 sealed interface SubjectDownloadListItem {
     val key: String
@@ -46,6 +56,10 @@ data class DownloadRequestUiState(
 
 @Immutable
 data class SubjectDownloadsUiState(
+    /**
+     * 已知的条目名, 用于条目信息加载完成前的标题与无法本地化的兜底.
+     * 条目信息可用时界面用 [subjectInfo] 按界面语言与「显示原名」设置选择标题, 见 [displayTitle].
+     */
     val title: String? = null,
     val items: List<SubjectDownloadListItem> = emptyList(),
     val downloads: List<DownloadItem> = emptyList(),
@@ -55,4 +69,15 @@ data class SubjectDownloadsUiState(
     val episodesFailed: Boolean = false,
     val downloadsFailed: Boolean = false,
     val request: DownloadRequestUiState = DownloadRequestUiState(),
+    /**
+     * 当前条目的完整信息, 尚未加载到时为 `null`. 页面标题经它按界面语言与「显示原名」设置本地化.
+     */
+    val subjectInfo: SubjectInfo? = null,
 )
+
+/**
+ * 页面标题栏显示的条目名: 条目信息可用时按界面语言与「显示原名」设置选择, 否则用已知的 [SubjectDownloadsUiState.title].
+ */
+@Composable
+fun SubjectDownloadsUiState.displayTitle(): String? =
+    subjectInfo?.localizedDisplayName() ?: title

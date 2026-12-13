@@ -37,6 +37,7 @@ import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import me.him188.ani.app.data.models.preference.NsfwMode
 import me.him188.ani.app.ui.exploration.search.SubjectPreviewItemInfo
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.tv.ui.foundation.focus.TvFocusKey
 import me.him188.ani.tv.ui.foundation.focus.TvFocusScope
 import me.him188.ani.tv.ui.foundation.focus.rememberTvFocusScope
@@ -193,7 +194,7 @@ private fun TvSearchResultsGrid(
             val details = results[index] ?: return@items
             TvPosterCard(
                 imageUrl = details.imageUrl,
-                title = details.title,
+                title = localizedTitle(details.title, details.originalTitle),
                 obscureImage = details.nsfw && details.nsfwMode == NsfwMode.BLUR,
                 onClick = { onClickSubject(details, index) },
                 memoryId = "search-${details.subjectId}",

@@ -64,6 +64,7 @@ import me.him188.ani.app.navigation.CommentThreadTarget
 import me.him188.ani.app.navigation.SubjectDetailPlaceholder
 import me.him188.ani.app.platform.LocalContext
 import me.him188.ani.app.platform.navigation.rememberAsyncBrowserNavigator
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.notification_check_update
@@ -469,7 +470,7 @@ private fun ReportResultDetail(
     )
     DetailField(
         stringResource(Lang.notification_report_target),
-        reportTargetText(content, display, useOriginalTitle).resolve(),
+        reportTargetText(content, display, useOriginalTitle, LocalContentLanguage.current).resolve(),
         Modifier.testTag(NotificationTestTags.REPORT_TARGET),
     )
     DetailField(
@@ -641,7 +642,7 @@ private fun CommentReplyDetail(
     actionInTopBar: Boolean,
 ) {
     val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
-    val overline = commentReplyTargetText(content, notification.display, useOriginalTitle)
+    val overline = commentReplyTargetText(content, notification.display, useOriginalTitle, LocalContentLanguage.current)
     NotificationHeadedDetail(
         notification = notification,
         overline = overline?.resolve(),

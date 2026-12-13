@@ -72,6 +72,8 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import me.him188.ani.app.domain.media.player.MediaCacheProgressInfo
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
+import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.tv_player_remote_back
 import me.him188.ani.app.ui.lang.tv_player_remote_confirm
@@ -92,6 +94,7 @@ import me.him188.ani.app.videoplayer.ui.progress.MediaProgressSliderDefaults
 import me.him188.ani.app.videoplayer.ui.progress.PlayerProgressSliderState
 import me.him188.ani.tv.ui.episode.TvEpisodeTitle
 import me.him188.ani.tv.ui.episode.TvPlayerOptionsState
+import me.him188.ani.tv.ui.episode.subjectDisplayName
 import me.him188.ani.tv.ui.episode.components.TvRemoteHint
 import me.him188.ani.tv.ui.episode.presentation.TvPlayerPanel
 import me.him188.ani.tv.ui.episode.presentation.title
@@ -178,7 +181,10 @@ internal fun TvPlayerTitleBar(title: TvEpisodeTitle, modifier: Modifier = Modifi
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                title.subjectName,
+                title.subjectDisplayName(
+                    useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle,
+                    language = LocalContentLanguage.current,
+                ),
                 style = MaterialTheme.typography.headlineSmall,
                 color = TvPlayerControlsDefaults.Content,
                 maxLines = 1,

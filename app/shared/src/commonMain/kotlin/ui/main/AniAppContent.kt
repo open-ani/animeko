@@ -746,6 +746,7 @@ private fun AniAppContentImpl(
             entry<NavRoutes.Schedule> { route ->
                 val vm = viewModel { ScheduleViewModel() }
                 val presentation by vm.presentationFlow.collectAsStateWithLifecycle()
+                val englishNames by vm.englishNames.collectAsStateWithLifecycle()
                 ScheduleScreen(
                     presentation,
                     onRetry = { vm.refresh() },
@@ -762,6 +763,8 @@ private fun AniAppContentImpl(
                     },
                     Modifier.fillMaxSize(),
                     windowInsets = windowInsets,
+                    englishNames = englishNames,
+                    onRequestEnglishNames = vm::requestEnglishNames,
                     navigationIcon = {
                         BackNavigationIconButton(
                             {

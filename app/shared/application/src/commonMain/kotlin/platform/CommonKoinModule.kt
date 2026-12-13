@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
+import me.him188.ani.app.data.models.subject.englishDisplayNameOrOriginal
 import me.him188.ani.app.data.models.preference.PikPakConfig
 import me.him188.ani.app.data.network.AniAnnouncementService
 import me.him188.ani.app.data.network.AniApiProvider
@@ -100,6 +101,7 @@ import me.him188.ani.app.domain.media.download.MediaDownloadManager
 import me.him188.ani.app.domain.mediasource.web.PageEvaluator
 import me.him188.ani.app.domain.mediasource.web.captcha.BrowserImageCaptchaSolver
 import me.him188.ani.app.domain.mediasource.web.captcha.CaptchaBrowserFactory
+import me.him188.ani.app.domain.subject.SubjectEnglishNameStore
 import me.him188.ani.app.domain.mediasource.web.captcha.ImageCaptchaRecognizer
 import me.him188.ani.app.domain.mediasource.web.captcha.MacCmsImageCaptchaSolver
 import me.him188.ani.app.domain.mediasource.web.captcha.WebSessionManager
@@ -292,6 +294,16 @@ private fun KoinApplication.otherModules(
         RemoteSubjectService(
             aniApiProvider.subjectApi,
             sessionManager = get(),
+        )
+    }
+    single<SubjectEnglishNameStore> {
+        SubjectEnglishNameStore(
+            scope = coroutineScope,
+            loadDisplayName = { subjectId ->
+                get<SubjectService>().getSubjectCollection(subjectId)?.let { subject ->
+                    englishDisplayNameOrOriginal(subject.aliases, subject.name, subject.nameCn)
+                }
+            },
         )
     }
     single<EpisodeService> {

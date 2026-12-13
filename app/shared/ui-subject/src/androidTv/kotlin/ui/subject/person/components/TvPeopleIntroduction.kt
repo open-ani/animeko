@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.him188.ani.app.domain.foundation.LoadError
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.people_no_information
 import me.him188.ani.app.ui.lang.person_details_basic_info
@@ -38,6 +39,7 @@ import me.him188.ani.tv.ui.subject.components.TvDetailsTextPlaceholder
 import me.him188.ani.tv.ui.subject.components.TvSubjectDetailsDefaults
 import me.him188.ani.tv.ui.subject.person.TvPeopleKind
 import me.him188.ani.tv.ui.subject.person.TvPeopleProfile
+import me.him188.ani.tv.ui.subject.person.displayNameIn
 import me.him188.ani.tv.ui.subject.person.peopleIntroductionTitle
 import me.him188.ani.tv.ui.subject.presentation.TvDetailsKey
 import org.jetbrains.compose.resources.stringResource
@@ -52,7 +54,7 @@ internal fun TvPeopleIntroduction(kind: TvPeopleKind, profile: TvPeopleProfile?,
                 Text(peopleIntroductionTitle(kind), color = TvSubjectDetailsDefaults.Content,
                     style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp))
             }
-            profile?.name?.let { Text(it, Modifier.padding(top = 10.dp), color = TvSubjectDetailsDefaults.SecondaryContent,
+            profile?.displayNameIn(LocalContentLanguage.current)?.let { Text(it, Modifier.padding(top = 10.dp), color = TvSubjectDetailsDefaults.SecondaryContent,
                 style = MaterialTheme.typography.titleMedium) }
             if (profileLoading) TvDetailsTextPlaceholder(Modifier.fillMaxWidth(.4f).padding(top = 10.dp), lines = 1)
             Spacer(Modifier.height(32.dp))

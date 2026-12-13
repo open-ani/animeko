@@ -54,6 +54,16 @@ data class CharacterInfo(
     val displayName get() = nameCn.takeIf { it.isNotBlank() } ?: name
 }
 
+/**
+ * 按内容语言选择的显示名.
+ *
+ * 角色只有原名与简体中文名: 中文界面用中文名, 其他语言用原名 (通常为日文).
+ */
+fun CharacterInfo.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> displayName
+    else -> name.ifBlank { nameCn }
+}
+
 @JvmInline
 @Immutable
 value class CharacterRole(
@@ -89,6 +99,17 @@ private val names by lazy(LazyThreadSafetyMode.PUBLICATION) {
 val CharacterRole.nameCn
     get() = names[id] ?: "未知"
 
+/**
+ * 按内容语言选择的角色定位名称.
+ *
+ * 中文界面使用 [CharacterRole.nameCn]; 其他语言使用 [characterRoleEnglishNames],
+ * 服务端新增且客户端没有英文名的定位回退中文名.
+ */
+fun CharacterRole.localizedNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> nameCn
+    else -> characterRoleEnglishNames[id] ?: nameCn
+}
+
 @Immutable
 enum class CharacterType {
     CHARACTER,
@@ -122,6 +143,16 @@ data class PersonInfo(
     override fun toString(): String {
         return "PersonInfo(id=$id, name='$name', type=$type, careers=$careers, imageLarge='$imageLarge', imageMedium=<omitted>, summary=<omitted>, locked=$locked, nameCn='$nameCn')"
     }
+}
+
+/**
+ * 按内容语言选择的显示名.
+ *
+ * 人物只有原名与简体中文名: 中文界面用中文名, 其他语言用原名 (通常为日文).
+ */
+fun PersonInfo.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> displayName
+    else -> name.ifBlank { nameCn }
 }
 
 @JvmInline

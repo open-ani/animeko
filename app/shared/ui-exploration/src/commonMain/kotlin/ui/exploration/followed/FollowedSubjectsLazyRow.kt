@@ -51,11 +51,10 @@ import me.him188.ani.app.data.models.subject.FollowedSubjectInfo
 import me.him188.ani.app.data.models.subject.TestFollowedSubjectInfos
 import me.him188.ani.app.data.models.subject.listCoverUrl
 import me.him188.ani.app.data.models.subject.hasNewEpisodeToPlay
-import me.him188.ani.app.data.models.subject.preferredDisplayName
 import me.him188.ani.app.data.models.subject.subjectInfo
 import me.him188.ani.app.ui.external.placeholder.placeholder
 import me.him188.ani.app.ui.foundation.AsyncImage
-import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.layout.BasicCarouselItem
 import me.him188.ani.app.ui.foundation.layout.CarouselItemDefaults
@@ -189,9 +188,8 @@ private fun FollowedSubjectItem(
     shape: Shape,
     modifier: Modifier = Modifier,
 ) {
-    val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
     BasicCarouselItem(
-        label = { CarouselItemDefaults.Text(item?.subjectInfo?.preferredDisplayName(useOriginalTitle) ?: "") },
+        label = { CarouselItemDefaults.Text(item?.subjectInfo?.localizedDisplayName() ?: "") },
         modifier.placeholder(item == null, shape = shape),
         supportingText = {
             if (item != null) {
@@ -219,7 +217,7 @@ private fun FollowedSubjectItem(
                 AsyncImage(
                     item.subjectInfo.listCoverUrl,
                     modifier = Modifier.size(imageSize),
-                    contentDescription = item.subjectInfo.preferredDisplayName(useOriginalTitle),
+                    contentDescription = item.subjectInfo.localizedDisplayName(),
                     contentScale = ContentScale.Crop,
                 )
             }

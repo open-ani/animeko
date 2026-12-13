@@ -88,7 +88,7 @@ fun SubjectDownloadsPage(
                 title = {
                     Text(
                         if (selection.inSelection) stringResource(Lang.cache_management_selected_count, selected.size)
-                        else state.title.orEmpty(),
+                        else state.displayTitle().orEmpty(),
                     )
                 },
                 navigationIcon = {

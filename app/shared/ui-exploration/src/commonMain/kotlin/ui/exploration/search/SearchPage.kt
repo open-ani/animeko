@@ -53,6 +53,7 @@ import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldValue
 import androidx.compose.material3.adaptive.navigation.ThreePaneScaffoldNavigator
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +92,8 @@ import me.him188.ani.app.ui.adaptive.AdaptiveSearchBar
 import me.him188.ani.app.ui.adaptive.AniListDetailPaneScaffold
 import me.him188.ani.app.ui.adaptive.AniTopAppBar
 import me.him188.ani.app.ui.adaptive.PaneScope
+import me.him188.ani.app.data.models.subject.ContentLanguage
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.interaction.onEnterKeyEvent
@@ -127,6 +130,15 @@ fun SearchPage(
     val backToTopText = stringResource(Lang.exploration_search_back_to_top)
     val coroutineScope = rememberCoroutineScope()
     val items = state.searchState.collectItemsWithLifecycle()
+    val language = LocalContentLanguage.current
+    val showEnglishNames = language == ContentLanguage.ENGLISH
+    val englishNames by state.englishNames.collectAsStateWithLifecycle()
+    // 搜索接口只下发中文名与原名. 英文界面下按 subjectId 补全英文显示名, 中文界面不发起请求.
+    LaunchedEffect(showEnglishNames, items.itemCount) {
+        if (showEnglishNames) {
+            state.requestEnglishNames(items.itemSnapshotList.items.mapNotNull { it?.subjectId })
+        }
+    }
     val focusManager = LocalFocusManager.current
     var isSearchBarExpanded by rememberSaveable { mutableStateOf(false) }
     var layoutKind by rememberSaveable { mutableStateOf(SearchResultLayoutKind.COVER) }
@@ -166,6 +178,7 @@ fun SearchPage(
                 SearchResultColumn(
                     items = items,
                     layoutKind = layoutKind,
+                    localizedNames = if (showEnglishNames) englishNames else emptyMap(),
                     summary = {
                         if (state.hasActiveSearch) {
                             SearchSummary(

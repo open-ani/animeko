@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import me.him188.ani.app.data.models.subject.FollowedSubjectInfo
 import me.him188.ani.app.data.models.subject.SubjectCollectionInfo
+import me.him188.ani.app.ui.foundation.localizedDisplayName
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.exploration_load_failed
 import me.him188.ani.app.ui.lang.exploration_loading
@@ -138,14 +140,21 @@ internal fun TvExplorationHero(
                         if (loading) {
                             TvExplorationHeroIdentityPlaceholder()
                         } else {
-                            TvDetailsTitle(
-                                collection?.subjectInfo?.displayName ?: subject?.title ?: stringResource(
+                            val title = when {
+                                collection?.subjectInfo != null ->
+                                    collection.subjectInfo.localizedDisplayName()
+
+                                subject != null -> localizedTitle(subject.title, subject.originalTitle)
+                                else -> stringResource(
                                     when (loadState) {
                                         is LoadState.Loading -> Lang.exploration_loading
                                         is LoadState.Error -> Lang.exploration_load_failed
                                         else -> Lang.subject_details_empty
                                     },
-                                ),
+                                )
+                            }
+                            TvDetailsTitle(
+                                title,
                                 Modifier.fillMaxWidth().testTag("tv-exploration-featured-title"),
                             )
                             HomeMetadata(collection, Modifier.testTag("tv-exploration-featured-metadata-${subject?.subjectId}"))
@@ -226,8 +235,13 @@ internal fun TvExplorationHero(
                     ),
                     verticalArrangement = Arrangement.Bottom,
                 ) {
+                    val title = when {
+                        collection?.subjectInfo != null -> collection.subjectInfo.localizedDisplayName()
+                        subject != null -> localizedTitle(subject.title, subject.originalTitle)
+                        else -> ""
+                    }
                     TvDetailsTitle(
-                        collection?.subjectInfo?.displayName ?: subject?.title.orEmpty(),
+                        title,
                         Modifier.widthIn(max = 620.dp).fillMaxWidth().testTag("tv-exploration-preview-title"),
                     )
                     if (collection != null) {

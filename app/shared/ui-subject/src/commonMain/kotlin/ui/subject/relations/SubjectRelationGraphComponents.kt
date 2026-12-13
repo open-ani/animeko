@@ -48,12 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.SubjectRelationGraphBranch
 import me.him188.ani.app.data.models.subject.SubjectRelationGraphMainNode
 import me.him188.ani.app.data.models.subject.SubjectRelationGraphPlatform
 import me.him188.ani.app.data.models.subject.SubjectRelationGraphSubject
 import me.him188.ani.app.platform.currentAniBuildConfig
 import me.him188.ani.app.ui.foundation.AsyncImage
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_collection_doing
 import me.him188.ani.app.ui.lang.subject_collection_done
@@ -115,6 +117,21 @@ internal object SubjectRelationGraphDefaults {
 internal enum class TimelineDot { CURRENT, REACHED, UPCOMING }
 
 internal enum class TimelineLine { NONE, REACHED, UPCOMING }
+
+/**
+ * 按内容语言选择的条目名: 中文界面用中文名, 其他语言用原名.
+ *
+ * 系列关系图不提供「显示原名」开关, 因此与 `SubjectInfo.localizedDisplayName` 不同, 只随界面语言变化.
+ */
+internal fun SubjectRelationGraphSubject.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> displayName
+    else -> name.ifBlank { nameCn }
+}
+
+/** 按当前界面语言选择的条目名, 见 [displayNameIn]. */
+@Composable
+internal fun SubjectRelationGraphSubject.localizedDisplayName(): String =
+    displayNameIn(LocalContentLanguage.current)
 
 /**
  * 在左侧画纵向时间线: 一条贯穿整个高度的线, 位于 [dotCenterY] 的节点圆点, 以及从圆点向右连到条目的横线.
@@ -236,7 +253,7 @@ internal fun SubjectRelationGraphPoster(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             MainNodeLabel(node, ordinal, isCurrent)
             Text(
-                subject.displayName,
+                subject.localizedDisplayName(),
                 style = MaterialTheme.typography.titleSmall,
                 minLines = 2,
                 maxLines = 2,
@@ -289,7 +306,7 @@ internal fun SubjectRelationGraphCompactCard(
                     CollectionTypeText(subject.collectionType)
                 }
                 Text(
-                    subject.displayName,
+                    subject.localizedDisplayName(),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -365,7 +382,7 @@ internal fun SubjectRelationGraphBranchList(
         visible.forEachIndexed { index, branch ->
             BranchRow(
                 branch,
-                name = remember(branch, seriesName) { branch.subject.displayName.removeSeriesPrefix(seriesName) },
+                name = branch.subject.localizedDisplayName().removeSeriesPrefix(seriesName),
                 isCurrent = branch.subject.subjectId == currentSubjectId,
                 nameMaxLines = nameMaxLines,
                 onClick = { onClick(branch.subject) },

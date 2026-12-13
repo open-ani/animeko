@@ -43,9 +43,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.tools.getOrZero
 import me.him188.ani.app.ui.download.DownloadActionDropdown
 import me.him188.ani.app.ui.download.DeleteActionDialog
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.lang.Lang
@@ -56,6 +58,7 @@ import me.him188.ani.app.ui.lang.cache_episode_status_paused
 import me.him188.ani.app.ui.lang.cache_episode_watched_progress
 import me.him188.ani.app.ui.lang.cache_filter_status_finished
 import me.him188.ani.app.ui.lang.cache_management_episode_label
+import me.him188.ani.app.ui.lang.cache_management_episode_label_only
 import me.him188.ani.app.ui.lang.cache_management_invalid_cache_info
 import me.him188.ani.app.ui.lang.cache_management_more_actions
 import me.him188.ani.app.ui.lang.cache_management_play
@@ -146,9 +149,15 @@ fun DownloadRow(
 
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val title = if (showSubjectTitle) {
-                        episode.subjectName
+                        episode.localizedSubjectName()
+                    } else if (
+                        LocalContentLanguage.current == ContentLanguage.ENGLISH &&
+                        episode.displayNameOriginal.isNullOrBlank()
+                    ) {
+                        // 缓存记录没有剧集原名时, 英文界面只显示集号, 避免显示中文剧集名.
+                        stringResource(Lang.cache_management_episode_label_only, episode.sort.toString())
                     } else {
-                        stringResource(Lang.cache_management_episode_label, episode.sort, episode.displayName)
+                        stringResource(Lang.cache_management_episode_label, episode.sort, episode.localizedDisplayName())
                     }
                     Text(
                         title,

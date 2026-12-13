@@ -999,6 +999,7 @@
     <string name="cache_episode_status_paused">已暫停</string>
     <string name="cache_episode_watched_progress">已觀看 %1$s</string>
     <string name="cache_management_episode_label">第%1$d話 · %2$s</string>
+    <string name="cache_management_episode_label_only">第%1$s話</string>
     <string name="cache_management_more_actions">更多操作</string>
     <string name="cache_management_play">播放</string>
     <string name="cache_management_invalid_cache_info">下載資訊無效，無法播放</string>

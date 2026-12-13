@@ -30,6 +30,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.him188.ani.app.ui.foundation.localizedName
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_details_no_summary
 import me.him188.ani.app.ui.lang.subject_details_summary
@@ -76,7 +77,7 @@ internal fun TvSubjectDescription(
                     details.info.tags.distinctBy { it.name }.forEach { tag ->
                         key(tag.name) {
                             TvDetailsAction(
-                                label = tag.name,
+                                label = tag.localizedName(),
                                 onClick = { onTag(tag.name) },
                                 modifier = Modifier.tvFocusAnchor(focus, TvDetailsKey("tag:${tag.name}"))
                                     .testTag("tv-description-tag:${tag.name}"),

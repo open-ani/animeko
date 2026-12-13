@@ -60,12 +60,15 @@ import me.him188.ani.app.data.models.person.InfoboxRowInfo
 import me.him188.ani.app.data.models.person.PersonCastInfo
 import me.him188.ani.app.data.models.person.PersonDetailsInfo
 import me.him188.ani.app.data.models.person.PersonWorkInfo
-import me.him188.ani.app.data.models.subject.nameCn
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.ui.external.placeholder.placeholder
 import me.him188.ani.app.ui.foundation.AsyncImage
 import me.him188.ani.app.ui.foundation.ImageViewer
 import me.him188.ani.app.ui.foundation.ImageViewerHandler
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
+import me.him188.ani.app.ui.foundation.localizedDisplayName
+import me.him188.ani.app.ui.foundation.localizedName
 import me.him188.ani.app.ui.foundation.rememberImageViewerHandler
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.foundation.theme.LocalAppChromeHazeState
@@ -99,9 +102,11 @@ fun PersonDetailsScreen(
     val details by vm.details.collectAsState()
     val casts = vm.castsPager.collectAsLazyPagingItems()
     val works = vm.worksPager.collectAsLazyPagingItems()
+    val person = details?.person
+    val personName = person?.localizedDisplayName() ?: ""
 
     PeopleDetailsScaffold(
-        topBarTitle = details?.person?.displayName ?: "",
+        topBarTitle = personName,
         navigationIcon = navigationIcon,
         windowInsets = windowInsets,
         isPlaceholder = details == null,
@@ -109,8 +114,8 @@ fun PersonDetailsScreen(
         sidebarInfo = details?.infobox.orEmpty(),
         titleBlock = { isPlaceholder ->
             PeopleTitleBlock(
-                displayName = details?.person?.displayName ?: "",
-                originalName = details?.person?.name,
+                displayName = personName,
+                originalName = person?.let { secondaryPersonName(it.name, it.nameCn) },
                 metaLine = peopleMetaLine(personKindLabel(details?.career.orEmpty()), details?.collects ?: 0),
                 isPlaceholder = isPlaceholder,
             )
@@ -140,9 +145,11 @@ fun CharacterDetailsScreen(
 ) {
     val details by vm.details.collectAsState()
     val subjects = vm.subjectsPager.collectAsLazyPagingItems()
+    val character = details?.character
+    val characterName = character?.localizedDisplayName() ?: ""
 
     PeopleDetailsScaffold(
-        topBarTitle = details?.character?.displayName ?: "",
+        topBarTitle = characterName,
         navigationIcon = navigationIcon,
         windowInsets = windowInsets,
         isPlaceholder = details == null,
@@ -150,8 +157,8 @@ fun CharacterDetailsScreen(
         sidebarInfo = details?.infobox.orEmpty(),
         titleBlock = { isPlaceholder ->
             PeopleTitleBlock(
-                displayName = details?.character?.displayName ?: "",
-                originalName = details?.character?.name,
+                displayName = characterName,
+                originalName = character?.let { secondaryPersonName(it.name, it.nameCn) },
                 metaLine = peopleMetaLine(characterRoleLabel(details?.role ?: 1), details?.collects ?: 0),
                 isPlaceholder = isPlaceholder,
             )
@@ -414,11 +421,12 @@ internal fun PersonDetailsContentColumn(
     imageViewer: ImageViewerHandler? = null,
 ) {
     var showAllComments by rememberSaveable { mutableStateOf(false) }
+    val person = details?.person
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         PeopleHeaderRow(
             imageUrl = details?.person?.imageLarge,
-            displayName = details?.person?.displayName ?: "",
-            originalName = details?.person?.name,
+            displayName = person?.localizedDisplayName() ?: "",
+            originalName = person?.let { secondaryPersonName(it.name, it.nameCn) },
             metaLine = peopleMetaLine(personKindLabel(details?.career.orEmpty()), details?.collects ?: 0),
             isPlaceholder = details == null,
             onClickImage = imageViewer.viewImageOrNull(details?.person?.imageLarge),
@@ -458,8 +466,8 @@ private fun PersonStrips(
     ) { cast ->
         PeoplePortraitCard(
             imageUrl = cast.character.imageMedium,
-            name = cast.character.displayName,
-            caption = cast.subject.displayName,
+            name = cast.character.localizedDisplayName(),
+            caption = cast.subject.localizedDisplayName(),
             onClick = { navigation.onClickCharacter(cast.character.id) },
         )
     }
@@ -470,7 +478,7 @@ private fun PersonStrips(
     ) { work ->
         PeopleSubjectCard(
             subject = work.subject,
-            caption = work.roleNames.firstOrNull(),
+            caption = work.roleNamesIn(LocalContentLanguage.current).firstOrNull(),
             onClick = { navigation.onClickSubject(work.subject) },
         )
     }
@@ -483,8 +491,8 @@ private fun PersonStrips(
         ) { cast ->
             PersonCard(
                 avatarUrl = cast.character.imageMedium,
-                name = cast.character.displayName,
-                relation = cast.subject.displayName,
+                name = cast.character.localizedDisplayName(),
+                relation = cast.subject.localizedDisplayName(),
                 modifier = Modifier
                     .clip(MaterialTheme.shapes.small)
                     .clickable { navigation.onClickCharacter(cast.character.id) },
@@ -499,8 +507,8 @@ private fun PersonStrips(
         ) { work ->
             PersonCard(
                 avatarUrl = work.subject.imageLarge,
-                name = work.subject.displayName,
-                relation = work.roleNames.joinToString("、"),
+                name = work.subject.localizedDisplayName(),
+                relation = joinRoleNames(work.roleNamesIn(LocalContentLanguage.current)),
                 modifier = Modifier
                     .clip(MaterialTheme.shapes.small)
                     .clickable { navigation.onClickSubject(work.subject) },
@@ -508,6 +516,12 @@ private fun PersonStrips(
         }
     }
 }
+
+/** 参与方式列表的连接分隔符: 中文用顿号, 其他语言用逗号. */
+@Composable
+private fun joinRoleNames(names: List<String>): String = names.joinToString(
+    if (LocalContentLanguage.current == ContentLanguage.CHINESE) "、" else ", ",
+)
 
 /**
  * 角色详情单栏内容列 (Compact 页与侧边预览共用). 不含滚动.
@@ -522,11 +536,12 @@ internal fun CharacterDetailsContentColumn(
     imageViewer: ImageViewerHandler? = null,
 ) {
     var showAllComments by rememberSaveable { mutableStateOf(false) }
+    val character = details?.character
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         PeopleHeaderRow(
             imageUrl = details?.character?.imageLarge,
-            displayName = details?.character?.displayName ?: "",
-            originalName = details?.character?.name,
+            displayName = character?.localizedDisplayName() ?: "",
+            originalName = character?.let { secondaryPersonName(it.name, it.nameCn) },
             metaLine = peopleMetaLine(characterRoleLabel(details?.role ?: 1), details?.collects ?: 0),
             isPlaceholder = details == null,
             onClickImage = imageViewer.viewImageOrNull(details?.character?.imageLarge),
@@ -566,7 +581,7 @@ private fun CharacterStrips(
                 for (actor in actors) {
                     PeoplePortraitCard(
                         imageUrl = actor.imageMedium,
-                        name = actor.displayName,
+                        name = actor.localizedDisplayName(),
                         caption = null,
                         onClick = { navigation.onClickPerson(actor.id) },
                         width = 76.dp,
@@ -583,7 +598,7 @@ private fun CharacterStrips(
     ) { item ->
         PeopleSubjectCard(
             subject = item.subject,
-            caption = item.role.nameCn,
+            caption = item.role.localizedName(),
             onClick = { navigation.onClickSubject(item.subject) },
         )
     }
@@ -596,8 +611,8 @@ private fun CharacterStrips(
         ) { item ->
             PersonCard(
                 avatarUrl = item.subject.imageLarge,
-                name = item.subject.displayName,
-                relation = item.role.nameCn,
+                name = item.subject.localizedDisplayName(),
+                relation = item.role.localizedName(),
                 modifier = Modifier
                     .clip(MaterialTheme.shapes.small)
                     .clickable { navigation.onClickSubject(item.subject) },
