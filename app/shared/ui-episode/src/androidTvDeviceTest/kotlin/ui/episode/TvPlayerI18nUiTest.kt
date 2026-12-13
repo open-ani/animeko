@@ -68,6 +68,10 @@ import me.him188.ani.app.ui.framework.AniComposeUiTest
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.comment_read_full
+import me.him188.ani.app.ui.lang.danmaku_quality
+import me.him188.ani.app.ui.lang.danmaku_quality_scope
+import me.him188.ani.app.ui.lang.danmaku_quality_standard
+import me.him188.ani.app.ui.lang.danmaku_quality_standard_description
 import me.him188.ani.app.ui.lang.media_captcha_image
 import me.him188.ani.app.ui.lang.media_captcha_required_message
 import me.him188.ani.app.ui.lang.media_subtitle_language_chinese_simplified
@@ -91,6 +95,7 @@ import me.him188.ani.app.ui.lang.watch_together_join_failed
 import me.him188.ani.app.ui.lang.watch_together_title
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
+import me.him188.ani.tv.ui.episode.danmaku.TvDanmakuProperty
 import me.him188.ani.tv.ui.episode.playback.TvSkipPrompt
 import me.him188.ani.tv.ui.episode.presentation.TvPlaybackSnapshot
 import me.him188.ani.tv.ui.episode.presentation.TvPlayerAction
@@ -341,6 +346,31 @@ class TvPlayerI18nUiTest {
                 "Host explanation must remain above the list's bottom fade",
             )
             onNodeWithTag("tv-together-leave").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun narrowDanmakuQualityKeepsTheEnglishValueOnOneLine() = withPlayerTestLocale("en-US") {
+        runAniComposeUiTest {
+            val fixture = Fixture("en-US").apply {
+                width = 720.dp
+                fontScale = 1.3f
+            }
+            showPlayer(fixture)
+            openPanel(TvPlayerPanel.DanmakuSettings)
+            repeat(TvDanmakuProperty.Quality.ordinal) { key(Key.DirectionDown) }
+            val row = onNodeWithTag("tv-danmaku-property-Quality")
+            val standard = playerTestString(Lang.danmaku_quality_standard)
+            row.assertIsFocused()
+            assertTextFits(standard, maxLines = 1)
+            key(Key.DirectionCenter)
+            row.assertIsFocused()
+            assertTextFits(playerTestString(Lang.danmaku_quality), maxLines = 1)
+            assertTextFits(standard, maxLines = 1)
+            assertTextFits(
+                playerTestString(Lang.danmaku_quality_scope) + "\n" + playerTestString(Lang.danmaku_quality_standard_description),
+                maxLines = 4,
+            )
         }
     }
 

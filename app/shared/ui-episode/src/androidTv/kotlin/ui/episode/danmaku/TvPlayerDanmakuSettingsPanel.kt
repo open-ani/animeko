@@ -147,7 +147,7 @@ internal fun TvPlayerDanmakuSettingsPanel(
                     TvDanmakuAdjustmentRow(
                         label, value,
                         adjusting = isAdjusting,
-                        supportingText = if (property == TvDanmakuProperty.Quality && isAdjusting) {
+                        adjustmentDescription = if (property == TvDanmakuProperty.Quality) {
                             stringResource(Lang.danmaku_quality_scope) + "\n" + danmakuQualityDescription(qualityFilter)
                         } else null,
                         onAdjustingChange = { entered -> onDanmakuAdjustmentChange(adjustment.takeIf { entered }) },
