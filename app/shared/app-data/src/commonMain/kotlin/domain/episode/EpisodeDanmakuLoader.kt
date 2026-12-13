@@ -19,14 +19,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.withIndex
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.repository.danmaku.SearchDanmakuRequest
 import me.him188.ani.app.domain.danmaku.DanmakuFetcher
 import me.him188.ani.app.domain.danmaku.DanmakuLoaderImpl
@@ -38,12 +38,10 @@ import me.him188.ani.app.domain.danmaku.sourceProvider
 import me.him188.ani.app.domain.danmaku.toFetchRequest
 import me.him188.ani.app.domain.media.player.data.filenameOrNull
 import me.him188.ani.app.domain.settings.GetDanmakuRegexFilterListFlowUseCase
-import me.him188.ani.danmaku.api.DanmakuCollection
-import me.him188.ani.danmaku.api.DanmakuTimeline
 import me.him188.ani.danmaku.api.DanmakuEvent
 import me.him188.ani.danmaku.api.DanmakuInfo
 import me.him188.ani.danmaku.api.DanmakuServiceId
-import me.him188.ani.danmaku.api.DanmakuSession
+import me.him188.ani.danmaku.api.DanmakuTimeline
 import me.him188.ani.danmaku.api.TimeBasedDanmakuSession
 import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
 import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
@@ -70,8 +68,9 @@ class EpisodeDanmakuLoader(
     getDanmakuRegexFilterListFlowUseCase: GetDanmakuRegexFilterListFlowUseCase,
     backgroundScope: CoroutineScope,
     sharingStarted: SharingStarted = SharingStarted.WhileSubscribed(),
-    private val danmakuTextConversion: Flow<DanmakuTextConversionSettings> =
+    danmakuTextConversion: Flow<DanmakuTextConversionSettings> =
         flowOf(DanmakuTextConversionSettings.Default),
+    qualityFilter: Flow<DanmakuQualityFilter> = flowOf(DanmakuQualityFilter.STANDARD),
 ) {
     private val flowScope = backgroundScope
 
@@ -117,15 +116,23 @@ class EpisodeDanmakuLoader(
 
     private val danmakuTextConverter = DanmakuTextConverter()
 
-    private val danmakuSessionFlow: Flow<DanmakuSession> =
-        combine(config, danmakuTextConversion) { configMap, conversion -> configMap to conversion }
-            .mapLatest { (configMap, conversion) ->
-                createDanmakuCollection(danmakuLoader.fetchResultFlow, configMap, conversion).at(
-                    progress = player.currentPositionMillis.map { it.milliseconds },
-                    playbackSpeed = { player.features[PlaybackSpeed]?.value ?: 1f },
-                    danmakuRegexFilterList = getDanmakuRegexFilterListFlowUseCase(),
-                )
-            }.shareIn(flowScope, started = sharingStarted, replay = 1)
+    // 同一批显示设置下的多次来源更新共用版本号，允许弹弹play直连与服务端池平滑交接。
+    private val displaySettings = combine(config, danmakuTextConversion, qualityFilter, ::DisplaySettings)
+        .distinctUntilChanged()
+        .withIndex()
+
+    /** 设置只影响展示，播放器和详情共用一次清洗及繁简转换。 */
+    val displayFlow: Flow<DanmakuDisplaySnapshot> = combine(
+        danmakuLoader.fetchResultFlow, displaySettings, ::Pair,
+    ).mapLatest { (results, settings) ->
+        prepareDisplay(results.orEmpty(), settings.value, settings.index)
+    }.shareIn(flowScope, started = sharingStarted, replay = 1)
+
+    private val session = TimeBasedDanmakuSession.createWithUpdates(displayFlow.map { it.timeline }).at(
+        progress = player.currentPositionMillis.map { it.milliseconds },
+        playbackSpeed = { player.features[PlaybackSpeed]?.value ?: 1f },
+        danmakuRegexFilterList = getDanmakuRegexFilterListFlowUseCase(),
+    )
 
     val danmakuLoadingStateFlow: StateFlow<DanmakuLoadingState> = danmakuLoader.danmakuLoadingStateFlow
 
@@ -134,21 +141,12 @@ class EpisodeDanmakuLoader(
         danmakuLoader.fetchResultFlow.onStart { emit(null) },
         configFlow,
     ) { results, configs ->
-        results.orEmpty().map {
-            DanmakuFetchResultWithConfig(
-                it.sourceProvider,
-                it.matchInfo.serviceId,
-                it.matchInfo,
-                configs[it.matchInfo.serviceId] ?: DanmakuOriginConfig.Default,
-            )
-        }
+        results.orEmpty().map { it.withConfig(configs) }
     }.shareIn(flowScope, started = sharingStarted, replay = 1)
 
-    val danmakuEventFlow: Flow<DanmakuEvent> = danmakuSessionFlow.flatMapLatest { it.events }
+    val danmakuEventFlow: Flow<DanmakuEvent> = session.events
 
-    suspend fun requestRepopulate() {
-        danmakuSessionFlow.first().requestRepopulate()
-    }
+    fun requestRepopulate() = session.requestRepopulate()
 
     fun getInteractiveDanmakuFetcherOrNull(providerId: DanmakuProviderId?): DanmakuFetcher? {
         return danmakuRepository.getInteractiveDanmakuFetcherOrNull(providerId ?: return null)
@@ -172,50 +170,77 @@ class EpisodeDanmakuLoader(
         }
     }
 
-    private fun Map<DanmakuServiceId, DanmakuOriginConfig>.getConfigOrDefault(providerId: DanmakuServiceId) =
-        this[providerId] ?: DanmakuOriginConfig.Default
+    private fun Map<DanmakuServiceId, DanmakuOriginConfig>.getConfigOrDefault(serviceId: DanmakuServiceId) =
+        this[serviceId] ?: DanmakuOriginConfig.Default
 
-    private fun createDanmakuCollection(
-        danmakuListFlow: Flow<List<DanmakuFetchResult>?>,
-        config: Map<DanmakuServiceId, DanmakuOriginConfig>,
-        textConversion: DanmakuTextConversionSettings,
-    ): DanmakuCollection {
-        return TimeBasedDanmakuSession.createWithUpdates(
-            danmakuListFlow.map { snapshot ->
-                val results = snapshot.orEmpty()
-                val dandanplay = results.filter { it.providerId == DanmakuProviderId.Dandanplay }
-                val items = results.flatMap { result ->
-                    val config = config[result.matchInfo.serviceId] ?: DanmakuOriginConfig.Default
+    private data class DisplaySettings(
+        val origins: Map<DanmakuServiceId, DanmakuOriginConfig>,
+        val conversion: DanmakuTextConversionSettings,
+        val quality: DanmakuQualityFilter,
+    )
 
-                    if (!config.enabled) {
-                        return@flatMap emptyList()
-                    }
-
-                    result.list
-                        .mapNotNull { danmaku ->
-                            val newText = sanitizeDanmakuText(danmaku.text) ?: return@mapNotNull null
-                            danmaku.copy(
-                                content = danmaku.content.copy(
-                                    playTimeMillis = danmaku.playTimeMillis + config.shiftMillis,
-                                    text = newText,
-                                ),
-                            )
-                        }
-                        .let { list ->
-                            danmakuTextConverter.convertDanmakuInfos(
-                                list,
-                                result.matchInfo.serviceId,
-                                textConversion,
-                            )
-                        }
-                }
-                DanmakuTimeline(
-                    items, sourceRevision = dandanplay.firstOrNull()?.matchInfo,
-                    continuesFrom = dandanplay.firstOrNull()?.continuesFrom,
-                    services = dandanplay.mapTo(mutableSetOf()) { it.matchInfo.serviceId },
-                )
-            },
+    private fun DanmakuFetchResult.withConfig(configs: Map<DanmakuServiceId, DanmakuOriginConfig>) =
+        DanmakuFetchResultWithConfig(
+            sourceProvider, matchInfo.serviceId, matchInfo, configs.getConfigOrDefault(matchInfo.serviceId),
         )
+
+    private suspend fun prepareDisplay(
+        results: List<DanmakuFetchResult>,
+        settings: DisplaySettings,
+        revision: Int,
+    ): DanmakuDisplaySnapshot {
+        val dandanplay = results.filter { it.providerId == DanmakuProviderId.Dandanplay }
+        val items = results.flatMap { result ->
+            val service = result.matchInfo.serviceId
+            val origin = settings.origins.getConfigOrDefault(service)
+            if (!origin.enabled) return@flatMap emptyList()
+
+            val cleaned = result.list.mapNotNull { danmaku ->
+                if (!settings.quality.accepts(danmaku.quality)) return@mapNotNull null
+                val text = sanitizeDanmakuText(danmaku.text) ?: return@mapNotNull null
+                danmaku.copy(
+                    serviceId = service,
+                    content = danmaku.content.copy(
+                        playTimeMillis = danmaku.playTimeMillis + origin.shiftMillis,
+                        text = text,
+                    ),
+                )
+            }
+            danmakuTextConverter.convertDanmakuInfos(cleaned, service, settings.conversion)
+        }
+
+        return DanmakuDisplaySnapshot(
+            timeline = DanmakuTimeline(
+                items,
+                sourceRevision = dandanplay.firstOrNull()?.matchInfo,
+                continuesFrom = dandanplay.firstOrNull()?.continuesFrom,
+                services = dandanplay.mapTo(mutableSetOf()) { it.matchInfo.serviceId },
+                displayRevision = revision,
+            ),
+            sources = results.map { it.withConfig(settings.origins) },
+            textConversion = settings.conversion,
+            qualityFilter = settings.quality,
+            recoveryFilter = if (items.isEmpty()) findRecoveryFilter(results, settings) else null,
+        )
+    }
+
+    /** 只在列表为空时检查被排除的有效文本，优先推荐能恢复内容的最严格档位。 */
+    private fun findRecoveryFilter(
+        results: List<DanmakuFetchResult>,
+        settings: DisplaySettings,
+    ): DanmakuQualityFilter? {
+        if (settings.quality == DanmakuQualityFilter.ALL) return null
+        var fallback: DanmakuQualityFilter? = null
+        for (result in results) {
+            if (!settings.origins.getConfigOrDefault(result.matchInfo.serviceId).enabled) continue
+            for (item in result.list) {
+                if (settings.quality.accepts(item.quality) || sanitizeDanmakuText(item.text) == null) continue
+                if (DanmakuQualityFilter.STANDARD.accepts(item.quality)) return DanmakuQualityFilter.STANDARD
+                fallback = DanmakuQualityFilter.ALL
+                if (settings.quality == DanmakuQualityFilter.STANDARD) return fallback
+            }
+        }
+        return fallback
     }
 
     private fun sanitizeDanmakuText(text: String): String? {
@@ -239,38 +264,17 @@ class EpisodeDanmakuLoader(
         danmakuLoader.overrideResults(subjectId, episodeId, provider, result)
     }
 
-    /**
-     * 获取所有弹幕数据的流，用于弹幕列表显示
-     */
-    val allDanmakuFlow: Flow<List<DanmakuInfo>> = combine(
-        fetchResults,
-        danmakuLoader.fetchResultFlow.onStart { emit(null) },
-        danmakuTextConversion,
-    ) { fetchResultsWithConfig, rawResults, textConversion ->
-        rawResults?.flatMap { result ->
-            val configResult = fetchResultsWithConfig.find { it.serviceId == result.matchInfo.serviceId }
-            if (configResult?.config?.enabled == true) {
-                result.list.mapNotNull { danmaku ->
-                    val newText = sanitizeDanmakuText(danmaku.text) ?: return@mapNotNull null
-                    danmaku.copy(
-                        serviceId = result.matchInfo.serviceId,
-                        content = danmaku.content.copy(
-                            playTimeMillis = danmaku.playTimeMillis + configResult.config.shiftMillis,
-                            text = newText,
-                        ),
-                    )
-                }.let { list ->
-                    danmakuTextConverter.convertDanmakuInfos(
-                        list,
-                        result.matchInfo.serviceId,
-                        textConversion,
-                    )
-                }
-            } else emptyList()
-        } ?: emptyList()
-    }.shareIn(flowScope, started = SharingStarted.WhileSubscribed(5000), replay = 1)
-
+    val allDanmakuFlow: Flow<List<DanmakuInfo>> = displayFlow.map { it.timeline.items }
 }
+
+/** 同一批结果的播放时间轴、来源状态和列表信息，保留原始匹配计数。 */
+class DanmakuDisplaySnapshot(
+    val timeline: DanmakuTimeline,
+    val sources: List<DanmakuFetchResultWithConfig>,
+    val textConversion: DanmakuTextConversionSettings,
+    val qualityFilter: DanmakuQualityFilter,
+    val recoveryFilter: DanmakuQualityFilter?,
+)
 
 /**
  * 配置一个弹幕数据源

@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.him188.ani.app.data.models.comment.CommentReportTargetType
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
 import me.him188.ani.app.data.models.episode.EpisodeInfo
 import me.him188.ani.app.data.models.episode.displayName
@@ -793,6 +794,16 @@ open class EpisodeViewModel(
         )
     }
 
+    val danmakuQualityFilterFlow = settingsRepository.danmakuFilterConfig.flow
+        .map { it.qualityFilter }
+        .distinctUntilChanged()
+
+    fun setDanmakuQualityFilter(filter: DanmakuQualityFilter) {
+        launchInBackground {
+            settingsRepository.danmakuFilterConfig.update { copy(qualityFilter = filter) }
+        }
+    }
+
     fun setDanmakuTextConversionOverride(serviceId: DanmakuServiceId, target: DanmakuTextConversion?) {
         launchInBackground {
             settingsRepository.danmakuTextConversionOverrides.update {
@@ -834,6 +845,7 @@ open class EpisodeViewModel(
         danmakuRepository = danmakuRepository,
         getDanmakuRegexFilterListFlowUseCase = getDanmakuRegexFilterListFlowUseCase,
         danmakuTextConversion = danmakuTextConversionFlow,
+        qualityFilter = danmakuQualityFilterFlow,
         backgroundScope = backgroundScope,
         sharingStarted = SharingStarted.WhileSubscribed(5_000),
     )
@@ -866,6 +878,7 @@ open class EpisodeViewModel(
                         withContext(Dispatchers.Main) {
                             player.currentPositionMillis.value
                         },
+                        replaceExisting = event.replaceExisting,
                     )
                 }
             }
@@ -875,31 +888,15 @@ open class EpisodeViewModel(
         replay = 1,
     ) // This is lazy. If user puts app into background, queries will abort.
 
-    val allDanmakuListFlow = combine(
-        episodeDanmakuLoader.allDanmakuFlow,
-        danmakuRepository.selfId,
-    ) { danmakuList, selfId ->
-        danmakuList.map {
-            DanmakuPresentation(it, isSelf = selfId == it.senderId)
-        }
-    }.shareInBackground(
+    val danmakuListState = DanmakuListStateProducer(
+        displayFlow = episodeDanmakuLoader.displayFlow,
+        selfId = danmakuRepository.selfId,
+        loadingState = episodeDanmakuLoader.danmakuLoadingStateFlow,
+    ).stateFlow.stateIn(
+        backgroundScope,
         started = SharingStarted.WhileSubscribed(5000),
-        replay = 1,
+        initialValue = DanmakuListState.Loading,
     )
-
-    val danmakuListStateProducer = DanmakuListStateProducer(
-        danmakuFlow = allDanmakuListFlow,
-        fetchResultsFlow = episodeDanmakuLoader.fetchResults,
-        textConversion = danmakuTextConversionFlow,
-    )
-
-    val danmakuListState = danmakuListStateProducer.stateFlow
-        .stateIn(
-            backgroundScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = DanmakuListState.Loading,
-        )
-
 
     private val commentStateRestarter = FlowRestarter()
     private val commentLoadFailureChannel = Channel<Throwable>(Channel.BUFFERED)
