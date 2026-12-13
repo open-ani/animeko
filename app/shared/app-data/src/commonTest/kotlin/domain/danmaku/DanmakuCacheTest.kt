@@ -143,7 +143,7 @@ class DanmakuCacheTest {
 
         repository.cacheDanmakuIfNeeded(SUBJECT_ID, EPISODE_ID, createFetchResults()).join()
 
-        assertEquals(1, dao.upsertCalls.single().size)
+        assertEquals(0, dao.upsertCalls.single().single().quality)
     }
 
     @Test
@@ -333,6 +333,7 @@ class DanmakuCacheTest {
                     id = "id-$subjectId-$episodeId",
                     serviceId = DanmakuServiceId.Animeko,
                     senderId = "sender",
+                    quality = 0,
                     content = DanmakuContent(
                         playTimeMillis = 0,
                         color = 0,

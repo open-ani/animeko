@@ -60,7 +60,8 @@ class DanmakuEntity(
     val serviceId: DanmakuServiceId, // 弹幕源的 service id
     val presentationServiceId: DanmakuServiceId, // 外显 service id, dandanplay 的 origin
     val senderId: String,
-    @Embedded(prefix = "content_") val content: DanmakuContent
+    @Embedded(prefix = "content_") val content: DanmakuContent,
+    val quality: Int? = null,
 )
 
 private val dandanplayOrigins = setOf(
@@ -141,7 +142,9 @@ interface DanmakuDao {
         val snapshotId = replacePool(FilteredDanmakuPoolEntity(subjectId, episodeId, dandanplayId, automatic))
         insertPoolItems(
             results.flatMap { group ->
-                group.list.map { FilteredDanmakuItemEntity(snapshotId, it.id, it.serviceId, it.senderId, it.content) }
+                group.list.map {
+                    FilteredDanmakuItemEntity(snapshotId, it.id, it.serviceId, it.senderId, it.content, it.quality)
+                }
             },
         )
         if (automatic) deleteSources(subjectId, episodeId, dandanplayOrigins)
@@ -168,6 +171,7 @@ interface DanmakuDao {
                         serviceId = it.serviceId,
                         senderId = it.senderId,
                         content = it.content,
+                        quality = it.quality,
                     )
                 },
             )

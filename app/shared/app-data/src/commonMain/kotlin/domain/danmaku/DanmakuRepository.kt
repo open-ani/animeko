@@ -245,6 +245,7 @@ class DanmakuRepository(
                 presentationServiceId = matchInfo.serviceId,
                 senderId = it.senderId,
                 content = it.content,
+                quality = it.quality,
             )
         }
     }
