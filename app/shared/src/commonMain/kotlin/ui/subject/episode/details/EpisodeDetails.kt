@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.episode.preferredDisplayName
 import me.him188.ani.app.data.models.subject.SubjectInfo
 import me.him188.ani.app.data.models.subject.Tag
@@ -223,6 +224,7 @@ fun EpisodeDetails(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
     danmakuListState: DanmakuListState? = null,
+    onSetDanmakuQuality: (DanmakuQualityFilter) -> Unit = {},
     /**
      * 入口按钮 (onClickManualSelect / onClickSwitchSource) 打开容器前调用一次; 宿主在这里锁存模式.
      */
@@ -474,6 +476,7 @@ fun EpisodeDetails(
             {
                 DanmakuListSection(
                     state = danmakuListState,
+                    onSetQuality = onSetDanmakuQuality,
                     expanded = expandDanmakuList,
                     onToggleExpanded = { expandDanmakuList = !expandDanmakuList },
                     onSetEnabled = onSetDanmakuSourceEnabled,
@@ -754,6 +757,7 @@ fun EpisodeDetails(
                     item("danmaku_info_sheet_list") {
                         DanmakuListContent(
                             state = danmakuListState,
+                            onSetQuality = onSetDanmakuQuality,
                             onSetEnabled = onSetDanmakuSourceEnabled,
                             onManualMatch = onManualMatchDanmaku,
                             onAdjustShift = { serviceId ->

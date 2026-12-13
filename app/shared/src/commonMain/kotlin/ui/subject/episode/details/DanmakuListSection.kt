@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -42,6 +41,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -51,10 +51,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.ui.episode.danmaku.DanmakuServiceIcon
 import me.him188.ani.app.ui.episode.danmaku.DanmakuSourceChips
 import me.him188.ani.app.ui.foundation.lists.LazyListVerticalScrollbar
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmakuQualityText
+import me.him188.ani.app.ui.lang.danmaku_quality_current
+import me.him188.ani.app.ui.lang.danmaku_quality_empty
+import me.him188.ani.app.ui.lang.danmaku_quality_scope
+import me.him188.ani.app.ui.lang.danmaku_quality_switch
+import me.him188.ani.app.ui.lang.danmaku_sources_disabled
+import me.him188.ani.app.ui.lang.episode_danmaku_match_failed
 import me.him188.ani.app.ui.lang.subject_episode_collapse
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_list_empty
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_list_empty_filtered
@@ -80,6 +88,7 @@ fun DanmakuListSection(
     onSetTextConversion: (DanmakuServiceId, DanmakuTextConversion?) -> Unit = { _, _ -> },
     onSetTextConversionGlobal: (DanmakuTextConversion) -> Unit = {},
     onResetTextConversionOverrides: () -> Unit = {},
+    onSetQuality: (DanmakuQualityFilter) -> Unit = {},
 ) {
     val listTitleText = stringResource(Lang.subject_episode_danmaku_list_title)
     val collapseText = stringResource(Lang.subject_episode_collapse)
@@ -102,6 +111,7 @@ fun DanmakuListSection(
                     DanmakuListContent(
                         state = state,
                         onSetEnabled = onSetEnabled,
+                        onSetQuality = onSetQuality,
                         onManualMatch = onManualMatch,
                         onAdjustShift = onAdjustShift,
                         modifier = Modifier.padding(top = 64.dp),
@@ -155,13 +165,8 @@ fun DanmakuListContent(
     onSetTextConversion: (DanmakuServiceId, DanmakuTextConversion?) -> Unit = { _, _ -> },
     onSetTextConversionGlobal: (DanmakuTextConversion) -> Unit = {},
     onResetTextConversionOverrides: () -> Unit = {},
+    onSetQuality: (DanmakuQualityFilter) -> Unit = {},
 ) {
-    val emptyText = if (state.isEmpty) {
-        stringResource(Lang.subject_episode_danmaku_list_empty)
-    } else {
-        stringResource(Lang.subject_episode_danmaku_list_empty_filtered)
-    }
-
     Column(modifier = modifier) {
         // 弹幕源chips
         if (state.sourceItems.isNotEmpty()) {
@@ -177,6 +182,12 @@ fun DanmakuListContent(
                 onSetTextConversion = onSetTextConversion,
                 onResetTextConversionOverrides = onResetTextConversionOverrides,
             )
+            Text(
+                stringResource(Lang.danmaku_quality_current, danmakuQualityText(state.qualityFilter)),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         // 弹幕列表
@@ -184,17 +195,36 @@ fun DanmakuListContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(120.dp),
+                    .heightIn(min = 120.dp).padding(12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (state.isLoading) {
                     CircularProgressIndicator()
                 } else {
-                    Text(
-                        text = emptyText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    val message = when {
+                        state.loadFailed -> Lang.episode_danmaku_match_failed
+                        state.sourceItems.isNotEmpty() && state.sourceItems.none { it.enabled } -> Lang.danmaku_sources_disabled
+                        state.recoveryFilter != null -> Lang.danmaku_quality_empty
+                        state.isEmpty -> Lang.subject_episode_danmaku_list_empty
+                        else -> Lang.subject_episode_danmaku_list_empty_filtered
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = stringResource(message),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        state.recoveryFilter?.let { filter ->
+                            TextButton(onClick = { onSetQuality(filter) }) {
+                                Text(stringResource(Lang.danmaku_quality_switch, danmakuQualityText(filter)))
+                            }
+                            Text(
+                                stringResource(Lang.danmaku_quality_scope),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         } else {
