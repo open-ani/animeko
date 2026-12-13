@@ -537,21 +537,32 @@ fun MediaProgressSlider(
                     }
                 }
             }
+            val currentCacheProgressInfo by rememberUpdatedState(cacheProgressInfoFlow)
             LaunchedEffect(framePreview, state) {
-                snapshotFlow { previewingPositionMillis }
-                    .collectLatest { positionMillis ->
-                        if (positionMillis == null) {
-                            framePreview.onPreviewFinished()
-                            return@collectLatest
-                        }
+                // 同时观察目标位置的缓存状态: 鼠标不动时, 缓冲推进到目标位置也会重新请求.
+                snapshotFlow {
+                    previewingPositionMillis?.let { positionMillis ->
                         val total = state.totalDurationMillis
-                        if (total <= 0) return@collectLatest
-                        // 只预览已缓存的区域: BT 源避免抢占播放位置的下载优先级, 在线源避免额外的网络请求.
-                        if (!cacheProgressInfoFlow().isPositionCached(positionMillis.toFloat() / total)) {
-                            return@collectLatest
-                        }
-                        framePreview.requestFrame(positionMillis)
+                        FramePreviewTarget(
+                            positionMillis,
+                            isPositionCached = total > 0 &&
+                                    currentCacheProgressInfo().isPositionCached(positionMillis.toFloat() / total),
+                        )
                     }
+                }.collectLatest { target ->
+                    if (target == null) {
+                        framePreview.onPreviewFinished()
+                        return@collectLatest
+                    }
+                    if (state.totalDurationMillis <= 0) return@collectLatest
+                    // 只为已缓存的区域取帧: BT 源避免抢占播放位置的下载优先级, 在线源避免额外的网络请求.
+                    // 未缓存的区域仍可展示之前已取到的帧.
+                    if (target.isPositionCached) {
+                        framePreview.requestFrame(target.positionMillis)
+                    } else {
+                        framePreview.showCachedFrame(target.positionMillis)
+                    }
+                }
             }
         }
         if (showPreviewTime) {
@@ -874,6 +885,15 @@ private fun PreviewFrameAndTimeTextContent() = ProvideCompositionLocalsForPrevie
         )
     }
 }
+
+/**
+ * 进度条预览帧的请求目标: 预览位置, 以及该位置的视频数据是否已缓存.
+ */
+@Immutable
+private data class FramePreviewTarget(
+    val positionMillis: Long,
+    val isPositionCached: Boolean,
+)
 
 /**
  * 判断进度条上 [ratio] (0..1) 处的内容是否已缓存完成.
