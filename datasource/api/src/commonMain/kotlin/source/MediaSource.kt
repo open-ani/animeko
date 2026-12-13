@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -155,6 +155,14 @@ interface MediaSource : AutoCloseable {
      * @since 6.2
      */
     suspend fun searchSubjects(keyword: String): List<BrowseSubject> = emptyList()
+
+    /**
+     * 浏览条目名 [subjectName] 时默认的搜索关键字: 与 [fetch] 用这个名字搜索时发给站点的关键字相同, 例如只取第一个词.
+     *
+     * 供调用方预填关键字输入框. [searchSubjects] 不调用它, 收到什么关键字就搜什么.
+     * @since 6.5
+     */
+    fun defaultSearchKeyword(subjectName: String): String = subjectName
 
     /**
      * 打开一个条目, 返回它的全部线路与各线路的剧集列表, 顺序与站点页面一致, 同名线路不合并.
