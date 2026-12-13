@@ -440,7 +440,6 @@ class EmbyMediaSource(
         val playSessionId = playback.PlaySessionId
         return WebVideo(
             resolvedUrl, headers,
-            preferOriginalFilePlayback = !avkitPlayback && !url.encodedPath.endsWith(".m3u8", ignoreCase = true),
             onClose = if (hlsSource != null && !playSessionId.isNullOrBlank()) {
                 suspend {
                     try {

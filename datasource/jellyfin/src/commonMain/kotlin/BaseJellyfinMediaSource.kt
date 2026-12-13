@@ -536,7 +536,7 @@ abstract class BaseJellyfinMediaSource(
             parameters.append(apiKeyQueryParameterName, accessToken)
         }.buildString()
 
-    internal fun getSubtitles(
+    private fun getSubtitles(
         itemId: String,
         mediaSourceId: String,
         mediaStreams: List<MediaStream>,
