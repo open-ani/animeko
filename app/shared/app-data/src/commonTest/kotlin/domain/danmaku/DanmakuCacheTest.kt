@@ -27,6 +27,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
@@ -128,6 +129,9 @@ class DanmakuCacheTest {
         }
         val repository = createRepository(
             DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE, true, UnifiedCollectionType.WISH, dao,
+            api = object : ApiInvoker<DanmakuAniApi> {
+                override suspend fun <R> invoke(action: suspend DanmakuAniApi.() -> R): R = awaitCancellation()
+            },
             serverPoolEnabled = { true },
         )
         val player = TestMediampPlayer(StandardTestDispatcher(testScheduler))
@@ -138,7 +142,8 @@ class DanmakuCacheTest {
             )
             val first = loader.displayFlow.first { !it.isLoading }
             assertEquals(DanmakuLoadingState.Success, first.loadingState)
-            assertTrue(first.sources.isNotEmpty())
+            assertEquals(DanmakuServiceId.Animeko, first.sources.single().serviceId)
+            assertEquals(3000, first.timeline.items.size)
         } finally {
             player.close()
         }

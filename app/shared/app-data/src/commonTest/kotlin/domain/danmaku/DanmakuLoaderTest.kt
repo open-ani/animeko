@@ -11,11 +11,12 @@ package me.him188.ani.app.domain.danmaku
 
 import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -47,16 +48,34 @@ class DanmakuLoaderTest {
         val error = IllegalStateException("fetch failed")
         for (failure in listOf(error, null)) {
             val loader = createLoader(emptyFlow(), flow { if (failure != null) throw failure })
-            val results = loader.fetchResultFlow.produceIn(backgroundScope)
-            runCurrent()
-            val state = loader.danmakuLoadingStateFlow.value
-            assertEquals(emptyList(), results.receive())
+            val result = loader.loadFlow.first { it.state != DanmakuLoadingState.Loading }
+            assertEquals(emptyList(), result.results)
             if (failure == null) {
-                assertEquals(DanmakuLoadingState.Success, state)
+                assertEquals(DanmakuLoadingState.Success, result.state)
             } else {
-                assertEquals(failure.message, assertIs<DanmakuLoadingState.Failed>(state).cause.message)
+                assertEquals(failure.message, assertIs<DanmakuLoadingState.Failed>(result.state).cause.message)
             }
-            results.cancel()
+        }
+    }
+
+    @Test
+    fun `a later failure retains an earlier source`() = runTest {
+        val source = cachedResult()
+        val failRemote = CompletableDeferred<Unit>()
+        val loader = createLoader(
+            flow { emit(listOf(source)) },
+            flow {
+                failRemote.await()
+                error("another source failed")
+            },
+        )
+        loader.loadFlow.test {
+            assertEquals(DanmakuLoadingState.Loading, awaitItem().state)
+            assertEquals(listOf(source), awaitItem().results)
+            failRemote.complete(Unit)
+            val failed = awaitItem()
+            assertIs<DanmakuLoadingState.Failed>(failed.state)
+            assertEquals(listOf(source), failed.results)
         }
     }
 
