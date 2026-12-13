@@ -98,7 +98,7 @@ data class WebVideo(
      * - `User-Agent`
      * - `Referer`
      */
-    val headers: Map<String, String>
+    val headers: Map<String, String>,
     /** Files for the media version selected by the resolver. */
     val extraFiles: MediaExtraFiles? = null,
 )
