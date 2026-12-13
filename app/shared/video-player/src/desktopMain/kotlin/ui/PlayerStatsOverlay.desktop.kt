@@ -12,7 +12,12 @@ package me.him188.ani.app.videoplayer.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import me.him188.ani.utils.coroutines.IO_
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.mpv.MPVHandle
@@ -21,13 +26,22 @@ import kotlin.time.Duration.Companion.seconds
 @Composable
 actual fun rememberPlayerStatsState(player: MediampPlayer): State<PlayerStatsSnapshot?> {
     return produceState<PlayerStatsSnapshot?>(initialValue = null, player) {
-        while (true) {
-            value = runCatching { player.readDesktopPlayerStats() }
-                .getOrElse { player.readFallbackPlayerStats("Desktop") }
-            delay(1.seconds)
-        }
+        desktopPlayerStatsFlow(player).collect { value = it }
     }
 }
+
+/**
+ * mpv 的属性读取是同步调用, 要等 mpv 核心线程应答, 一次采集可达数毫秒, 所以不占用 UI 线程.
+ */
+private fun desktopPlayerStatsFlow(player: MediampPlayer): Flow<PlayerStatsSnapshot> = flow {
+    while (true) {
+        emit(
+            runCatching { player.readDesktopPlayerStats() }
+                .getOrElse { player.readFallbackPlayerStats("Desktop") },
+        )
+        delay(1.seconds)
+    }
+}.flowOn(Dispatchers.IO_)
 
 private fun MediampPlayer.readDesktopPlayerStats(): PlayerStatsSnapshot {
     return when (val impl = impl) {

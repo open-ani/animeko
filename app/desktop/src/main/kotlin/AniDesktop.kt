@@ -402,25 +402,20 @@ object AniDesktop {
             val proxySettings = koin.koin.get<ProxyProvider>()
                 .proxy.first()
 
-            initializeJcefAndPlayerBackend(
-                preparePlayerBeforeJcef = shouldPreparePlayerBeforeJcef(currentPlatformDesktop()),
-                preparePlayer = {
-                    withContext(Dispatchers.IO) {
-                        prepareMpvLibraries(composeResDir)
-                    }
-                },
-                initializeJcef = {
-                    logger.info { "[JCEF init] initializing AniCefApp." }
-                    AniCefApp.initialize(
-                        logDir = dataDir.toFile().resolve("logs"),
-                        cacheDir = cacheDir.toFile().resolve("jcef-cache"),
-                        proxyServer = proxySettings?.url,
-                        proxyAuthUsername = proxySettings?.authorization?.username,
-                        proxyAuthPassword = proxySettings?.authorization?.password,
-                    )
-                    logger.info { "[JCEF init] AniCefApp is initialized." }
-                },
+            // mpv 的 native 库先于 JCEF 加载, 两者不同时加载.
+            withContext(Dispatchers.IO) {
+                prepareMpvLibraries(composeResDir)
+            }
+
+            logger.info { "[JCEF init] initializing AniCefApp." }
+            AniCefApp.initialize(
+                logDir = dataDir.toFile().resolve("logs"),
+                cacheDir = cacheDir.toFile().resolve("jcef-cache"),
+                proxyServer = proxySettings?.url,
+                proxyAuthUsername = proxySettings?.authorization?.username,
+                proxyAuthPassword = proxySettings?.authorization?.password,
             )
+            logger.info { "[JCEF init] AniCefApp is initialized." }
         }
 
         coroutineScope.launch {

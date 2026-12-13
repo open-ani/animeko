@@ -144,7 +144,7 @@ val Project.DEFAULT_JVM_TOOLCHAIN_VENDOR
     get() = getPropertyOrNull("jvm.toolchain.vendor")?.let { JvmVendorSpec.matching(it) }
 
 private fun Project.getProjectPreferredJvmTargetVersion() =
-    JavaVersion.toVersion(getPropertyOrNull("jvm.toolchain.version")?.toInt() ?: 21)
+    JavaVersion.toVersion(getPropertyOrNull("jvm.toolchain.version")?.toInt() ?: 25)
 
 fun Project.configureJvmTarget() {
     val ver = getProjectPreferredJvmTargetVersion()
@@ -194,8 +194,6 @@ fun Project.configureJvmTarget() {
                         freeCompilerArgs.add("-Xrender-internal-diagnostic-names")
                     }
                     freeCompilerArgs.add("-Xdont-warn-on-error-suppression")
-                    freeCompilerArgs.add("-Xannotation-target-all")
-                    freeCompilerArgs.add("-Xannotation-default-target=param-property")
                 }
             }
             if (this is KotlinJvmAndroidCompilation) {

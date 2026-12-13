@@ -76,34 +76,31 @@ internal class MacosWindowUtils : AwtWindowUtils() {
 
     private val preventScreenSaverLock = ReentrantLock()
 
-    @Volatile
-    private var screenSaverProcess: Process? = null
-    override fun setPreventScreenSaver(prevent: Boolean) = preventScreenSaverLock.withLock {
-        if (prevent) {
-            if (screenSaverProcess == null) {
-                logger.info("Launching caffeinate to prevent screen saver")
-                try {
-                    screenSaverProcess = ProcessBuilder("caffeinate", "-d")
-                        .inheritIO()
-                        .start() // Note: this is blocking. We actually should not block here as it's called from the ui thread. But it's fine for now.
-                } catch (e: Exception) {
-                    logger.error("Failed to launch caffeinate, see cause", e)
-                }
-            } else {
-                return@withLock
-            }
-        } else {
-            logger.info("Stopping caffeinate")
+    // guarded by preventScreenSaverLock
+    private var displaySleepAssertion: MacosDisplaySleepAssertion? = null
+
+    override fun setPreventScreenSaver(prevent: Boolean) {
+        preventScreenSaverLock.withLock {
             try {
-                screenSaverProcess?.destroy()
-            } catch (e: Exception) {
-                logger.error("Failed to stop caffeinate, see cause", e)
+                if (prevent) {
+                    if (displaySleepAssertion == null) {
+                        displaySleepAssertion = MacosDisplaySleepAssertion.acquire(DISPLAY_SLEEP_ASSERTION_REASON)
+                    }
+                } else {
+                    val assertion = displaySleepAssertion
+                    displaySleepAssertion = null
+                    assertion?.release()
+                }
+            } catch (e: Throwable) {
+                // Throwable: 包括 IOKit 加载失败 (UnsatisfiedLinkError). 阻止不了休眠不应影响播放.
+                logger.error("Failed to ${if (prevent) "create" else "release"} display sleep assertion, see cause", e)
             }
-            screenSaverProcess = null
         }
     }
 
     private companion object {
         private val logger = logger<MacosWindowUtils>()
+
+        private const val DISPLAY_SLEEP_ASSERTION_REASON = "Playing video"
     }
 }

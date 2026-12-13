@@ -179,10 +179,8 @@ tasks.register("uploadDesktopInstallers", UploadDesktopInstallersTask::class) {
         ReleaseHostOs.WINDOWS -> uploadZipDistributionWithManifest()
 
         ReleaseHostOs.MACOS -> {
-            if (currentReleaseHostArch() == "aarch64") {
-                dependsOn(":app:desktop:packageReleaseDistributionForCurrentOS")
-                binaryDirectory.set(project(":app:desktop").layout.buildDirectory.dir("compose/binaries/main-release"))
-            }
+            dependsOn(":app:desktop:packageReleaseDistributionForCurrentOS")
+            binaryDirectory.set(project(":app:desktop").layout.buildDirectory.dir("compose/binaries/main-release"))
             uploadZipDistributionWithManifest()
         }
 
@@ -260,16 +258,7 @@ tasks.register("prepareArtifactsForManualUpload") {
                 file = zipDesktopDistribution.get().archiveFile.get().asFile,
             )
 
-            ReleaseHostOs.MACOS -> {
-                if (currentReleaseHostArch() == "x86_64") {
-                    copyToDistribution(
-                        name = ReleaseArtifactNames.desktopDistributionFile(releaseVersion, "macos", extension = "zip"),
-                        file = zipDesktopDistribution.get().archiveFile.get().asFile,
-                    )
-                } else {
-                    copyBinary("dmg", osName = "macos")
-                }
-            }
+            ReleaseHostOs.MACOS -> copyBinary("dmg", osName = "macos")
 
             ReleaseHostOs.LINUX -> copyToDistribution(
                 name = ReleaseArtifactNames.desktopDistributionFile(

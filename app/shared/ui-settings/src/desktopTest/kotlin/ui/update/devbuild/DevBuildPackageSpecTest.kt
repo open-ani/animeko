@@ -52,15 +52,8 @@ class DevBuildPackageSpecTest {
     }
 
     @Test
-    fun `macos x64 installs and assembles from the zip package`() {
-        assertEquals(
-            DevBuildPackageSpec(
-                listOf("ani-macos-x64.zip"),
-                DevBuildPackageKind.DESKTOP_ZIP,
-                deltaPackageName = "ani-macos-x64.zip",
-            ),
-            DevBuildPackageSpec.forPlatform(Platform.MacOS(Arch.X86_64)),
-        )
+    fun `macos x64 has no package`() {
+        assertNull(DevBuildPackageSpec.forPlatform(Platform.MacOS(Arch.X86_64)))
     }
 
     @Test

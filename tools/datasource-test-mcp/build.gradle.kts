@@ -17,7 +17,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(25)
 }
 
 dependencies {
@@ -58,7 +58,6 @@ dependencies {
     when (val triple = getOsTriple()) {
         "windows-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.windows.x64)
         "linux-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.linux.x64)
-        "macos-x64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.macos.x64)
         "macos-arm64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.macos.arm64)
         "windows-arm64" -> runtimeOnly(libs.mediamp.ffmpeg.runtime.windows.arm64)
         else -> throw UnsupportedOperationException("Unknown os: $triple")
@@ -101,7 +100,7 @@ application {
 }
 
 // 发行包 lib/ 下依赖 jar 的文件名. Compose Multiplatform 的部分 org.jetbrains.* 构件是不含 class 的空壳,
-// 文件名与对应的 androidx.* 构件相同 (如 runtime-desktop-1.12.1.jar), 只按文件名平铺会互相覆盖,
+// 文件名与对应的 androidx.* 构件相同 (如 runtime-desktop-1.13.0.jar), 只按文件名平铺会互相覆盖,
 // 所以外部模块的 jar 加上 group 前缀.
 val distLibNames: Provider<Map<File, String>> = configurations.runtimeClasspath
     .flatMap { it.incoming.artifacts.resolvedArtifacts }

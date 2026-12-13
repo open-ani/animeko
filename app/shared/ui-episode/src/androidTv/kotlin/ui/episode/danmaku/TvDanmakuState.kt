@@ -57,4 +57,5 @@ data class TvDanmakuMatchState(
     val loading: Boolean = false,
     val error: TvPlayerError? = null,
     val searched: Boolean = false,
+    val hasAppliedResults: Boolean = false,
 )

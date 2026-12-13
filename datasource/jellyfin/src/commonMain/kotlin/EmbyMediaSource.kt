@@ -108,6 +108,25 @@ class EmbyMediaSource(
             visibleWhen = authMode.hasValue(AUTH_MODE_USERNAME_PASSWORD),
             isSensitive = true,
         )
+        val playMode = simpleEnum(
+            "playMode",
+            PLAY_MODE_DOWNLOAD,
+            PLAY_MODE_STREAM,
+            default = PLAY_MODE_STREAM,
+            description = "播放模式: download 使用原始下载接口; stream 使用流媒体接口",
+        )
+        val transcode = boolean(
+            "transcode",
+            default = false,
+            description = "仅 stream 模式使用。开启后由服务端转码输出 HLS 流，关闭则直出原流 (static=true)",
+            visibleWhen = playMode.hasValue(PLAY_MODE_STREAM),
+        )
+        val transcodeBitrateMbps = string(
+            "transcodeBitrateMbps",
+            defaultProvider = { DEFAULT_TRANSCODE_BITRATE_MBPS.toString() },
+            description = "仅 stream 模式使用。视频目标码率上限 (Mbps)，默认 20",
+            visibleWhen = playMode.hasValue(PLAY_MODE_STREAM),
+        )
     }
 
     class Factory : MediaSourceFactory {
@@ -133,6 +152,12 @@ class EmbyMediaSource(
     )
     override val mediaSourceId: String = instanceId
     override val baseUrl = config[Parameters.baseUrl].trim().trimEnd('/')
+    override val apiKeyQueryParameterName: String get() = "api_key"
+    override val playMode: String = config[Parameters.playMode]
+    override val transcode: Boolean = config[Parameters.transcode]
+    override val transcodeBitrateMbps: Int =
+        config[Parameters.transcodeBitrateMbps].trim().toIntOrNull()?.takeIf { it > 0 }
+            ?: DEFAULT_TRANSCODE_BITRATE_MBPS
     private val authMode = config[Parameters.authMode]
     private val userId = config[Parameters.userId]
     private val apiKey = config[Parameters.apikey]
@@ -172,7 +197,7 @@ class EmbyMediaSource(
         return true
     }
 
-    override fun getDownloadUri(itemId: String, accessToken: String): String {
+    private fun getStaticStreamUri(itemId: String, accessToken: String): String {
         // Static streaming uses playback permission and supports byte range requests.
         return URLBuilder(baseUrl).apply {
             appendPathSegments("Videos", itemId, "stream")
@@ -325,14 +350,19 @@ class EmbyMediaSource(
             ?: playback.MediaSources.firstOrNull { !it.DirectStreamUrl.isNullOrBlank() }
             ?: playback.MediaSources.firstOrNull()
         val authorization = getAuthorization()
-        val target = source?.directPlayUrl ?: source?.DirectStreamUrl
-            ?: getDownloadUri(itemId, authorization.accessToken)
+        val selectedSourceId = source?.Id?.takeIf(String::isNotBlank) ?: itemId
+        val useConfiguredEndpoint = playMode == PLAY_MODE_DOWNLOAD || transcode
+        val target = if (useConfiguredEndpoint) {
+            getMediaUri(itemId, authorization.accessToken, selectedSourceId)
+        } else {
+            source?.directPlayUrl ?: source?.DirectStreamUrl ?: getStaticStreamUri(itemId, authorization.accessToken)
+        }
         val url = URLBuilder("$baseUrl/").apply { takeFrom(target) }.build()
         require(url.protocol.name == "http" || url.protocol.name == "https") { "Emby playback URL must use HTTP or HTTPS" }
         require(url.user.isNullOrEmpty() && url.password.isNullOrEmpty()) { "Emby playback URL must not contain credentials" }
         val server = Url(baseUrl)
         val sameOrigin = url.protocol == server.protocol && url.host.equals(server.host, true) && url.port == server.port
-        val headers = source?.RequiredHttpHeaders.orEmpty().toMutableMap()
+        val headers = source?.takeUnless { useConfiguredEndpoint }?.RequiredHttpHeaders.orEmpty().toMutableMap()
         val resolvedUrl = URLBuilder(url).apply {
             if (sameOrigin) {
                 // Playback clients authenticate with the token; device metadata belongs to API requests.
@@ -353,6 +383,7 @@ private data class EmbyPlaybackInfo(val MediaSources: List<EmbyPlaybackSource> =
 @Serializable
 @Suppress("PropertyName")
 private data class EmbyPlaybackSource(
+    val Id: String? = null,
     val Protocol: String? = null,
     val Path: String? = null,
     val SupportsDirectPlay: Boolean = false,

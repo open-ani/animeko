@@ -28,7 +28,7 @@ fun <T> Flow<T>.runningList(): Flow<List<T>> {
 
 fun <T, R> Flow<T>.runningFoldNoInitialEmit(
     initial: R,
-    @BuilderInference operation: suspend (accumulator: R, value: T) -> R
+    operation: suspend (accumulator: R, value: T) -> R
 ): Flow<R> = flow {
     var accumulator: R = initial
     collect { value ->
@@ -41,7 +41,7 @@ fun <T, R> Flow<T>.runningFoldNoInitialEmit(
  * Maps each value to a [R] using the given [mapper] function, and closes the previous [R] if any.
  */
 inline fun <T, R : AutoCloseable> Flow<T>.mapAutoClose(
-    @BuilderInference crossinline mapper: suspend (T) -> R
+    crossinline mapper: suspend (T) -> R
 ): Flow<R> = flow {
     var last: R? = null
     collect { value ->
@@ -56,7 +56,7 @@ inline fun <T, R : AutoCloseable> Flow<T>.mapAutoClose(
  * Maps each value to a [R] using the given [mapper] function, and closes the previous [R] if any.
  */
 inline fun <T, R : AutoCloseable, C : Collection<R>> Flow<T>.mapAutoCloseCollection(
-    @BuilderInference crossinline mapper: suspend (T) -> C
+    crossinline mapper: suspend (T) -> C
 ): Flow<C> = flow {
     var last: C? = null
     collect { value ->
@@ -94,7 +94,7 @@ fun <T> Flow<T>.onReplacement(
  * Maps each value to a [R] using the given [mapper] function, and closes the previous [R] if any.
  */
 inline fun <T, R : AutoCloseable> Flow<T>.mapNotNullAutoClose(
-    @BuilderInference crossinline mapper: suspend (T) -> R?
+    crossinline mapper: suspend (T) -> R?
 ): Flow<R> = flow {
     var last: R? = null
     collect { value ->

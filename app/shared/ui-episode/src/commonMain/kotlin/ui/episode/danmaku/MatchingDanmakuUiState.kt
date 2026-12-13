@@ -9,7 +9,11 @@
 
 package me.him188.ani.app.ui.episode.danmaku
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,14 +25,7 @@ import me.him188.ani.danmaku.api.provider.DanmakuSubject
 import me.him188.ani.danmaku.api.provider.MatchingDanmakuProvider
 
 
-/**
- * Represents the UI state for a flow where the user:
- * 1) Inputs a query,
- * 2) Sees a list of subjects,
- * 3) Selects a subject and sees its episode list,
- * 4) Selects an episode, and
- * 5) Eventually triggers a callback returning the fetched Danmaku list.
- */
+/** 手动搜索条目、选择剧集以及等待首批弹幕时的界面状态。 */
 data class MatchingDanmakuUiState(
     val initialQuery: String = "",
     val isLoadingSubjects: Boolean = false,
@@ -42,145 +39,76 @@ data class MatchingDanmakuUiState(
 
     val selectedEpisode: DanmakuEpisode? = null,
     val isLoadingDanmaku: Boolean = false,
-    val danmakuFetchResults: List<DanmakuFetchResult> = emptyList(),
     val danmakuError: String? = null,
 
-    /**
-     * If set to true, indicates that the entire flow is completed
-     * (e.g., the user has selected an episode and the Danmaku results
-     * have been fetched or processed). A ViewModel might set this
-     * once everything is done, so the UI can respond (e.g., close
-     * the screen or navigate away).
-     */
-    val isFlowComplete: Boolean = false,
+    val hasAppliedResults: Boolean = false,
 )
 
-/**
- * Produces and manages [MatchingDanmakuUiState].
- *
- * Typical usage:
- * 2) The user submits the query (call [submitQuery]) => loads subjects.
- * 3) The user selects a subject (call [selectSubject]) => loads episodes.
- * 4) The user selects an episode (call [selectEpisode]) => loads danmaku results, flow completes.
- */
+/** 每次手选只保留一次活动请求。首批结果送达后关闭选择界面，后续快照继续更新同一集。 */
 class MatchingDanmakuPresenter(
     private val matchingDanmakuProvider: MatchingDanmakuProvider,
     private val coroutineScope: CoroutineScope,
+    private val onResults: (List<DanmakuFetchResult>) -> Unit,
 ) {
     private val _uiState = MutableStateFlow(MatchingDanmakuUiState())
     val uiState: StateFlow<MatchingDanmakuUiState> = _uiState.asStateFlow()
-    val providerId get() = matchingDanmakuProvider.providerId
 
-    /**
-     * Trigger the search for [DanmakuSubject] based on the current query.
-     */
+    private var request: Job? = null
+
     fun submitQuery(query: String) {
-        // Reset and load subjects
-        coroutineScope.launch {
-            _uiState.update {
-                it.copy(
-                    isLoadingSubjects = true,
-                    subjectError = null,
-                    subjects = emptyList(),
-                    selectedSubject = null,
-                    episodes = emptyList(),
-                    selectedEpisode = null,
-                    danmakuFetchResults = emptyList(),
-                    danmakuError = null,
-                    isFlowComplete = false,
-                )
-            }
+        request?.cancel()
+        _uiState.value = MatchingDanmakuUiState(isLoadingSubjects = true)
+        request = coroutineScope.launch {
             try {
-                val list = matchingDanmakuProvider.fetchSubjectList(query)
-                _uiState.update { state ->
-                    state.copy(
-                        isLoadingSubjects = false,
-                        subjectError = null,
-                        subjects = list,
-                    )
-                }
+                val subjects = matchingDanmakuProvider.fetchSubjectList(query)
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(isLoadingSubjects = false, subjects = subjects) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.update { state ->
-                    state.copy(isLoadingSubjects = false, subjectError = e.message)
-                }
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(isLoadingSubjects = false, subjectError = e.message) }
             }
         }
     }
 
-    /**
-     * Called when the user chooses a subject from the list.
-     * We fetch the episode list immediately after selection.
-     */
     fun selectSubject(subject: DanmakuSubject) {
+        request?.cancel()
         _uiState.update {
-            it.copy(
-                selectedSubject = subject,
-                episodes = emptyList(),
-                selectedEpisode = null,
-                danmakuFetchResults = emptyList(),
-                danmakuError = null,
-                // If we want to show a loading indicator for episodes:
-                isLoadingEpisodes = true,
-                episodeError = null,
-            )
+            MatchingDanmakuUiState(subjects = it.subjects, selectedSubject = subject, isLoadingEpisodes = true)
         }
-
-        coroutineScope.launch {
+        request = coroutineScope.launch {
             try {
                 val episodes = matchingDanmakuProvider.fetchEpisodeList(subject)
-                _uiState.update { state ->
-                    state.copy(
-                        isLoadingEpisodes = false,
-                        episodeError = null,
-                        episodes = episodes,
-                    )
-                }
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(isLoadingEpisodes = false, episodes = episodes) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.update { state ->
-                    state.copy(isLoadingEpisodes = false, episodeError = e.message)
-                }
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(isLoadingEpisodes = false, episodeError = e.message) }
             }
         }
     }
 
-    /**
-     * Called when the user chooses an episode. We fetch final Danmaku results
-     * and mark the flow as complete.
-     */
     fun selectEpisode(episode: DanmakuEpisode) {
-        // Update UI to reflect selected episode
+        val subject = _uiState.value.selectedSubject ?: return
+        request?.cancel()
         _uiState.update {
-            it.copy(
-                selectedEpisode = episode,
-                danmakuFetchResults = emptyList(),
-                danmakuError = null,
-                isLoadingDanmaku = true,
-                isFlowComplete = false,
-            )
+            it.copy(selectedEpisode = episode, isLoadingDanmaku = true, hasAppliedResults = false, danmakuError = null)
         }
-
-        coroutineScope.launch {
+        request = coroutineScope.launch {
             try {
-                val danmakuList = matchingDanmakuProvider.fetchDanmakuList(
-                    subject = _uiState.value.selectedSubject!!,
-                    episode = episode,
-                )
-                _uiState.update { state ->
-                    state.copy(
-                        isLoadingDanmaku = false,
-                        danmakuFetchResults = danmakuList,
-                        danmakuError = null,
-                        isFlowComplete = true,
-                    )
+                matchingDanmakuProvider.fetchDanmakuListUpdates(subject, episode).collect { results ->
+                    currentCoroutineContext().ensureActive()
+                    onResults(results)
+                    _uiState.update { it.copy(isLoadingDanmaku = false, hasAppliedResults = true) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.update { state ->
-                    state.copy(
-                        isLoadingDanmaku = false,
-                        danmakuError = e.message,
-                        isFlowComplete = false,
-                    )
-                }
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(isLoadingDanmaku = false, danmakuError = e.message) }
             }
         }
     }

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  ~ Copyright (C) 2024-2026 OpenAni and contributors.
+  ~
+  ~ 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
+  ~ Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
+  ~
+  ~ https://github.com/open-ani/ani/blob/main/LICENSE
+  -->
+
+<resources>
+    <string name="danmaku_send_rejected">内容不允许发送</string>
+    <string name="danmaku_send_rate_limited">发送太频繁，请稍后再试</string>
+    <string name="danmaku_send_suspended">账号已被封禁，无法发送弹幕</string>
+    <string name="danmaku_send_login_required">请登录后发送弹幕</string>
+    <string name="danmaku_send_failed">弹幕发送失败，请检查网络后重试</string>
+</resources>
