@@ -86,6 +86,24 @@ class FilteredDanmakuPoolTest {
     }
 
     @Test
+    fun `revoking a stale mapping preserves manual access and protects newer mappings`() = withDao { dao ->
+        val cache = LocalDanmakuProvider(dao)
+        cache.saveFilteredDandanplay(1, 2, ready(99, "stale"), isAutomatic = true)
+        dao.clearAutomaticMapping(1, 2, 99)
+        assertNull(cache.getFilteredDandanplay(1, 2))
+        assertEquals("stale", cache.getFilteredDandanplayById(99)!!.flatMap { it.list }.single().id)
+        assertEquals(emptyList(), dao.getLocalResults(1, 2))
+
+        val origin = DanmakuServiceId.Baha
+        val corrected = DanmakuEntity("direct", 1, 2, DanmakuServiceId.Dandanplay, origin, "user", content)
+        dao.replaceSources(1, 2, setOf(origin), listOf(corrected))
+        assertEquals("direct", dao.getLocalResults(1, 2).single().list.single().id)
+        cache.saveFilteredDandanplay(1, 2, ready(42, "fresh"), isAutomatic = true)
+        dao.clearAutomaticMapping(1, 2, 99)
+        assertEquals("fresh", dao.getLocalResults(1, 2).flatMap { it.list }.single().id)
+    }
+
+    @Test
     fun `origins with identical ids and text survive a round trip`() = withDao { dao ->
         val groups = listOf(DanmakuServiceId.Baha, DanmakuServiceId.Bilibili).map { origin ->
             DanmakuFetchResult(

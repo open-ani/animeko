@@ -13,6 +13,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.ContentType
@@ -20,23 +23,20 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
-import kotlin.coroutines.CoroutineContext
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNull
-import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
 import kotlinx.serialization.json.Json
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
@@ -54,6 +54,16 @@ import me.him188.ani.danmaku.dandanplay.data.DandanplayMatchVideoResponse
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.PackedDate
 import me.him188.ani.utils.ktor.asScopedHttpClient
+import kotlin.coroutines.CoroutineContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class DandanplayDanmakuProviderTest {
     @Test
@@ -742,6 +752,50 @@ class DandanplayDanmakuProviderTest {
     }
 
     @Test
+    fun `transient comment failures retry only the matched episode once`() = runTest {
+        for (networkFailure in listOf(false, true)) {
+            val paths = mutableListOf<String>()
+            val pool = FakePool(null)
+            val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+                paths += path
+                when (path) {
+                    "/api/v2/bangumi/bgmtv/1" -> respondJson(EPISODE_99)
+                    "/api/v2/comment/99" -> when {
+                        paths.size > 2 -> respondJson(EMPTY_COMMENTS)
+                        networkFailure -> throw IOException("Connection reset")
+                        else -> respond("Busy", HttpStatusCode.ServiceUnavailable)
+                    }
+                    else -> error(path)
+                }
+            }
+            val result = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
+            assertIs<DanmakuMatchMethod.Exact>(result.single().matchInfo.method)
+            assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/99", "/api/v2/comment/99"), paths)
+            assertEquals(1, pool.byEpisodeCalls)
+        }
+    }
+
+    @Test
+    fun `manual direct requests retry server errors once and never retry rate limits`() = runTest {
+        for (status in listOf(HttpStatusCode.BadGateway, HttpStatusCode.TooManyRequests)) {
+            var requests = 0
+            val provider = createProvider(dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+                assertEquals("/api/v2/comment/99", path)
+                requests++
+                respond("Unavailable", status)
+            }
+            suspend fun fetch() = provider.fetchDanmakuList(DanmakuSubject("1", "name"), DanmakuEpisode("99", "episode"))
+            if (status == HttpStatusCode.BadGateway) {
+                assertFailsWith<ServerResponseException> { fetch() }
+                assertEquals(2, requests)
+            } else {
+                assertFailsWith<ClientRequestException> { fetch() }
+                assertEquals(1, requests)
+            }
+        }
+    }
+
+    @Test
     fun `manual choice uses pool and falls back if unavailable`() = runTest {
         val subject = DanmakuSubject("1", "name")
         val episode = DanmakuEpisode("99", "episode")
@@ -775,6 +829,235 @@ class DandanplayDanmakuProviderTest {
         val results = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode"))
         assertEquals(listOf("/api/v2/comment/99"), paths)
         assertIs<DanmakuMatchMethod.ExactId>(results.single().matchInfo.method)
+    }
+
+    @Test
+    fun `late server mapping bypasses a stalled title lookup before the pool finishes`() = runTest(timeout = 10.seconds) {
+        val lookupStarted = CompletableDeferred<Unit>()
+        val commentsStarted = CompletableDeferred<Unit>()
+        val pool = FakePool(null) { matched ->
+            lookupStarted.await()
+            matched(42)
+            commentsStarted.await()
+        }
+        val paths = mutableListOf<String>()
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            paths += path
+            when (path) {
+                "/api/v2/bangumi/bgmtv/1" -> {
+                    lookupStarted.complete(Unit)
+                    awaitCancellation()
+                }
+                "/api/v2/comment/42" -> {
+                    commentsStarted.complete(Unit)
+                    respondJson(EMPTY_COMMENTS)
+                }
+                else -> error(path)
+            }
+        }
+        val result = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode")).single()
+        assertIs<DanmakuMatchMethod.ExactId>(result.matchInfo.method)
+        assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/42"), paths)
+    }
+
+    @Test
+    fun `late server mapping supersedes a pending or failed request for another episode`() = runTest(timeout = 10.seconds) {
+        for (fail in listOf(false, true)) {
+            val requested = CompletableDeferred<Unit>()
+            val pool = FakePool(null) { matched ->
+                requested.await()
+                if (fail) delay(100)
+                matched(42)
+            }
+            val paths = mutableListOf<String>()
+            val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+                paths += path
+                when (path) {
+                    "/api/v2/bangumi/bgmtv/1" -> respondJson(EPISODE_99)
+                    "/api/v2/comment/99" -> {
+                        requested.complete(Unit)
+                        if (fail) error("Temporary failure")
+                        awaitCancellation()
+                    }
+                    "/api/v2/comment/42" -> respondJson(EMPTY_COMMENTS)
+                    else -> error(path)
+                }
+            }
+            val updates = provider.fetchAutomaticUpdates(request(1, "name", EpisodeSort(1), "episode")).toList()
+            assertIs<DanmakuMatchMethod.ExactId>(updates.single().single().matchInfo.method)
+            assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/99", "/api/v2/comment/42"), paths)
+        }
+    }
+
+    @Test
+    fun `late mapping replaces provisional comments only when the episode changes`() = runTest(timeout = 10.seconds) {
+        for (confirmed in listOf(42L, 99L)) {
+            val displayed = CompletableDeferred<Unit>()
+            val pool = FakePool(null) { matched ->
+                displayed.await()
+                matched(confirmed)
+            }
+            val comments = mutableListOf<String>()
+            val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+                if (path == "/api/v2/bangumi/bgmtv/1") return@createProvider respondJson(EPISODE_99)
+                val id = path.substringAfterLast('/')
+                comments += id
+                respondJson("""{"count":1,"comments":[{"cid":1,"p":"1,1,16777215,123","m":"$id"}]}""")
+            }
+            val updates = provider.fetchAutomaticUpdates(request(1, "name", EpisodeSort(1), "episode"))
+                .onEach { displayed.complete(Unit) }
+                .toList()
+            val expected = if (confirmed == 42L) listOf("99", "42") else listOf("99")
+            assertEquals(expected, comments)
+            assertTrue(updates.first().single().isProvisional)
+            assertFalse(updates.last().single().isProvisional)
+            assertEquals(confirmed.toString(), updates.last().single().list.single().text)
+            if (confirmed == 42L) {
+                assertIs<DanmakuMatchMethod.NoMatch>(updates[1].single().matchInfo.method)
+            } else {
+                assertEquals(updates.first().single().matchInfo, updates.last().single().matchInfo)
+            }
+        }
+    }
+
+    @Test
+    fun `a second server mapping supersedes the first pending episode without another title search`() = runTest(timeout = 10.seconds) {
+        val displayed = CompletableDeferred<Unit>()
+        val pool = FakePool(null) { report ->
+            report(99)
+            displayed.await()
+            report(99)
+            report(42)
+        }
+        val paths = mutableListOf<String>()
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            paths += path
+            val id = path.substringAfterLast('/')
+            respondJson("""{"count":1,"comments":[{"cid":1,"p":"1,1,16777215,123","m":"$id"}]}""")
+        }
+        val knownIds = mutableListOf<Long>()
+        val updates = provider.fetchAutomaticUpdates(
+            request(1, "name", EpisodeSort(1), "episode"),
+            onServerEpisode = { knownIds += it },
+        ).onEach { displayed.complete(Unit) }.toList().map { it.single() }
+        assertEquals(listOf(99L, 42L), knownIds)
+        assertEquals(listOf("/api/v2/comment/99", "/api/v2/comment/42"), paths)
+        assertEquals(listOf("99", null, "42"), updates.map { it.list.singleOrNull()?.text })
+        assertTrue(updates.first().isProvisional)
+        assertIs<DanmakuMatchMethod.NoMatch>(updates[1].matchInfo.method)
+        assertFalse(updates.last().isProvisional)
+    }
+
+    @Test
+    fun `ready pool continues only comments from its own episode`() = runTest(timeout = 10.seconds) {
+        for (episodeId in listOf(99L, 42L)) {
+            val displayed = CompletableDeferred<Unit>()
+            val pool = FakePool(DandanplayPoolResult.Ready(episodeId, emptyList())) { displayed.await() }
+            val paths = mutableListOf<String>()
+            val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+                paths += path
+                when (path) {
+                    "/api/v2/bangumi/bgmtv/1" -> respondJson(EPISODE_99)
+                    "/api/v2/comment/99" -> respondJson("""{"count":1,"comments":[{"cid":1,"p":"1,1,16777215,123","m":"99"}]}""")
+                    else -> error(path)
+                }
+            }
+            val values = provider.fetchAutomaticUpdates(request(1, "name", EpisodeSort(1), "episode"))
+                .onEach { displayed.complete(Unit) }.toList().map { it.single() }
+            assertEquals(2, values.size)
+            assertTrue(values.first().isProvisional)
+            assertEquals(episodeId, values.last().filteredDandanplayEpisodeId)
+            assertEquals(if (episodeId == 99L) values.first().matchInfo else null, values.last().continuesFrom)
+            assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/99"), paths)
+        }
+    }
+
+    @Test
+    fun `disabled pool preserves a slow cache on direct failure and prefers successful direct`() = runTest {
+        for (fail in listOf(true, false)) {
+            val requested = CompletableDeferred<Unit>()
+            val provider = createProvider(dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+                when (path) {
+                    "/api/v2/bangumi/bgmtv/1" -> respondJson(EPISODE_99)
+                    "/api/v2/comment/99" -> {
+                        requested.complete(Unit)
+                        if (fail) error("offline")
+                        respondJson(EMPTY_COMMENTS)
+                    }
+                    else -> error(path)
+                }
+            }
+            val cached = DanmakuFetchResult(
+                DanmakuProviderId.Local, DanmakuMatchInfo(DanmakuServiceId.Dandanplay, 0, DanmakuMatchMethod.ExactId(1, 1)),
+                emptyList(), 99,
+            )
+            val updates = provider.fetchAutomaticUpdates(
+                request(1, "name", EpisodeSort(1), "episode"),
+                cachedResults = { requested.await(); delay(3000); listOf(cached) },
+            ).catch { assertEquals("offline", it.message) }.toList()
+            if (fail) assertEquals(listOf(listOf(cached)), updates)
+            else assertEquals(DanmakuProviderId.Dandanplay, updates.last().single().providerId)
+        }
+    }
+
+    @Test
+    fun `wrong episode is cleared before the corrected request can fail`() = runTest(timeout = 10.seconds) {
+        val displayed = CompletableDeferred<Unit>()
+        val cleared = CompletableDeferred<Unit>()
+        val pool = FakePool(null) { matched ->
+            displayed.await()
+            matched(42)
+        }
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            when (path) {
+                "/api/v2/bangumi/bgmtv/1" -> respondJson(EPISODE_99)
+                "/api/v2/comment/99" -> respondJson("""{"count":1,"comments":[{"cid":1,"p":"1,1,16777215,123","m":"99"}]}""")
+                "/api/v2/comment/42" -> {
+                    cleared.await()
+                    error("Offline")
+                }
+                else -> error(path)
+            }
+        }
+        val snapshots = mutableListOf<DanmakuFetchResult>()
+        val failure = assertFailsWith<IllegalStateException> {
+            provider.fetchAutomaticUpdates(request(1, "name", EpisodeSort(1), "episode")).collect { groups ->
+                snapshots += groups.single()
+                if (snapshots.size == 1) displayed.complete(Unit) else cleared.complete(Unit)
+            }
+        }
+        assertEquals("Offline", failure.message)
+        assertEquals(2, snapshots.size)
+        assertEquals("99", snapshots.first().list.single().text)
+        assertIs<DanmakuMatchMethod.NoMatch>(snapshots.last().matchInfo.method)
+    }
+
+    @Test
+    fun `a failed title match can still use a later server id`() = runTest(timeout = 10.seconds) {
+        val failed = CompletableDeferred<Unit>()
+        val split = object : DanmakuSplitSeasonMatcher by ReZeroS4Part2Matcher(seasonNumber = 1) {
+            override fun isOtherSeason(subjectName: String): Boolean {
+                failed.complete(Unit)
+                error("Invalid mapping")
+            }
+        }
+        val pool = FakePool(null) { matched ->
+            failed.await()
+            delay(100)
+            matched(42)
+        }
+        val paths = mutableListOf<String>()
+        val provider = createProvider(pool, dispatcher = StandardTestDispatcher(testScheduler)) { path ->
+            paths += path
+            when (path) {
+                "/api/v2/bangumi/bgmtv/1" -> respondJson(EPISODE_99)
+                "/api/v2/comment/42" -> respondJson(EMPTY_COMMENTS)
+                else -> error(path)
+            }
+        }
+        val result = provider.fetchAutomatic(request(1, "name", EpisodeSort(1), "episode", splitSeason = split))
+        assertIs<DanmakuMatchMethod.ExactId>(result.single().matchInfo.method)
+        assertEquals(listOf("/api/v2/bangumi/bgmtv/1", "/api/v2/comment/42"), paths)
     }
 
     @Test
@@ -860,11 +1143,13 @@ class DandanplayDanmakuProviderTest {
     private class FakePool(
         val automatic: DandanplayPoolResult?,
         val byId: DandanplayPoolResult? = null,
+        val beforeResult: suspend (onEpisodeMatched: (Long) -> Unit) -> Unit = {},
     ) : DandanplayPoolSource {
         val byIdCalls = mutableListOf<Long>()
         var byEpisodeCalls = 0
         override suspend fun byEpisode(bangumiEpisodeId: Int, onEpisodeMatched: (Long) -> Unit): DandanplayPoolResult? {
             byEpisodeCalls++
+            beforeResult(onEpisodeMatched)
             return automatic
         }
         override suspend fun byDandanplayEpisode(dandanplayEpisodeId: Long): DandanplayPoolResult? {
@@ -877,13 +1162,15 @@ class DandanplayDanmakuProviderTest {
         poolSource: DandanplayPoolSource? = null,
         dispatcher: CoroutineContext = Dispatchers.Default,
         getFilteredCacheById: suspend (Long) -> List<DanmakuFetchResult>? = { null },
-        handler: MockRequestHandleScope.(path: String) -> HttpResponseData,
+        handler: suspend MockRequestHandleScope.(path: String) -> HttpResponseData,
     ): DandanplayDanmakuProvider {
         val engine = MockEngine { request ->
             assertEquals("app-id", request.headers["X-AppId"])
             handler(request.url.encodedPath)
         }
         val client = HttpClient(engine) {
+            expectSuccess = true
+            install(HttpRequestRetry)
             install(ContentNegotiation) {
                 json(Json { ignoreUnknownKeys = true })
             }
@@ -958,6 +1245,11 @@ class DandanplayDanmakuProviderTest {
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
+
+        const val EPISODE_99 =
+            """{"success":true,"errorCode":0,"bangumi":{"type":"tvseries","animeTitle":"name","episodes":[{"episodeId":99,"episodeTitle":"episode","episodeNumber":"1","lastWatched":null,"airDate":null}]}}"""
+
+        const val EMPTY_COMMENTS = """{"count":0,"comments":[]}"""
 
         /**
          * 弹弹 play 拒绝匹配请求时的真实响应, `matches` 为 `null`.
