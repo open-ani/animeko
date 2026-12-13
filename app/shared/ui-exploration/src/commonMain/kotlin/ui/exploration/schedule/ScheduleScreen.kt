@@ -44,6 +44,7 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -66,6 +67,8 @@ import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.number
 import me.him188.ani.app.ui.adaptive.AniTopAppBar
 import me.him188.ani.app.ui.adaptive.HorizontalScrollControlScaffoldOnDesktop
+import me.him188.ani.app.data.models.subject.ContentLanguage
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.HorizontalScrollControlState
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
@@ -148,7 +151,23 @@ fun ScheduleScreen(
     navigationIcon: @Composable () -> Unit = {},
     state: ScheduleScreenState = remember { ScheduleScreenState { presentation.days } },
     windowInsets: WindowInsets = AniWindowInsets.forPageContent(),
+    /** 英文界面下按 subjectId 补全的英文显示名, 见 SubjectEnglishNameStore. */
+    englishNames: Map<Int, String> = emptyMap(),
+    /** 请求补全这些条目的英文显示名. 英文界面才会调用. */
+    onRequestEnglishNames: (Collection<Int>) -> Unit = {},
 ) {
+    val language = LocalContentLanguage.current
+    val showEnglishNames = language == ContentLanguage.ENGLISH
+    LaunchedEffect(showEnglishNames, presentation) {
+        if (showEnglishNames) {
+            onRequestEnglishNames(
+                presentation.airingSchedules
+                    .flatMap { schedule -> schedule.episodes }
+                    .mapNotNull { (it as? AiringScheduleColumnItem.Data)?.item?.subjectId }
+                    .distinct(),
+            )
+        }
+    }
     Scaffold(
         modifier,
         topBar = {
@@ -188,6 +207,7 @@ fun ScheduleScreen(
                     layoutParams = layoutParams.columnLayoutParams,
                     state = state.scheduleColumnLazyListStates[day] ?: rememberLazyListState(),
                     itemColors = colors.itemColors,
+                    localizedNames = if (showEnglishNames) englishNames else emptyMap(),
                 )
             }
         }

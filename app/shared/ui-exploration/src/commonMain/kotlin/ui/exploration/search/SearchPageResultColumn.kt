@@ -77,6 +77,8 @@ import me.him188.ani.app.ui.foundation.interaction.keyboardPageToScroll
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.paneHorizontalPadding
 import me.him188.ani.app.ui.foundation.layout.paneVerticalPadding
+import androidx.compose.ui.text.style.TextOverflow
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.app.ui.foundation.widgets.NsfwMask
 import me.him188.ani.app.ui.foundation.widgets.SelectableDropdownMenuItem
 import me.him188.ani.app.ui.lang.Lang
@@ -97,10 +99,15 @@ import me.him188.ani.app.ui.subject.SubjectGridLayoutParams
 import org.jetbrains.compose.resources.stringResource
 
 
+/** 英文界面下搜索结果的已补全英文名, 没有补全结果时返回 null. */
+internal fun searchResultEnglishTitle(info: SubjectPreviewItemInfo, localizedNames: Map<Int, String>): String? =
+    localizedNames[info.subjectId]
+
 @Composable
 internal fun SearchResultColumn(
     items: LazyPagingItems<SubjectPreviewItemInfo>,
     layoutKind: SearchResultLayoutKind,
+    localizedNames: Map<Int, String> = emptyMap(),
     summary: @Composable SearchResultColumnScope.() -> Unit, // 可在还没发起任何搜索时不展示
     selectedItemIndex: () -> Int,
     onSelect: (index: Int) -> Unit,
@@ -184,12 +191,16 @@ internal fun SearchResultColumn(
                 ) {
                     when (targetKind) {
                         SearchResultLayoutKind.COVER -> {
+                            val title = info?.let {
+                                searchResultEnglishTitle(it, localizedNames)
+                                    ?: localizedTitle(chineseTitle = it.title, originalTitle = it.originalTitle)
+                            }
                             SubjectCoverCard(
-                                info?.title,
-                                info?.imageUrl,
+                                name = title,
+                                image = info?.imageUrl,
                                 isPlaceholder = info == null,
                                 onClick = { onSelect(index) },
-                                Modifier.animateItem(
+                                modifier = Modifier.animateItem(
                                     aniMotionScheme.feedItemFadeInSpec,
                                     aniMotionScheme.feedItemPlacementSpec,
                                     aniMotionScheme.feedItemFadeOutSpec,
@@ -211,6 +222,7 @@ internal fun SearchResultColumn(
 
                                 SearchResultItem(
                                     info = info,
+                                    localizedNames = localizedNames,
                                     selected = highlightSelected && index == selectedItemIndex(),
                                     shape = layoutParams.previewItem.shape,
                                     onClick = { onSelect(index) },
@@ -288,6 +300,7 @@ enum class SearchResultLayoutKind {
 @Composable
 private fun SearchResultItem(
     info: SubjectPreviewItemInfo,
+    localizedNames: Map<Int, String> = emptyMap(),
     selected: Boolean,
     shape: Shape,
     onClick: () -> Unit,
@@ -300,7 +313,15 @@ private fun SearchResultItem(
         onClick = onClick,
         onPlay = { onPlay(info) },
         info = info,
-        modifier
+        title = { maxLines ->
+            Text(
+                searchResultEnglishTitle(info, localizedNames)
+                    ?: localizedTitle(chineseTitle = info.title, originalTitle = info.originalTitle),
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = currentWindowAdaptiveInfo1().windowSizeClass.paneVerticalPadding / 2),
         image = {
@@ -310,12 +331,6 @@ private fun SearchResultItem(
                     Modifier.clip(shape),
                 )
             }
-        },
-        title = { maxLines ->
-            Text(
-                info.title,
-                maxLines = maxLines,
-            )
         },
     )
 }

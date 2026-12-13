@@ -24,6 +24,7 @@ import me.him188.ani.app.data.network.TrendsRepository
 import me.him188.ani.app.data.repository.subject.FollowedSubjectsRepository
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.domain.session.SessionManager
+import me.him188.ani.app.domain.subject.SubjectEnglishNameStore
 import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.ui.foundation.AbstractViewModel
 import org.koin.core.Koin
@@ -39,6 +40,7 @@ open class ExplorationPageViewModel(private val koin: Koin = GlobalKoin) : Abstr
     private val sessionManager: SessionManager by inject()
     private val followedSubjectsRepository: FollowedSubjectsRepository by inject()
     private val settingsRepository: SettingsRepository by inject()
+    private val subjectEnglishNameStore: SubjectEnglishNameStore by inject()
 
     private val nsfwSettingFlow = settingsRepository.uiSettings.flow.map { it.searchSettings.nsfwMode }
     private val horizontalScrollTipFlow =
@@ -72,6 +74,8 @@ open class ExplorationPageViewModel(private val koin: Koin = GlobalKoin) : Abstr
                 settingsRepository.oneshotActionConfig.update { copy(horizontalScrollTip = false) }
             }
         },
+        englishNames = subjectEnglishNameStore.names,
+        requestEnglishNames = subjectEnglishNameStore::request,
 //            .onStart<List<FollowedSubjectInfo?>> {
 //                emit(arrayOfNulls<FollowedSubjectInfo>(10).toList())
 //            }

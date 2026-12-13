@@ -40,6 +40,17 @@ val Tag.kind: CanonicalTagKind?
     get() = CanonicalTagKind.matchOrNull(name)
 
 /**
+ * 按内容语言选择的标签名.
+ *
+ * 中文界面使用 Bangumi 原文 [Tag.name]; 其他语言使用 [canonicalTagEnglishNames] 中的公共标签译名,
+ * 用户自定义标签没有译名, 保留原文.
+ */
+fun Tag.localizedNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> name
+    else -> canonicalTagEnglishNames[name] ?: name
+}
+
+/**
  * Bangumi 定义的公共标签种类.
  */
 // https://bgm.tv/wiki/tag/list

@@ -47,6 +47,7 @@ import me.him188.ani.app.navigation.NavRoutes
 import me.him188.ani.app.tools.LocalTimeFormatter
 import me.him188.ani.app.tools.TimeFormatter
 import me.him188.ani.app.ui.foundation.AbstractViewModel
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.LocalPlatformFontFamily
 import me.him188.ani.app.ui.foundation.LocalEpisodeProgressSettings
@@ -60,6 +61,7 @@ import me.him188.ani.app.ui.foundation.interaction.clearFocusOnUnhandledTap
 import me.him188.ani.app.ui.foundation.navigation.LocalBackDispatcher
 import me.him188.ani.app.ui.foundation.navigation.onBackNavigationInput
 import me.him188.ani.app.ui.foundation.rememberAniSketchInstance
+import me.him188.ani.app.ui.foundation.rememberContentLanguage
 import me.him188.ani.app.ui.foundation.rememberPlatformFontFamily
 import me.him188.ani.app.ui.foundation.theme.AniTheme
 import me.him188.ani.app.ui.foundation.theme.LocalThemeSettings
@@ -151,6 +153,7 @@ fun AniApp(
         LocalThemeSettings provides appState.themeSettings,
         LocalEpisodeProgressSettings provides appState.episodeProgressSettings,
         LocalSubjectAppearanceSettings provides appState.subjectAppearanceSettings,
+        LocalContentLanguage provides rememberContentLanguage(),
         LocalPlatformFontFamily provides rememberPlatformFontFamily(appState.appLanguage),
         LocalActiveInputSource provides remember { ActiveInputSourceState() },
     ) {

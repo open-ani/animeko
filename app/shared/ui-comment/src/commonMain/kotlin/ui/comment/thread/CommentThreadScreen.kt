@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,8 +44,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import me.him188.ani.app.data.models.comment.CommentReportTargetType
+import me.him188.ani.app.data.models.episode.EpisodeInfo
 import me.him188.ani.app.data.models.episode.renderEpisodeEp
 import me.him188.ani.app.data.models.person.PersonCommentTarget
+import me.him188.ani.app.data.models.subject.CharacterInfo
+import me.him188.ani.app.data.models.subject.PersonInfo
+import me.him188.ani.app.data.models.subject.SubjectInfo
 import me.him188.ani.app.data.network.AniCommentReportService
 import me.him188.ani.app.data.repository.episode.EpisodeCollectionRepository
 import me.him188.ani.app.data.repository.episode.EpisodeCommentRepository
@@ -74,6 +79,7 @@ import me.him188.ani.app.ui.foundation.AbstractViewModel
 import me.him188.ani.app.ui.foundation.ImageViewer
 import me.him188.ani.app.ui.foundation.ImageViewerBackHandler
 import me.him188.ani.app.ui.foundation.layout.AniWindowInsets
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.foundation.rememberImageViewerHandler
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
@@ -87,6 +93,41 @@ import me.him188.ani.app.ui.lang.notification_go_to_person
 import me.him188.ani.app.ui.richtext.RichTextDefaults
 import org.jetbrains.compose.resources.stringResource
 import org.koin.core.Koin
+
+/**
+ * 评论所在的位置. ViewModel 只提供原始名称字段, 界面在组合时按界面语言与「显示原名」设置选择显示名,
+ * 见 [localizedDisplayText].
+ */
+@Immutable
+sealed interface CommentThreadLocation {
+    @Immutable
+    data class Episode(val subjectInfo: SubjectInfo, val episodeInfo: EpisodeInfo) : CommentThreadLocation
+
+    @Immutable
+    data class Person(val personInfo: PersonInfo) : CommentThreadLocation
+
+    @Immutable
+    data class Character(val characterInfo: CharacterInfo) : CommentThreadLocation
+}
+
+/**
+ * 顶栏副标题与评论编辑器标题中显示的评论位置, 例如 "葬送のフリーレン 12".
+ */
+@Composable
+private fun CommentThreadLocation.localizedDisplayText(): String = when (this) {
+    is CommentThreadLocation.Episode -> "${subjectInfo.localizedDisplayName()} ${episodeInfo.renderEpisodeEp()}"
+    is CommentThreadLocation.Person -> personInfo.localizedDisplayName()
+    is CommentThreadLocation.Character -> characterInfo.localizedDisplayName()
+}
+
+/**
+ * 不能本地化的兜底标题, 仅用于编辑器状态在界面覆盖之前的值.
+ */
+private fun CommentThreadLocation.fallbackDisplayText(): String = when (this) {
+    is CommentThreadLocation.Episode -> "${subjectInfo.displayName} ${episodeInfo.renderEpisodeEp()}"
+    is CommentThreadLocation.Person -> personInfo.displayName
+    is CommentThreadLocation.Character -> characterInfo.displayName
+}
 
 /**
  * 整页评论详情 ([NavRoutes.CommentThread]) 的状态: thread 本身, 以及它自己的举报与编辑器状态
@@ -125,21 +166,21 @@ class CommentThreadViewModel(
     /**
      * 顶栏副标题: 评论所在的位置 (条目与剧集, 或人物/角色的名字). 取不到就不显示, 不影响 thread 加载.
      */
-    val subtitle: StateFlow<String?> = subtitleFlow()
+    val location: StateFlow<CommentThreadLocation?> = locationFlow()
         .catch { emit(null) }
         .stateInBackground(null)
 
-    private fun subtitleFlow(): Flow<String?> = when (val target = route.target) {
+    private fun locationFlow(): Flow<CommentThreadLocation?> = when (val target = route.target) {
         is CommentThreadTarget.Episode -> combine(
             subjectCollectionRepository.subjectCollectionFlow(target.subjectId),
             episodeCollectionRepository.episodeCollectionInfoFlow(target.subjectId, target.episodeId),
-        ) { subject, episode -> "${subject.subjectInfo.displayName} ${episode.episodeInfo.renderEpisodeEp()}" }
+        ) { subject, episode -> CommentThreadLocation.Episode(subject.subjectInfo, episode.episodeInfo) }
 
         is CommentThreadTarget.Person ->
-            personDetailsRepository.personDetailsFlow(target.personId).map { it.person.displayName }
+            personDetailsRepository.personDetailsFlow(target.personId).map { CommentThreadLocation.Person(it.person) }
 
         is CommentThreadTarget.Character ->
-            personDetailsRepository.characterDetailsFlow(target.characterId).map { it.character.displayName }
+            personDetailsRepository.characterDetailsFlow(target.characterId).map { CommentThreadLocation.Character(it.character) }
     }
 
     val reportState: CommentReportState = CommentReportState(
@@ -166,7 +207,7 @@ class CommentThreadViewModel(
     val editorState: CommentEditorState = CommentEditorState(
         showExpandEditCommentButton = true,
         initialEditExpanded = false,
-        panelTitle = subtitle.produceState(null),
+        panelTitle = location.map { it?.fallbackDisplayText() }.produceState(null),
         stickers = flowOf(BangumiCommentSticker.map { EditCommentSticker(it.first, it.second) })
             .produceState(emptyList()),
         richTextRenderer = { text ->
@@ -224,7 +265,8 @@ fun CommentThreadScreen(
     navigationIcon: @Composable () -> Unit = {},
     windowInsets: WindowInsets = AniWindowInsets.forPageContent(),
 ) {
-    val subtitle by vm.subtitle.collectAsStateWithLifecycle()
+    val location by vm.location.collectAsStateWithLifecycle()
+    val subtitle = location?.localizedDisplayText()
     // 编辑目标存在 view model 里, 进程重建后编辑器不自动恢复
     var showEditor by remember { mutableStateOf(false) }
     val toaster = LocalToaster.current
@@ -304,6 +346,7 @@ fun CommentThreadScreen(
     if (showEditor) {
         EditCommentSheet(
             state = vm.editorState,
+            panelTitleOverride = subtitle,
             onDismiss = {
                 showEditor = false
                 vm.editorState.cancelSend()

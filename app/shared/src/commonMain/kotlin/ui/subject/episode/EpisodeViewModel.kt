@@ -68,6 +68,7 @@ import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.data.models.preference.parseMpvOptions
 import me.him188.ani.app.data.models.subject.SubjectInfo
 import me.him188.ani.app.data.models.subject.SubjectProgressInfo
+import me.him188.ani.app.data.models.subject.englishAlternateName
 import me.him188.ani.app.data.models.subject.nameCnOrName
 import me.him188.ani.app.data.models.subject.nameOrNameCn
 import me.him188.ani.app.data.network.AniCommentReportService
@@ -1227,6 +1228,7 @@ open class EpisodeViewModel(
                         subjectName = subjectEpisodeBundle.subjectInfo.displayName,
                         episodeOriginalName = subjectEpisodeBundle.episodeInfo.nameOrNameCn,
                         subjectOriginalName = subjectEpisodeBundle.subjectInfo.nameOrNameCn,
+                        subjectEnglishName = subjectEpisodeBundle.subjectInfo.englishAlternateName.orEmpty(),
                         subjectTags = listOf(), // todo: tags, see figma
                         subjectCoverUrl = subjectEpisodeBundle.subjectInfo.imageLarge,
                         rating = subjectEpisodeBundle.subjectInfo.ratingInfo,

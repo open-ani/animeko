@@ -71,7 +71,6 @@ import me.him188.ani.app.data.models.subject.RatingInfo
 import me.him188.ani.app.data.models.subject.RelatedSubjectInfo
 import me.him188.ani.app.data.models.subject.SubjectInfo
 import me.him188.ani.app.data.models.subject.Tag
-import me.him188.ani.app.data.models.subject.preferredDisplayName
 import me.him188.ani.app.tools.ColorUtils
 import me.him188.ani.app.ui.external.placeholder.placeholder
 import me.him188.ani.app.ui.foundation.AniImageLoadSuccess
@@ -79,6 +78,7 @@ import me.him188.ani.app.ui.foundation.AsyncImage
 import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.foundation.ifThen
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.foundation.text.ProvideContentColor
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.lang.Lang
@@ -170,7 +170,7 @@ internal fun SubjectDetailsMultiColumnPage(
         windowInsets,
         navigationIcon,
         onClickOpenExternal,
-        topBarTitle = info.preferredDisplayName(LocalSubjectAppearanceSettings.current.useOriginalTitle),
+        topBarTitle = info.localizedDisplayName(),
         backgroundOverlay = {
             val surfaceColor = MaterialTheme.colorScheme.surface
             val colors = remember(backgroundPalette) {
@@ -406,7 +406,7 @@ internal fun SubjectDetailsMultiColumnPlaceholder(
         windowInsets,
         navigationIcon,
         onClickOpenExternal,
-        topBarTitle = subjectInfo?.preferredDisplayName(LocalSubjectAppearanceSettings.current.useOriginalTitle),
+        topBarTitle = subjectInfo?.localizedDisplayName(),
     ) {
         Column(
             Modifier.width(layoutParams.sidebarWidth),
@@ -433,7 +433,7 @@ internal fun SubjectDetailsMultiColumnPlaceholder(
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            val title = subjectInfo?.preferredDisplayName(LocalSubjectAppearanceSettings.current.useOriginalTitle)
+            val title = subjectInfo?.localizedDisplayName()
             if (!title.isNullOrBlank()) {
                 Text(
                     title,
@@ -535,7 +535,7 @@ private fun SubjectSidebar(
 @Composable
 private fun SubjectTitleBlock(info: SubjectInfo, uiState: SubjectDetailsUiState) {
     val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
-    val primaryTitle = info.preferredDisplayName(useOriginalTitle)
+    val primaryTitle = info.localizedDisplayName()
     val secondaryTitle = if (useOriginalTitle) info.displayName else info.name
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SelectionContainer {

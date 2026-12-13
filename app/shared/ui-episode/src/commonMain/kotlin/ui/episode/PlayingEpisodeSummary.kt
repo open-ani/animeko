@@ -43,11 +43,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.flowOf
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.RatingInfo
 import me.him188.ani.app.data.models.subject.SelfRatingInfo
 import me.him188.ani.app.data.models.subject.TestRatingInfo
 import me.him188.ani.app.data.models.subject.TestSelfRatingInfo
 import me.him188.ani.app.ui.foundation.AsyncImage
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.episode_summary_download
@@ -72,7 +74,36 @@ data class PlayingEpisodeSummary(
     val episodeOriginalName: String = episodeName,
     /** 条目原名, 同 [episodeOriginalName] 的开关约定; 默认与 [subjectName] 相同. */
     val subjectOriginalName: String = subjectName,
-)
+    /** 条目英文名 (来自 Bangumi 别名), 供英文界面使用; 没有时为空. */
+    val subjectEnglishName: String = "",
+) {
+    /**
+     * 按内容语言选择的条目显示名.
+     *
+     * @param language 界面内容语言; 中文界面显示中文名, 其他语言优先显示 [subjectEnglishName].
+     * @param useOriginalTitle 为 `true` 时总是显示原名 ([subjectOriginalName]).
+     */
+    fun localizedSubjectName(
+        language: ContentLanguage = ContentLanguage.CHINESE,
+        useOriginalTitle: Boolean = false,
+    ): String = when {
+        useOriginalTitle -> subjectOriginalName.ifBlank { subjectName }
+        language == ContentLanguage.CHINESE -> subjectName.ifBlank { subjectOriginalName }
+        else -> subjectEnglishName.ifBlank { subjectOriginalName }.ifBlank { subjectName }
+    }
+
+    /**
+     * 按内容语言选择的剧集显示名, 参数约定同 [localizedSubjectName].
+     */
+    fun localizedEpisodeName(
+        language: ContentLanguage = ContentLanguage.CHINESE,
+        useOriginalTitle: Boolean = false,
+    ): String = when {
+        useOriginalTitle -> episodeOriginalName.ifBlank { episodeName }
+        language == ContentLanguage.CHINESE -> episodeName.ifBlank { episodeOriginalName }
+        else -> episodeOriginalName.ifBlank { episodeName }
+    }
+}
 
 /**
  * https://www.figma.com/design/LET1n9mmDa6npDTIlUuJjU/Animeko?node-id=898-7207&t=BTaIuPfq1Qm7cTfJ-0
@@ -89,9 +120,10 @@ fun PlayingEpisodeSummaryRow(
 ) {
     val shareText = stringResource(Lang.episode_summary_share)
     val downloadText = stringResource(Lang.episode_summary_download)
+    val language = LocalContentLanguage.current
     val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
-    val episodeName = if (useOriginalTitle) summary.episodeOriginalName else summary.episodeName
-    val subjectName = if (useOriginalTitle) summary.subjectOriginalName else summary.subjectName
+    val episodeName = summary.localizedEpisodeName(language, useOriginalTitle)
+    val subjectName = summary.localizedSubjectName(language, useOriginalTitle)
     Surface(color = containerColor) {
         Column(modifier) {
             if (expanded) {

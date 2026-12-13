@@ -90,6 +90,7 @@ import me.him188.ani.app.ui.adaptive.AniTopAppBar
 import me.him188.ani.app.ui.adaptive.AniTopAppBarDefaults
 import me.him188.ani.app.ui.adaptive.ListDetailLayoutParameters
 import me.him188.ani.app.ui.adaptive.PaneScope
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.foundation.input.touchHorizontalScrollOnly
 import me.him188.ani.app.ui.foundation.layout.AniWindowInsets
@@ -785,8 +786,9 @@ private fun NotificationRow(
     modifier: Modifier = Modifier,
 ) {
     val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
-    val rowText = remember(notification, useOriginalTitle) {
-        notificationRowText(notification, useOriginalTitle)
+    val language = LocalContentLanguage.current
+    val rowText = remember(notification, useOriginalTitle, language) {
+        notificationRowText(notification, useOriginalTitle, language)
     }
     val inlineActions = remember(notification.content) { notificationInlineActions(notification.content) }
     NotificationListItem(

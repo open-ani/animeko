@@ -579,3 +579,14 @@ private val nameCnMap by lazy(LazyThreadSafetyMode.PUBLICATION) {
 @Stable
 val PersonPosition.nameCn: String?
     get() = nameCnMap[id]
+
+/**
+ * 按内容语言选择的职位名称.
+ *
+ * 中文界面使用 [PersonPosition.nameCn]; 其他语言使用 [staffPositionEnglishNames],
+ * 服务端新增且客户端没有英文名的职位回退中文名 (中文名也没有时返回 `null`).
+ */
+fun PersonPosition.localizedNameIn(language: ContentLanguage): String? = when (language) {
+    ContentLanguage.CHINESE -> nameCn
+    else -> staffPositionEnglishNames[id] ?: nameCn
+}

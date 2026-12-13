@@ -22,6 +22,34 @@ Ani 的条目系统包括番剧、番剧的剧集和相关其他信息。
 >
 > 修改收藏类型或评分时，服务器返回该条目的新统计，客户端把它和修改在同一个事务里写入本地缓存，详情页的统计随之更新。
 
+## 条目内容的显示语言
+
+Bangumi 只提供条目原名（`name`，通常为日文）、简体中文名（`nameCn`）和中文简介、中文标签。
+客户端按当前界面语言从这些已有字段中选择显示哪一个，不请求另一份数据：
+
+- 中文界面显示 `nameCn`；其他语言显示原名 `name`；
+- 英文界面优先使用别名里第一个只含 ASCII 字符的名称（`SubjectInfo.englishAlternateName`），没有时回退原名。
+  Bangumi 没有单独的英文字段，官方英文名与罗马字混在别名里，无法可靠区分，因此偶尔会选到罗马字；
+- 用户开启「显示原名」时总是显示 `name`，覆盖界面语言；
+- 角色、人物只有原名与中文名，非中文界面显示原名；剧集同条目规则；
+- 首页日程页显示服务端下发的中文标题，不随界面语言切换；英文界面优先显示补全的英文名，没有补全结果时回退中文标题。
+  「显示原名」设置优先于以上两者。
+
+Staff 头衔、角色定位与 Bangumi 公共标签是客户端维护的固定词表，非中文界面会使用对应译名
+（`RelatedPersonInfo.kt` 的 `staffPositionEnglishNames`、`RelatedCharacterInfo.kt` 的 `characterRoleEnglishNames`、
+`Tag.kt` 的 `canonicalTagEnglishNames`）。Bangumi 新增职位或公共标签时需要在词表里补条目，否则显示中文原文。
+
+简介、用户自定义标签和角色/人物的英文名没有数据源，任何界面语言下都显示原文。
+英文简介与英文标签需要服务端用 TMDB 或 AniList 富化后随条目下发，客户端只负责按语言选择。
+
+趋势、推荐与搜索接口只下发中文名与原名，没有别名字段。英文界面下客户端按 `subjectId` 请求条目详情补全英文显示名
+（`SubjectEnglishNameStore`，进程内缓存、并发受限、失败静默回退），因此英文界面会为这些列表里的条目额外请求一次详情。
+服务端未来可以直接在这些接口下发英文名或别名，客户端即可去掉这次补全请求。
+
+代码入口：数据层按语言选名的纯函数在 `app-data` 的 `ContentLanguage` / `displayNameIn`，
+界面使用 `ui-foundation` 的 `LocalContentLanguage` 与 `localizedDisplayName()` / `localizedName()`，
+它们同时读取「显示原名」设置。
+
 ## 条目系列和续集
 
 番剧可能有多个季度（`Season`），每个季度都对应一个单独的条目。特别地：

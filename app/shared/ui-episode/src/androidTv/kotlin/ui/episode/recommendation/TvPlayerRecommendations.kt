@@ -49,7 +49,9 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import me.him188.ani.app.domain.episode.SubjectRecommendation
+import me.him188.ani.app.domain.episode.displayNameIn
 import me.him188.ani.app.ui.foundation.AsyncImage
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_recommendations_empty
 import me.him188.ani.app.ui.lang.subject_episode_related_recommendations
@@ -182,7 +184,7 @@ private fun RecommendationStripCard(
             )
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp)) {
                 Text(
-                    recommendation.nameCn?.takeIf { it.isNotBlank() } ?: recommendation.name,
+                    recommendation.displayNameIn(LocalContentLanguage.current),
                     Modifier
                         .fillMaxWidth()
                         .then(if (selfFocused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier),

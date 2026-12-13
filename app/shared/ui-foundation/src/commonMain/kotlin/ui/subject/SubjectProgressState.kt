@@ -57,9 +57,22 @@ class SubjectProgressState(
         info.value?.nextEpisodeIdToPlay
     }
 
-    fun buttonText(strings: SubjectStatusStrings): String {
+    /**
+     * 按钮上的进度文案.
+     *
+     * @param compact 是否优先使用短文案. 只有 [ContinueWatchingStatus.Start] 与
+     * [ContinueWatchingStatus.Continue] 有短文案, 其余状态在任何情况下都返回完整文案.
+     */
+    fun buttonText(strings: SubjectStatusStrings, compact: Boolean = false): String {
         return when (val s = continueWatchingStatus) {
-            is ContinueWatchingStatus.Continue -> strings.continueWatching(renderEpAndSort(s.episodeEp, s.episodeSort))
+            is ContinueWatchingStatus.Continue -> {
+                if (compact) {
+                    strings.continueWatchingCompact(renderEpAndSort(s.episodeEp, s.episodeSort))
+                } else {
+                    strings.continueWatching(renderEpAndSort(s.episodeEp, s.episodeSort))
+                }
+            }
+
             ContinueWatchingStatus.Done -> strings.done
             is ContinueWatchingStatus.NotOnAir -> {
                 val date = s.airDate.toLocalDateOrNull()
@@ -71,7 +84,7 @@ class SubjectProgressState(
                 }
             }
 
-            ContinueWatchingStatus.Start -> strings.startWatching
+            ContinueWatchingStatus.Start -> if (compact) strings.startWatchingCompact else strings.startWatching
             is ContinueWatchingStatus.Watched -> {
                 val date = s.nextEpisodeAirDate.toLocalDateOrNull()
                 if (date != null) {

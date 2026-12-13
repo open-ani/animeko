@@ -14,6 +14,8 @@ package me.him188.ani.app.ui.exploration.followed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -48,14 +50,15 @@ import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import me.him188.ani.app.data.models.preference.NsfwMode
 import me.him188.ani.app.data.models.subject.FollowedSubjectInfo
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.TestFollowedSubjectInfos
 import me.him188.ani.app.data.models.subject.listCoverUrl
 import me.him188.ani.app.data.models.subject.hasNewEpisodeToPlay
-import me.him188.ani.app.data.models.subject.preferredDisplayName
 import me.him188.ani.app.data.models.subject.subjectInfo
 import me.him188.ani.app.ui.external.placeholder.placeholder
 import me.him188.ani.app.ui.foundation.AsyncImage
-import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.layout.BasicCarouselItem
 import me.him188.ani.app.ui.foundation.layout.CarouselItemDefaults
@@ -65,6 +68,7 @@ import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastExpanded
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastMedium
 import me.him188.ani.app.ui.foundation.layout.minimumHairlineSize
 import me.him188.ani.app.ui.foundation.stateOf
+import me.him188.ani.app.ui.foundation.text.AutoAbbreviatedText
 import me.him188.ani.app.ui.foundation.widgets.NsfwMask
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.exploration_followed_collect_as_to_show_here
@@ -189,17 +193,53 @@ private fun FollowedSubjectItem(
     shape: Shape,
     modifier: Modifier = Modifier,
 ) {
-    val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
+    val language = LocalContentLanguage.current
+    // 英文界面只对主标题做细微调整, 其他语言保持原版式.
+    val englishLayout = language == ContentLanguage.ENGLISH
     BasicCarouselItem(
-        label = { CarouselItemDefaults.Text(item?.subjectInfo?.preferredDisplayName(useOriginalTitle) ?: "") },
-        modifier.placeholder(item == null, shape = shape),
+        label = {
+            if (englishLayout) {
+                // 主标题略微上移, 避开右下角播放按钮; 副标题位置不变.
+                Box(Modifier.offset(y = ContinueWatchingTitleOffset)) {
+                    CarouselItemDefaults.Text(item?.subjectInfo?.localizedDisplayName() ?: "")
+                }
+            } else {
+                CarouselItemDefaults.Text(item?.subjectInfo?.localizedDisplayName() ?: "")
+            }
+        },
+        // 英文界面文字整体左移, 其他语言保持原内边距.
+        contentPadding = if (englishLayout) {
+            PaddingValues(start = 8.dp, top = 16.dp, end = 8.dp, bottom = 16.dp)
+        } else {
+            PaddingValues(16.dp)
+        },
+        modifier = modifier.placeholder(item == null, shape = shape),
         supportingText = {
             if (item != null) {
                 val strings = rememberSubjectStatusStrings()
                 val airingState = remember(item) {
                     SubjectProgressState(stateOf(item.subjectProgressInfo))
                 }
-                Text(airingState.buttonText(strings), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (englishLayout) {
+                    // 英文状态文案较宽, 放不下时使用短文案, 并为右下角播放按钮预留宽度.
+                    AutoAbbreviatedText(
+                        fullText = airingState.buttonText(strings),
+                        compactText = airingState.buttonText(strings, compact = true),
+                        modifier = if (item.subjectProgressInfo.hasNewEpisodeToPlay) {
+                            Modifier.padding(end = 36.dp)
+                        } else {
+                            Modifier
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        airingState.buttonText(strings),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         },
         maskShape = shape,
@@ -219,7 +259,7 @@ private fun FollowedSubjectItem(
                 AsyncImage(
                     item.subjectInfo.listCoverUrl,
                     modifier = Modifier.size(imageSize),
-                    contentDescription = item.subjectInfo.preferredDisplayName(useOriginalTitle),
+                    contentDescription = item.subjectInfo.localizedDisplayName(),
                     contentScale = ContentScale.Crop,
                 )
             }
@@ -230,6 +270,8 @@ private fun FollowedSubjectItem(
     }
 }
 
+/** 英文界面 Continue Watching 卡片主标题相对基准位置上移的距离. */
+private val ContinueWatchingTitleOffset = (-4).dp
 @Immutable
 data class FollowedSubjectsLayoutParameters(
     val imageSize: DpSize,

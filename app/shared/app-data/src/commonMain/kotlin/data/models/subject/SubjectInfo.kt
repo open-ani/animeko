@@ -160,6 +160,54 @@ data class SubjectInfo(
 val SubjectInfo.nameCnOrName get() = nameCn.takeIf { it.isNotBlank() } ?: name
 
 /**
+ * 别名中的拉丁字母名称, 用作英文显示名.
+ *
+ * Bangumi 没有单独的英文字段, 英文名位于 `infobox` 的「别名」里, 与罗马字混排, 无法区分,
+ * 因此取第一个只含 ASCII 字符的别名: 官方译名通常由别名编辑排在前面. 没有这样的别名时为 `null`.
+ */
+val SubjectInfo.englishAlternateName: String?
+    get() = aliases.firstEnglishAliasOrNull()
+
+/** 别名列表里第一个只含 ASCII 字符的名称, 即英文界面优先使用的名称. */
+internal fun List<String>.firstEnglishAliasOrNull(): String? = firstOrNull { it.isAsciiAliasName() }
+
+/**
+ * 英文界面下条目的显示名: 别名里的英文名, 没有时用原名, 原名也为空时回退中文名.
+ *
+ * 用于只有中文名与原名、没有别名字段的列表接口 (趋势、推荐、搜索) 补全英文显示名.
+ */
+fun englishDisplayNameOrOriginal(aliases: List<String>, name: String, nameCn: String): String =
+    aliases.firstEnglishAliasOrNull() ?: name.ifBlank { nameCn }
+
+private fun String.isAsciiAliasName(): Boolean =
+    isNotBlank() &&
+            all { it.code in 0x20..0x7E } &&
+            any { it in 'a'..'z' || it in 'A'..'Z' }
+
+/**
+ * 按 [language] 选择的显示名.
+ *
+ * - [ContentLanguage.CHINESE]: 与 [SubjectInfo.displayName] 相同;
+ * - [ContentLanguage.JAPANESE]: 原名 [SubjectInfo.name];
+ * - [ContentLanguage.ENGLISH]: [SubjectInfo.englishAlternateName], 没有时回退原名.
+ *
+ * 英文名缺失时不回退中文名: 英文界面显示日文原名比显示中文名更可读.
+ */
+fun SubjectInfo.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> displayName
+    ContentLanguage.JAPANESE -> nameOrNameCn
+    ContentLanguage.ENGLISH -> englishAlternateName ?: nameOrNameCn
+}
+
+/**
+ * 根据用户偏好与内容语言选择的显示名.
+ *
+ * @param useOriginalTitle 为 `true` 时总是显示原名 ([name]), 覆盖 [language].
+ */
+fun SubjectInfo.preferredDisplayName(useOriginalTitle: Boolean, language: ContentLanguage): String =
+    if (useOriginalTitle) nameOrNameCn else displayNameIn(language)
+
+/**
  * 列表和卡片里显示的封面: 优先缩略图, 没有时用原图.
  */
 @Stable

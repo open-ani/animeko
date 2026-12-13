@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.carousel.CarouselItemScope
@@ -88,6 +89,8 @@ fun BasicCarouselItem(
     colors: CarouselItemColors = CarouselItemDefaults.colors(),
     maskShape: Shape = RectangleShape,
     brushLayerModifier: Modifier = Modifier,
+    /** 文字区域的 padding, 默认四周 16dp. */
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     image: @Composable () -> Unit,
 ) {
     Box(modifier) {
@@ -98,7 +101,7 @@ fun BasicCarouselItem(
             Column(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(all = 16.dp),
+                    .padding(contentPadding),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 ProvideTextStyleContentColor(

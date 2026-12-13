@@ -283,6 +283,9 @@ private fun TvScheduleItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
+    // 日程页显示服务端下发的中文标题.
+    val subjectTitle = item.subjectTitle
+    val episodeName = item.episodeName.orEmpty()
     Column(modifier) {
         if (showTime) {
             Text(
@@ -316,20 +319,20 @@ private fun TvScheduleItem(
             ) {
                 AsyncImage(
                     item.imageUrl,
-                    "${item.subjectTitle} 封面",
+                    "$subjectTitle 封面",
                     Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)),
                     contentScale = ContentScale.Crop,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        item.subjectTitle,
+                        subjectTitle,
                         style = MaterialTheme.typography.bodyLarge,
                         color = tvHeroContentColor(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        renderEpisode(item.episodeSort, item.episodeEp, item.episodeName),
+                        renderEpisode(item.episodeSort, item.episodeEp, episodeName),
                         style = MaterialTheme.typography.bodyMedium,
                         color = tvHeroSecondaryContentColor(),
                         maxLines = 1,

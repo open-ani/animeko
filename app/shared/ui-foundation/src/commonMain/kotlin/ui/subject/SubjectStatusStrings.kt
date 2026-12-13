@@ -19,9 +19,11 @@ import me.him188.ani.app.ui.lang.subject_airing_total_episodes_completed
 import me.him188.ani.app.ui.lang.subject_airing_total_episodes_scheduled
 import me.him188.ani.app.ui.lang.subject_airing_upcoming
 import me.him188.ani.app.ui.lang.subject_progress_continue_watching
+import me.him188.ani.app.ui.lang.subject_progress_continue_watching_short
 import me.him188.ani.app.ui.lang.subject_progress_done
 import me.him188.ani.app.ui.lang.subject_progress_not_on_air
 import me.him188.ani.app.ui.lang.subject_progress_start_watching
+import me.him188.ani.app.ui.lang.subject_progress_start_watching_short
 import me.him188.ani.app.ui.lang.subject_progress_starts_on
 import me.him188.ani.app.ui.lang.subject_progress_unknown
 import me.him188.ani.app.ui.lang.subject_progress_updates_on
@@ -31,10 +33,12 @@ import org.jetbrains.compose.resources.stringResource
 @Stable
 data class SubjectStatusStrings(
     val continueWatchingFormat: String,
+    val continueWatchingCompactFormat: String,
     val done: String,
     val notOnAir: String,
     val startsOnFormat: String,
     val startWatching: String,
+    val startWatchingCompact: String,
     val updatesOnFormat: String,
     val watchedFormat: String,
     val unknown: String,
@@ -46,6 +50,7 @@ data class SubjectStatusStrings(
     val totalEpisodesScheduledFormat: String,
 ) {
     fun continueWatching(episode: String): String = continueWatchingFormat.replacePlaceholder(episode)
+    fun continueWatchingCompact(episode: String): String = continueWatchingCompactFormat.replacePlaceholder(episode)
     fun startsOn(whenText: String): String = startsOnFormat.replacePlaceholder(whenText)
     fun updatesOn(whenText: String): String = updatesOnFormat.replacePlaceholder(whenText)
     fun watched(episode: String): String = watchedFormat.replacePlaceholder(episode)
@@ -57,10 +62,12 @@ data class SubjectStatusStrings(
 @Composable
 fun rememberSubjectStatusStrings(): SubjectStatusStrings = SubjectStatusStrings(
     continueWatchingFormat = stringResource(Lang.subject_progress_continue_watching),
+    continueWatchingCompactFormat = stringResource(Lang.subject_progress_continue_watching_short),
     done = stringResource(Lang.subject_progress_done),
     notOnAir = stringResource(Lang.subject_progress_not_on_air),
     startsOnFormat = stringResource(Lang.subject_progress_starts_on),
     startWatching = stringResource(Lang.subject_progress_start_watching),
+    startWatchingCompact = stringResource(Lang.subject_progress_start_watching_short),
     updatesOnFormat = stringResource(Lang.subject_progress_updates_on),
     watchedFormat = stringResource(Lang.subject_progress_watched),
     unknown = stringResource(Lang.subject_progress_unknown),

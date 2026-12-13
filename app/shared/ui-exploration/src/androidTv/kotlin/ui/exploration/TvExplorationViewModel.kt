@@ -90,6 +90,7 @@ class TvExplorationViewModel(
                         intent.subject.subjectId,
                         SubjectDetailPlaceholder(
                             id = intent.subject.subjectId,
+                            name = intent.subject.originalTitle,
                             nameCN = intent.subject.title,
                             coverUrl = intent.subject.imageUrl,
                         ),

@@ -76,15 +76,14 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.episode.EpisodeCollectionInfo
-import me.him188.ani.app.data.models.episode.preferredDisplayName
 import me.him188.ani.app.domain.media.cache.EpisodeCacheStatus
 import me.him188.ani.app.ui.foundation.LocalEpisodeProgressSettings
-import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.foundation.LongClickProgressFill
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.icons.PlayingIcon
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastMedium
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.foundation.theme.AniTheme
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.episode_danmaku_match_select_episode
@@ -495,7 +494,7 @@ private fun EpisodeCard(
             )
             EpisodeCellLabel(
                 sort = episode.episodeInfo.sort.toString(),
-                name = episode.episodeInfo.preferredDisplayName(LocalSubjectAppearanceSettings.current.useOriginalTitle),
+                name = episode.episodeInfo.localizedDisplayName(),
                 sortColor = sortColor,
                 nameColor = nameColor,
                 modifier = Modifier
@@ -570,7 +569,7 @@ private fun EpisodeListSectionItem(
             headlineContent = {
                 Text(
                     text = "${episode.episodeInfo.sort}  " +
-                        episode.episodeInfo.preferredDisplayName(LocalSubjectAppearanceSettings.current.useOriginalTitle),
+                        episode.episodeInfo.localizedDisplayName(),
                     color = when {
                         isPlaying -> MaterialTheme.colorScheme.primary
                         isWatched -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)

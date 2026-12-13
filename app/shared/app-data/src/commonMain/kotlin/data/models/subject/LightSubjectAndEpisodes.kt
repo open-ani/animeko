@@ -30,6 +30,12 @@ data class LightSubjectInfo(
 val LightSubjectInfo.displayName get() = nameCn.takeIf { it.isNotBlank() } ?: name
 val LightSubjectInfo.nameOrNameCn get() = name.ifBlank { nameCn }
 
+/** 按内容语言选择的显示名. 只有原名与简体中文名: 中文界面用中文名, 其他语言用原名. */
+fun LightSubjectInfo.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> displayName
+    else -> nameOrNameCn
+}
+
 data class LightEpisodeInfo(
     val episodeId: Int,
     val name: String,
@@ -42,3 +48,9 @@ data class LightEpisodeInfo(
 
 val LightEpisodeInfo.displayName get() = nameCn.takeIf { it.isNotBlank() } ?: name
 val LightEpisodeInfo.nameOrNameCn get() = name.ifBlank { nameCn }
+
+/** 按内容语言选择的显示名. 只有原名与简体中文名: 中文界面用中文名, 其他语言用原名. */
+fun LightEpisodeInfo.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> displayName
+    else -> nameOrNameCn
+}
