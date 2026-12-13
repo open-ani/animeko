@@ -8,6 +8,20 @@
   -->
 
 <resources>
+    <string name="danmaku_quality">Danmaku quality</string>
+    <string name="danmaku_quality_all">All</string>
+    <string name="danmaku_quality_standard">Standard</string>
+    <string name="danmaku_quality_high_only">Top</string>
+    <string name="danmaku_quality_all_description">Show danmaku of any rating. Other filters still apply.</string>
+    <string name="danmaku_quality_standard_description">Hide low-rated danmaku and keep unrated ones.</string>
+    <string name="danmaku_quality_high_only_description">Show only top-rated danmaku. Unrated ones are hidden.</string>
+    <string name="danmaku_quality_scope">Applies to all episodes</string>
+    <string name="danmaku_quality_current">Danmaku quality · %1$s</string>
+    <string name="danmaku_quality_empty">No danmaku match this quality setting</string>
+    <string name="danmaku_sources_disabled">All danmaku sources are off</string>
+    <string name="danmaku_quality_switch">Switch to %1$s</string>
+    <string name="danmaku_send_hidden_by_quality">Sent. Only top-rated danmaku are shown.</string>
+
     <string name="danmaku_send_rejected">This danmaku cannot be sent</string>
     <string name="danmaku_send_rate_limited">You are sending too frequently. Try again later</string>
     <string name="danmaku_send_suspended">Your account is suspended and cannot send danmaku</string>

@@ -1,0 +1,167 @@
+/*
+ * Copyright (C) 2026 OpenAni and contributors.
+ *
+ * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
+ * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
+ *
+ * https://github.com/open-ani/ani/blob/main/LICENSE
+ */
+
+package me.him188.ani.app.ui.danmaku
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
+import me.him188.ani.app.data.models.preference.PlayerKernelConfig
+import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
+import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
+import me.him188.ani.app.ui.framework.runAniComposeUiTest
+import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmakuQualityDescription
+import me.him188.ani.app.ui.lang.danmakuQualityText
+import me.him188.ani.app.ui.lang.danmaku_quality
+import me.him188.ani.app.ui.lang.settings_player_enable_regex_filter
+import me.him188.ani.app.ui.settings.SettingsTab
+import me.him188.ani.app.ui.settings.danmaku.createTestDanmakuRegexFilterState
+import me.him188.ani.app.ui.settings.framework.rememberTestSettingsState
+import me.him188.ani.app.ui.settings.tabs.app.PlayerGroup
+import me.him188.ani.app.ui.subject.episode.video.settings.DanmakuQualityButtons
+import me.him188.ani.app.ui.subject.episode.video.settings.EpisodeVideoSettings
+import me.him188.ani.danmaku.ui.DanmakuConfig
+import me.him188.ani.utils.platform.annotations.TestOnly
+import org.jetbrains.compose.resources.stringResource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(TestOnly::class)
+class DanmakuQualitySettingsTest {
+    @Test
+    fun `player has one selected quality and supports keyboard selection`() = runAniComposeUiTest {
+        var quality by mutableStateOf(DanmakuQualityFilter.STANDARD)
+        var changes = 0
+        lateinit var highOnlyDescription: String
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                highOnlyDescription = danmakuQualityDescription(DanmakuQualityFilter.HIGH_ONLY)
+                DanmakuQualityButtons(
+                    quality,
+                    onSelect = { quality = it; changes++ },
+                    modifier = Modifier.width(300.dp),
+                )
+            }
+        }
+        val buttons = DanmakuQualityFilter.entries.map {
+            onNodeWithTag("danmaku-quality-${it.name}").assertHeightIsAtLeast(48.dp)
+        }
+        val bounds = buttons.map { it.fetchSemanticsNode().boundsInRoot }
+        assertTrue(bounds.zipWithNext().all { (a, b) -> a.right < b.left && a.top == b.top })
+        buttons[0].assertIsNotSelected()
+        buttons[1].assertIsSelected().performClick()
+        runOnIdle { assertEquals(0, changes) }
+        buttons[1].requestFocus()
+        buttons[1].performKeyInput { pressKey(Key.Tab) }
+        buttons[2].assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        buttons[2].assertIsSelected()
+        buttons[1].assertIsNotSelected()
+        onNodeWithText(highOnlyDescription).assertIsDisplayed()
+        runOnIdle { assertEquals(1, changes) }
+    }
+
+    @Test
+    fun `large text in narrow panel stacks whole buttons`() = runAniComposeUiTest {
+        var quality by mutableStateOf(DanmakuQualityFilter.HIGH_ONLY)
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    DanmakuQualityButtons(quality, { quality = it }, Modifier.width(240.dp))
+                }
+            }
+        }
+        val bounds = DanmakuQualityFilter.entries.map {
+            onNodeWithTag("danmaku-quality-${it.name}").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(bounds.zipWithNext().all { (a, b) -> a.bottom <= b.top && a.left == b.left })
+        onNodeWithTag("danmaku-quality-ALL").performClick().assertIsSelected()
+    }
+
+    @Test
+    fun `player and global dropdown share quality independently of regex`() = runAniComposeUiTest {
+        val config = mutableStateOf(DanmakuFilterConfig.Default)
+        var inPlayer by mutableStateOf(false)
+        lateinit var title: String
+        lateinit var highOnly: String
+        lateinit var all: String
+        lateinit var regex: String
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                title = stringResource(Lang.danmaku_quality)
+                highOnly = danmakuQualityText(DanmakuQualityFilter.HIGH_ONLY)
+                all = danmakuQualityText(DanmakuQualityFilter.ALL)
+                regex = stringResource(Lang.settings_player_enable_regex_filter)
+                Box(Modifier.width(400.dp)) {
+                    if (inPlayer) {
+                        EpisodeVideoSettings(
+                            DanmakuConfig.Default, {}, config.value.enableRegexFilter, {}, {},
+                            qualityFilter = config.value.qualityFilter,
+                            onSetQuality = { config.value = config.value.copy(qualityFilter = it) },
+                        )
+                    } else {
+                        SettingsTab(Modifier.verticalScroll(rememberScrollState())) {
+                            PlayerGroup(
+                                rememberTestSettingsState(VideoScaffoldConfig.Default),
+                                rememberTestSettingsState(PlayerKernelConfig.Default),
+                                config,
+                                { config.value = it(config.value) },
+                                createTestDanmakuRegexFilterState(),
+                                showDebug = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        onNodeWithText(regex).performScrollTo().performClick()
+        onNodeWithText(title).performScrollTo().performClick()
+        onNodeWithText(highOnly).performClick()
+        runOnIdle {
+            assertEquals(false, config.value.enableRegexFilter)
+            assertEquals(DanmakuQualityFilter.HIGH_ONLY, config.value.qualityFilter)
+            inPlayer = true
+        }
+        onNodeWithTag("danmaku-quality-HIGH_ONLY").assertIsSelected()
+        onNodeWithTag("danmaku-quality-ALL").performClick()
+        runOnIdle { inPlayer = false }
+        onNodeWithText(all).assertIsDisplayed()
+        onNodeWithText(regex).performScrollTo().performClick()
+        runOnIdle {
+            assertEquals(true, config.value.enableRegexFilter)
+            assertEquals(DanmakuQualityFilter.ALL, config.value.qualityFilter)
+        }
+    }
+}

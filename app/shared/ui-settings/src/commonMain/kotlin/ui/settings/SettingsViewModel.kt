@@ -238,6 +238,10 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
     val danmakuFilterConfigState =
         settingsRepository.danmakuFilterConfig.stateInBackground(DanmakuFilterConfig.Default.copy(_placeholder = -1))
 
+    fun updateDanmakuFilter(transform: DanmakuFilterConfig.() -> DanmakuFilterConfig) {
+        launchInBackground { settingsRepository.danmakuFilterConfig.update(transform) }
+    }
+
     val danmakuRegexFilterState = DanmakuRegexFilterState(
         list = danmakuRegexFilterRepository.flow.produceState(emptyList()),
         add = {

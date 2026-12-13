@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuRegexFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
 import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
@@ -160,9 +161,15 @@ class EpisodeVideoSettingsViewModel : AbstractSettingsViewModel(), KoinComponent
     }
 
     fun switchDanmakuRegexFilterCompletely() {
-        danmakuFilterConfigState.update(
-            danmakuFilterConfig.copy(enableRegexFilter = !danmakuFilterConfig.enableRegexFilter),
-        )
+        backgroundScope.launch {
+            settingsRepository.danmakuFilterConfig.update { copy(enableRegexFilter = !enableRegexFilter) }
+        }
+    }
+
+    fun setDanmakuQuality(filter: DanmakuQualityFilter) {
+        backgroundScope.launch {
+            settingsRepository.danmakuFilterConfig.update { copy(qualityFilter = filter) }
+        }
     }
 }
 
@@ -186,6 +193,8 @@ fun EpisodeVideoSettings(
         onManageRegexFilters = onNavigateToFilterSettings,
         enableRegexFilter = vm.danmakuFilterConfig.enableRegexFilter,
         switchDanmakuRegexFilterCompletely = vm::switchDanmakuRegexFilterCompletely,
+        qualityFilter = vm.danmakuFilterConfig.qualityFilter,
+        onSetQuality = vm::setDanmakuQuality,
         textConversionOverrides = vm.danmakuTextConversionOverrides,
         onSetTextConversionGlobal = remember(vm) { vm::setDanmakuTextConversion },
         onSetTextConversion = { serviceId, target ->
@@ -215,6 +224,8 @@ fun EpisodeVideoSettings(
     onSetTextConversionGlobal: (DanmakuTextConversion) -> Unit = {},
     onSetTextConversion: (DanmakuServiceId, DanmakuTextConversion?) -> Unit = { _, _ -> },
     onResetTextConversionOverrides: () -> Unit = {},
+    qualityFilter: DanmakuQualityFilter = DanmakuFilterConfig.Default.qualityFilter,
+    onSetQuality: (DanmakuQualityFilter) -> Unit = {},
 ) {
     val topText = stringResource(Lang.subject_episode_video_settings_top)
     val floatingText = stringResource(Lang.subject_episode_video_settings_floating)
@@ -355,6 +366,8 @@ fun EpisodeVideoSettings(
                     onDismissRequest = { showTextConversionDialog = false },
                 )
             }
+            DanmakuQualityButtons(qualityFilter, onSetQuality)
+
             val fontSize by remember(danmakuConfig) {
                 mutableFloatStateOf(danmakuConfig.style.fontSize.value / DanmakuStyle.Default.fontSize.value)
             }

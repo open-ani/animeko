@@ -383,6 +383,7 @@ fun SettingsScreen(
                                     vm.videoScaffoldConfig,
                                     vm.playerKernelConfig,
                                     vm.danmakuFilterConfigState,
+                                    vm::updateDanmakuFilter,
                                     vm.danmakuRegexFilterState,
                                     vm.isInDebugMode,
                                 )

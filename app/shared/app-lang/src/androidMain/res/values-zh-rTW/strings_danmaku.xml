@@ -8,6 +8,20 @@
   -->
 
 <resources>
+    <string name="danmaku_quality">彈幕品質</string>
+    <string name="danmaku_quality_all">全部</string>
+    <string name="danmaku_quality_standard">標準</string>
+    <string name="danmaku_quality_high_only">精選</string>
+    <string name="danmaku_quality_all_description">不依評分篩選，其他過濾規則仍生效。</string>
+    <string name="danmaku_quality_standard_description">隱藏低分彈幕，保留未評級彈幕。</string>
+    <string name="danmaku_quality_high_only_description">只顯示高分彈幕，未評級的也會隱藏。</string>
+    <string name="danmaku_quality_scope">套用至所有劇集</string>
+    <string name="danmaku_quality_current">彈幕品質 · %1$s</string>
+    <string name="danmaku_quality_empty">目前等級下沒有彈幕</string>
+    <string name="danmaku_sources_disabled">彈幕來源已全部關閉</string>
+    <string name="danmaku_quality_switch">切換到%1$s</string>
+    <string name="danmaku_send_hidden_by_quality">已傳送，目前僅顯示精選彈幕</string>
+
     <string name="danmaku_send_rejected">內容不允許傳送</string>
     <string name="danmaku_send_rate_limited">傳送太頻繁，請稍後再試</string>
     <string name="danmaku_send_suspended">帳號已被封鎖，無法傳送彈幕</string>
