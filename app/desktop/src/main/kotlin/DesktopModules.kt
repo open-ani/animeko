@@ -13,10 +13,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import me.him188.ani.app.data.models.preference.MediaCacheSettings
 import me.him188.ani.app.data.persistent.dataStores
 import me.him188.ani.app.data.persistent.database.AniDatabase
 import me.him188.ani.app.data.repository.WindowStateRepository
 import me.him188.ani.app.data.repository.WindowStateRepositoryImpl
+import me.him188.ani.app.data.repository.user.Settings
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.domain.foundation.HttpClientProvider
 import me.him188.ani.app.domain.foundation.ScopedHttpClientUserAgent
@@ -85,22 +87,7 @@ fun getDesktopModules(getContext: () -> DesktopContext, scope: CoroutineScope) =
         val defaultTorrentCachePath = getContext().files.defaultMediaCacheBaseDir
 
         val baseSaveDir = runBlocking {
-            val saveDirSettings = settings.flow.first().saveDir
-            // 首次启动设置默认 dir
-            if (saveDirSettings == null) {
-                val finalPathString = defaultTorrentCachePath.absolutePath
-                settings.update { copy(saveDir = finalPathString) }
-                return@runBlocking finalPathString
-            }
-
-            // 如果当前目录没有权限读写, 直接使用默认目录
-            if (!File(saveDirSettings).run { canRead() && canWrite() }) {
-                val fallbackPathString = defaultTorrentCachePath.absolutePath
-                settings.update { copy(saveDir = fallbackPathString) }
-                return@runBlocking fallbackPathString
-            }
-
-            saveDirSettings
+            resolveDesktopMediaSaveDir(settings, defaultTorrentCachePath.absolutePath)
         }
 
         object : MediaSaveDirProvider {
@@ -172,4 +159,21 @@ fun getDesktopModules(getContext: () -> DesktopContext, scope: CoroutineScope) =
     single<PermissionManager> { GrantedPermissionManager }
     single<WindowStateRepository> { WindowStateRepositoryImpl(getContext().dataStores.savedWindowStateStore) }
     single<AppTerminator> { DefaultAppTerminator }
+}
+
+/**
+ * 保留用户配置的缓存目录, 包括暂时未挂载或不可访问的网络盘.
+ * 文件操作失败由下载引擎处理, 启动时不根据权限探测结果切换缓存目录.
+ */
+internal suspend fun resolveDesktopMediaSaveDir(
+    settings: Settings<MediaCacheSettings>,
+    defaultSaveDir: String,
+): String {
+    val configuredSaveDir = settings.flow.first().saveDir
+    // 绝对路径和系统分隔符与下载引擎保持一致, 路径转换不访问可能离线的网络盘.
+    val saveDir = File(configuredSaveDir ?: defaultSaveDir).absolutePath
+    if (configuredSaveDir == null) {
+        settings.update { copy(saveDir = saveDir) }
+    }
+    return saveDir
 }
