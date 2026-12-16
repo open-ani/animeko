@@ -77,3 +77,4 @@ enum class AniDanmakuPoolStatus(val value: kotlin.String) {
 
 
 // @formatter:on
+
