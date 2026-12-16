@@ -8,6 +8,7 @@ package me.him188.ani.app.videoplayer.ui
 
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -64,6 +65,59 @@ class MpvSubtitleReaderTest {
         } finally {
             Files.list(directory).use { files -> files.forEach { Files.deleteIfExists(it) } }
             Files.deleteIfExists(directory)
+        }
+    }
+
+    @Test
+    fun `positioned ASS stays with mpv during text capture`() = runTest {
+        MPVHandle.setRuntimeLibraryDirectory(checkNotNull(System.getenv("ANI_TEST_MPV_DIR")), false)
+        val caption = Files.createTempFile("ani-positioned-subtitle-", ".ass")
+        try {
+            Files.writeString(
+                caption,
+                """
+                [Script Info]
+                ScriptType: v4.00+
+                PlayResX: 640
+                PlayResY: 360
+
+                [V4+ Styles]
+                Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+                Style: Default,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+                [Events]
+                Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+                Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,{\an7\pos(400,42)}標\N題
+                Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,臺詞
+                """.trimIndent() + "\n",
+            )
+            val media = checkNotNull(System.getenv("ANI_TEST_MPV_MEDIA"))
+            MPVHandle(Any()).use { handle ->
+                handle.option("vo", "null")
+                handle.option("ao", "null")
+                handle.option("pause", "yes")
+                handle.option("keep-open", "yes")
+                assertTrue(handle.initialize())
+                assertTrue(handle.command("loadfile", media))
+                waitUntil { handle.getPropertyString("duration")?.toDoubleOrNull()?.let { it > 0 } == true }
+                assertTrue(handle.command("sub-add", caption.toString(), "select"))
+                assertTrue(handle.command("seek", "1", "absolute+exact"))
+                waitUntil { handle.getPropertyString("sub-text")?.contains("臺詞") == true }
+
+                MpvSubtitleReader(handle).use { reader ->
+                    assertEquals("", reader.read(true))
+                    assertTrue(handle.getPropertyBoolean("sub-visibility"))
+                }
+                MpvSubtitleReader(handle, preserveAssLayout = false).use { reader ->
+                    val text = reader.read(true)
+                    assertContains(text, "標\n題")
+                    assertContains(text, "臺詞")
+                    assertFalse(handle.getPropertyBoolean("sub-visibility"))
+                }
+                assertTrue(handle.getPropertyBoolean("sub-visibility"))
+            }
+        } finally {
+            Files.deleteIfExists(caption)
         }
     }
 

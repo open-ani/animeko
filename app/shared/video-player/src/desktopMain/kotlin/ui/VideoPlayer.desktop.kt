@@ -53,6 +53,7 @@ private fun MpvSubtitleOverlay(player: MpvMediampPlayer) {
     val handle = remember(player) { player.impl as MPVHandle }
     val appearance = LocalSubtitleAppearance.current
     val scale = appearance.effectiveFontScale
+    val preserveAssLayout = appearance.style.preserveAssLayout
     val subtitleDelay = LocalSubtitleDelayMillis.current
     val conversion = LocalSubtitleTextConversion.current
     val selected = player.subtitleTracks?.selected?.collectAsState()?.value
@@ -71,12 +72,12 @@ private fun MpvSubtitleOverlay(player: MpvMediampPlayer) {
     }
     LaunchedEffect(handle, scale) { handle.setPropertyDouble("sub-scale", scale.toDouble()) }
     LaunchedEffect(handle, subtitleDelay) { handle.setPropertyDouble("sub-delay", subtitleDelay / 1000.0) }
-    LaunchedEffect(handle, conversion, selected, appearance.requiresTextOverlay) {
+    LaunchedEffect(handle, conversion, selected, appearance.requiresTextOverlay, preserveAssLayout) {
         text = ""
         if (conversion == SubtitleTextConversion.ORIGINAL && !appearance.requiresTextOverlay) {
             return@LaunchedEffect
         }
-        val reader = MpvSubtitleReader(handle)
+        val reader = MpvSubtitleReader(handle, preserveAssLayout)
         try {
             while (isActive) {
                 text = reader.read(true)
@@ -90,19 +91,22 @@ private fun MpvSubtitleOverlay(player: MpvMediampPlayer) {
     SubtitleTextOverlay(if (selected == null) "" else text)
 }
 
-/** 解码所选文本轨道，位图轨道由 mpv 显示；保留选择状态以支持关闭和切轨。 */
-internal class MpvSubtitleReader(private val handle: MPVHandle) : AutoCloseable {
+/** 为应用字幕层读取文本。位图轨道及保留排版的 ASS/SSA 轨道由 mpv 渲染。 */
+internal class MpvSubtitleReader(
+    private val handle: MPVHandle,
+    private val preserveAssLayout: Boolean = true,
+) : AutoCloseable {
     private val originalVisibility = handle.getPropertyBoolean("sub-visibility")
 
-    fun read(convert: Boolean): String {
+    fun read(useTextOverlay: Boolean): String {
         val count = handle.getPropertyInt("track-list/count")
         val selected = (0 until count).firstOrNull { index ->
             handle.getPropertyString("track-list/$index/type") == "sub" &&
                     handle.getPropertyBoolean("track-list/$index/selected")
         }
         val codec = selected?.let { handle.getPropertyString("track-list/$it/codec") }
-        val textTrack = codec != null && codec !in bitmapSubtitleCodecs
-        val active = convert && textTrack
+        val active = useTextOverlay && codec != null && codec !in bitmapSubtitleCodecs &&
+                (!preserveAssLayout || codec !in assSubtitleCodecs)
         handle.setPropertyBoolean("sub-visibility", if (active) false else originalVisibility)
         return if (active) handle.getPropertyString("sub-text").orEmpty() else ""
     }
@@ -113,3 +117,4 @@ internal class MpvSubtitleReader(private val handle: MPVHandle) : AutoCloseable 
 }
 
 private val bitmapSubtitleCodecs = setOf("dvd_subtitle", "hdmv_pgs_subtitle", "dvb_subtitle", "xsub")
+private val assSubtitleCodecs = setOf("ass", "ssa")

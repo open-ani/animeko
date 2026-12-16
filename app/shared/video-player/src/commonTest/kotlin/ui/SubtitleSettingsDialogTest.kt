@@ -13,6 +13,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
@@ -31,6 +33,8 @@ import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_close
 import me.him188.ani.app.videoplayer.ui.progress.SubtitleSettingsDialog
+import me.him188.ani.utils.platform.currentPlatform
+import me.him188.ani.utils.platform.isDesktop
 import org.jetbrains.compose.resources.stringResource
 
 class SubtitleSettingsDialogTest {
@@ -69,6 +73,11 @@ class SubtitleSettingsDialogTest {
         onNodeWithTag("SubtitleBackgroundEnabled").performScrollTo().performClick()
         onNodeWithTag("SubtitleBackgroundOpacity").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(0.8f) }
         runOnIdle { assertEquals(true, style.backgroundEnabled); assertEquals(0.8f, style.backgroundOpacity) }
+        if (currentPlatform().isDesktop()) {
+            val preserveAssLayout = onNodeWithTag("PreserveAssLayout")
+            preserveAssLayout.performScrollTo().assertIsOn().performClick().assertIsOff()
+            runOnIdle { assertFalse(style.preserveAssLayout) }
+        }
         onNodeWithTag("ResetSubtitleSize").performClick()
         runOnIdle { assertEquals(SubtitleStyle.Default, style); assertEquals(0L, delay); assertEquals(1f, scale) }
     }

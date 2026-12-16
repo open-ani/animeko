@@ -22,6 +22,7 @@ class SubtitleAppearanceTest {
         assertEquals(720.0, bottom.bottom)
         assertEquals(top.height, bottom.height)
         assertTrue(!SubtitleAppearance().requiresTextOverlay)
+        assertTrue(!SubtitleAppearance(style = SubtitleStyle(preserveAssLayout = false)).requiresTextOverlay)
         assertTrue(SubtitleAppearance(style = SubtitleStyle(overrideVerticalPosition = true)).requiresTextOverlay)
         assertTrue(SubtitleAppearance(style = SubtitleStyle(textColor = 0xFFFFFF00)).requiresTextOverlay)
     }

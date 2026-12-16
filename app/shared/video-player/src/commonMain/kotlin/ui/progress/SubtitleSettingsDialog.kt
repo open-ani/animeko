@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +23,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,8 +45,11 @@ import kotlin.math.roundToInt
 import me.him188.ani.app.data.models.preference.SubtitleStyle
 import me.him188.ani.app.data.models.preference.SubtitleTextConversion
 import me.him188.ani.app.domain.player.SubtitleTextConverter
+import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_close
+import me.him188.ani.app.ui.lang.subtitle_style_preserve_ass_description
+import me.him188.ani.app.ui.lang.subtitle_style_preserve_ass_layout
 import me.him188.ani.app.ui.lang.subtitle_style_reset
 import me.him188.ani.app.ui.lang.subtitle_style_reset_all
 import me.him188.ani.app.ui.lang.video_player_subtitle_conversion
@@ -58,6 +64,7 @@ import me.him188.ani.app.ui.lang.video_player_subtitle_simplified
 import me.him188.ani.app.ui.lang.video_player_subtitle_traditional
 import me.him188.ani.app.videoplayer.subtitle.SubtitleAppearance
 import me.him188.ani.app.videoplayer.subtitle.SubtitleStyledText
+import me.him188.ani.utils.platform.isDesktop
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -137,6 +144,20 @@ fun SubtitleSettingsDialog(
                         }
                     }
                     Text(stringResource(Lang.video_player_subtitle_conversion_description), style = MaterialTheme.typography.bodySmall)
+                    if (LocalPlatform.current.isDesktop()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(Lang.subtitle_style_preserve_ass_layout), Modifier.weight(1f))
+                            Switch(
+                                checked = style.preserveAssLayout,
+                                onCheckedChange = { onStyleChange(style.copy(preserveAssLayout = it)) },
+                                modifier = Modifier.testTag("PreserveAssLayout"),
+                            )
+                        }
+                        Text(stringResource(Lang.subtitle_style_preserve_ass_description), style = MaterialTheme.typography.bodySmall)
+                    }
                     SubtitleAdvancedSettings(style, onStyleChange, delayMillis, onDelayChange)
                 }
             }
