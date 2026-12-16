@@ -32,6 +32,7 @@ interface ISwiftBridge {
 
 interface ISwiftMpvPlayer : MpvPlayback {
     val view: UIView
+    fun setSubtitleFontScale(scale: Float)
 }
 
 lateinit var SwiftBridge: ISwiftBridge // set from Swift

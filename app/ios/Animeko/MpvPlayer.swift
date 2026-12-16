@@ -50,6 +50,7 @@ final class MpvPlayer {
     private var volume: Float = 1
     private var muted = false
     private var aspect: Int32 = 0
+    private var subtitleFontScale: Float = 1
     private var applicationActive = true
     private var refreshPausedFrame = false
 
@@ -80,7 +81,8 @@ final class MpvPlayer {
         var windowID = Int64(Int(bitPattern: Unmanaged.passUnretained(image.metalLayer).toOpaque()))
         let options = [
             ("config", "no"), ("terminal", "no"), ("input-default-bindings", "no"), ("sub-auto", "no"),
-            ("sub-use-margins", "no"),
+            ("sub-use-margins", "no"), ("sub-ass-override", "scale"), ("sub-scale-signs", "no"),
+            ("sub-scale", String(subtitleFontScale)),
             ("vo", "gpu-next"), ("gpu-api", "vulkan"), ("gpu-context", "moltenvk"),
             ("hwdec", "auto-safe"), ("ao", "audiounit"), ("hr-seek", "yes"),
             // Limit queued audio at the previous rate and smooth video timing corrections as it drains.
@@ -203,6 +205,10 @@ final class MpvPlayer {
     func selectAudio(_ id: Int32) { set("aid", id >= 0 ? String(id) : "no") }
     func selectSubtitle(_ id: Int32) { set("sid", id >= 0 ? String(id) : "no") }
     func setSubtitleDelay(_ seconds: Double) { set("sub-delay", String(seconds)) }
+    func setSubtitleFontScale(_ scale: Float) {
+        subtitleFontScale = scale
+        set("sub-scale", String(scale))
+    }
 
     func addSubtitle(_ uri: String) -> Bool {
         let path = URL(string: uri).flatMap { $0.isFileURL ? $0.path : nil } ?? uri

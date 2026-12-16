@@ -10,6 +10,7 @@
 package me.him188.ani.app.videoplayer.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -52,6 +53,8 @@ actual fun VideoPlayer(
     }
     if (player is AniMpvMediampPlayer) {
         val native = player.impl as ISwiftMpvPlayer
+        val fontScale = LocalSubtitleAppearance.current.effectiveFontScale
+        LaunchedEffect(native, fontScale) { native.setSubtitleFontScale(fontScale) }
         UIKitView(factory = { native.view }, modifier = modifier)
         return
     }
