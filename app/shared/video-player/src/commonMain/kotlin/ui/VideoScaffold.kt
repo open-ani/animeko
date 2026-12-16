@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
@@ -266,18 +267,13 @@ fun VideoScaffold(
                                             topBar()
                                         }
                                     }
-                                    Spacer(Modifier.height(16.dp))
-                                }
-
-                                Box(
-                                    Modifier.matchParentSize()
-                                        .keepLayoutWhenHidden(inlineSliderOnly)
-                                        .windowInsetsPadding(contentWindowInsets.only(WindowInsetsSides.Top))
-                                        .padding(top = 8.dp),
-                                    contentAlignment = Alignment.TopCenter,
-                                ) {
-                                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-                                        centerOverlay()
+                                    Box(
+                                        Modifier.fillMaxWidth().heightIn(min = 16.dp),
+                                        contentAlignment = Alignment.TopCenter,
+                                    ) {
+                                        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                                            centerOverlay()
+                                        }
                                     }
                                 }
                             }
