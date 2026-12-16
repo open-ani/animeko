@@ -9,10 +9,21 @@
 
 package me.him188.ani.app.domain.media.resolver
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.Url
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import me.him188.ani.app.data.repository.RepositoryRateLimitedException
+import me.him188.ani.app.platform.IOS_ORIGINAL_FILE_PLAYBACK_OPTION
 import me.him188.ani.datasources.api.DefaultMedia
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
@@ -26,13 +37,15 @@ import me.him188.ani.datasources.api.source.ConnectionStatus
 import me.him188.ani.datasources.api.source.MediaFetchRequest
 import me.him188.ani.datasources.api.source.MediaMatch
 import me.him188.ani.datasources.api.source.MediaSource
+import me.him188.ani.datasources.api.source.MediaSourceConfig
 import me.him188.ani.datasources.api.source.MediaSourceInfo
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.datasources.api.source.MediaSourceLocation
 import me.him188.ani.datasources.api.topic.EpisodeRange
 import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.datasources.api.topic.ResourceLocation
-import me.him188.ani.app.platform.IOS_ORIGINAL_FILE_PLAYBACK_OPTION
+import me.him188.ani.datasources.jellyfin.EmbyMediaSource
+import me.him188.ani.utils.ktor.asScopedHttpClient
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -40,6 +53,47 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ApiVideoMediaResolverTest {
+    @Test
+    fun `Emby resolves subtitles for the playback version on desktop and iOS`() = runTest {
+        val client = HttpClient(MockEngine { request ->
+            assertEquals(HttpMethod.Get, request.method)
+            assertEquals("/Items/123/PlaybackInfo", request.url.encodedPath)
+            respond(
+                """{"MediaSources":[{"Id":"version-2","DirectStreamUrl":"/Videos/123/original.mkv?static=true",
+                    "SupportsTranscoding":true,"TranscodingUrl":"/Videos/123/master.m3u8",
+                    "MediaStreams":[{"Type":"Video","Index":0},
+                    {"Type":"Subtitle","Index":3,"Codec":"subrip","IsExternal":true,"IsTextSubtitleStream":true,
+                    "Title":"简体中文","Language":"zh-Hans"},
+                    {"Type":"Subtitle","Index":4,"Codec":"ass","IsExternal":false,"IsTextSubtitleStream":true}]}]}""",
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }) {
+            install(ContentNegotiation) { json() }
+        }
+        client.use {
+            val source = EmbyMediaSource.Factory().create(
+                "emby-test",
+                MediaSourceConfig(arguments = mapOf("baseUrl" to "https://emby.test", "userId" to "user", "apikey" to "key")),
+                client.asScopedHttpClient(),
+            )
+            val media = apiVideoMedia(source.mediaSourceId).copy(
+                download = ResourceLocation.WebVideo("https://emby.test", apiParameters = mapOf("itemId" to "123")),
+            )
+            for (preferNativeOriginalFiles in listOf(false, true)) {
+                val resolver = resolverOf(source, preferNativeOriginalFiles = preferNativeOriginalFiles)
+                val provider = resolver.resolve(media, episode) as HttpStreamingMediaDataProvider
+                val data = provider.open(backgroundScope)
+                assertEquals(preferNativeOriginalFiles, IOS_ORIGINAL_FILE_PLAYBACK_OPTION in data.options)
+                assertEquals(1, data.extraFiles.subtitles.size)
+                val subtitle = data.extraFiles.subtitles.single()
+                val subtitleUrl = Url(subtitle.uri)
+                assertEquals("/Videos/123/version-2/Subtitles/3/0/Stream.srt", subtitleUrl.encodedPath)
+                assertEquals("key", subtitleUrl.parameters["api_key"])
+                assertEquals("zh-Hans", subtitle.language)
+            }
+        }
+    }
+
     @Test
     fun `download resolution through a resolver chain requests the original video`() = runTest {
         val source = FakeSource(

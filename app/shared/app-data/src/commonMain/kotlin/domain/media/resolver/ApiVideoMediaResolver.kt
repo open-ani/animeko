@@ -77,13 +77,15 @@ class ApiVideoMediaResolver(
         } ?: throw MediaResolutionException(ResolutionFailures.NO_MATCHING_RESOURCE)
 
         logger.info { "Resolved ApiVideo of ${media.mediaId}" }
+        val useIosOriginalFilePlayback = !forDownload && video.preferOriginalFilePlayback && preferNativeOriginalFiles
+        val extraFiles = video.extraFiles?.takeUnless { forDownload } ?: media.extraFiles
         return HttpStreamingMediaDataProvider(
             video.m3u8Url,
             media.originalTitle,
             video.headers,
-            media.extraFiles.toMediampMediaExtraFiles(),
+            extraFiles.toMediampMediaExtraFiles(),
             onClose = video.onClose,
-            playbackOptions = if (!forDownload && video.preferOriginalFilePlayback && preferNativeOriginalFiles) listOf(IOS_ORIGINAL_FILE_PLAYBACK_OPTION) else emptyList(),
+            playbackOptions = if (useIosOriginalFilePlayback) listOf(IOS_ORIGINAL_FILE_PLAYBACK_OPTION) else emptyList(),
         )
     }
 

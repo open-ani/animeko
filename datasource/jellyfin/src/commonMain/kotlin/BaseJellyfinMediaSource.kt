@@ -536,7 +536,7 @@ abstract class BaseJellyfinMediaSource(
             parameters.append(apiKeyQueryParameterName, accessToken)
         }.buildString()
 
-    private fun getSubtitles(
+    internal fun getSubtitles(
         itemId: String,
         mediaSourceId: String,
         mediaStreams: List<MediaStream>,
@@ -548,7 +548,7 @@ abstract class BaseJellyfinMediaSource(
                 val rawCodec = stream.Codec.orEmpty().lowercase()
                 val (requestFormat, mimeType) = when (rawCodec) {
                     "ass", "ssa" -> rawCodec to "text/x-ssa"
-                    "", "srt", "subrip" -> rawCodec to "application/x-subrip"
+                    "", "srt", "subrip" -> "srt" to "application/x-subrip"
                     // 将 vtt/webvtt 请求为 srt，避免服务端 VttWriter 附加的 region/line 定位信息导致 mpv 无法渲染
                     "vtt", "webvtt" -> "srt" to "application/x-subrip"
                     else -> rawCodec to "application/octet-stream"
@@ -965,15 +965,15 @@ private class SearchResponse(
 
 @Serializable
 @Suppress("PropertyName")
-private data class MediaStream(
+internal data class MediaStream(
     val Title: String? = null,
     val DisplayTitle: String? = null,
     val Language: String? = null,
     val Type: String,
     val Codec: String? = null,
-    val Index: Int,
-    val IsExternal: Boolean,
-    val IsTextSubtitleStream: Boolean,
+    val Index: Int = -1,
+    val IsExternal: Boolean = false,
+    val IsTextSubtitleStream: Boolean = false,
 )
 
 @Serializable

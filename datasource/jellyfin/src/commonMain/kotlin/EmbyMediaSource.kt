@@ -33,6 +33,7 @@ import kotlinx.serialization.json.put
 import me.him188.ani.datasources.api.DefaultMedia
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
+import me.him188.ani.datasources.api.MediaExtraFiles
 import me.him188.ani.datasources.api.MediaProperties
 import me.him188.ani.datasources.api.matcher.ApiVideoResolver
 import me.him188.ani.datasources.api.matcher.WebVideo
@@ -438,9 +439,14 @@ class EmbyMediaSource(
             }
         }.buildString()
         val playSessionId = playback.PlaySessionId
+        val originalPlayback = !avkitPlayback && !url.encodedPath.endsWith(".m3u8", ignoreCase = true)
+        val extraFiles = source?.MediaStreams?.takeIf { originalPlayback && it.isNotEmpty() }?.let { streams ->
+            MediaExtraFiles(getSubtitles(itemId, selectedSourceId, streams, authorization.accessToken))
+        }
         return WebVideo(
             resolvedUrl, headers,
-            preferOriginalFilePlayback = !avkitPlayback && !url.encodedPath.endsWith(".m3u8", ignoreCase = true),
+            preferOriginalFilePlayback = originalPlayback,
+            extraFiles = extraFiles,
             onClose = if (hlsSource != null && !playSessionId.isNullOrBlank()) {
                 suspend {
                     try {
@@ -477,6 +483,7 @@ private data class EmbyPlaybackSource(
     val TranscodingUrl: String? = null,
     val RequiredHttpHeaders: Map<String, String> = emptyMap(),
     val AddApiKeyToDirectStreamUrl: Boolean = false,
+    val MediaStreams: List<MediaStream>? = null,
 ) {
     val directPlayUrl: String?
         get() = Path?.takeIf { path ->
