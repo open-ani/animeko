@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
@@ -111,6 +112,8 @@ import platform.AVFAudio.setActive
 import platform.Foundation.NSBundle
 import platform.Foundation.NSFileManager
 import platform.UIKit.NSLayoutConstraint
+import platform.UIKit.UIDevice
+import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.UIKit.UIViewController
 import platform.UIKit.addChildViewController
 import platform.UIKit.didMoveToParentViewController
@@ -263,8 +266,14 @@ private fun initializeIosFfmpegRuntime() {
 }
 
 @Suppress("FunctionName", "unused") // used in Swift
+@OptIn(ExperimentalComposeUiApi::class)
 fun MainViewController(app: AniIosApplication): UIViewController {
-    val contentViewController = ComposeUIViewController {
+    val contentViewController = ComposeUIViewController(configure = {
+        if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+            // Keep the Compose overlays on the main-thread Metal path over AVFoundation video.
+            parallelRendering = false
+        }
+    }) {
         ProvideIosResourceEnvironment {
             CompositionLocalProvider(
                 LocalOnBackPressedDispatcherOwner provides app.onBackPressedDispatcherOwner,
