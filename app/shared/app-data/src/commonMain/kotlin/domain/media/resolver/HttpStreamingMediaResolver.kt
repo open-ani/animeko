@@ -37,8 +37,10 @@ class HttpStreamingMediaDataProvider(
     val originalTitle: String,
     private val headers: Map<String, String> = emptyMap(),
     override val extraFiles: MediaExtraFiles = MediaExtraFiles.EMPTY,
+    override val onClose: (suspend () -> Unit)? = null,
+    private val playbackOptions: List<String> = emptyList(),
 ) : MediaDataProvider<UriMediaData> {
-    override suspend fun open(scopeForCleanup: CoroutineScope): UriMediaData = UriMediaData(uri, headers, extraFiles)
+    override suspend fun open(scopeForCleanup: CoroutineScope): UriMediaData = UriMediaData(uri, headers, extraFiles, playbackOptions)
     override fun toString(): String = "HttpStreamingVideoSource(uri='$uri')"
 }
 

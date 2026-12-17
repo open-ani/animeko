@@ -12,6 +12,7 @@ package me.him188.ani.datasources.api.matcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import me.him188.ani.datasources.api.Media
+import me.him188.ani.datasources.api.MediaExtraFiles
 import me.him188.ani.datasources.api.source.MediaSource
 
 /**
@@ -97,5 +98,11 @@ data class WebVideo(
      * - `User-Agent`
      * - `Referer`
      */
-    val headers: Map<String, String>
+    val headers: Map<String, String>,
+    /** Releases server playback resources when the media is closed. */
+    val onClose: (suspend () -> Unit)? = null,
+    /** The source supplies an original file for a native container reader. Web streams use the platform default. */
+    val preferOriginalFilePlayback: Boolean = false,
+    /** Files associated with the media version selected during playback resolution. */
+    val extraFiles: MediaExtraFiles? = null,
 )
