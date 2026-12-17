@@ -49,6 +49,8 @@ import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_close
 import me.him188.ani.app.ui.lang.subtitle_style_preserve_ass_description
+import me.him188.ani.app.ui.lang.subtitle_style_preserve_ass_effects
+import me.him188.ani.app.ui.lang.subtitle_style_preserve_ass_effects_description
 import me.him188.ani.app.ui.lang.subtitle_style_preserve_ass_layout
 import me.him188.ani.app.ui.lang.subtitle_style_reset
 import me.him188.ani.app.ui.lang.subtitle_style_reset_all
@@ -157,6 +159,18 @@ fun SubtitleSettingsDialog(
                             )
                         }
                         Text(stringResource(Lang.subtitle_style_preserve_ass_description), style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(Lang.subtitle_style_preserve_ass_effects), Modifier.weight(1f))
+                            Switch(
+                                checked = style.preserveAssEffects,
+                                onCheckedChange = { onStyleChange(style.copy(preserveAssEffects = it)) },
+                                modifier = Modifier.testTag("PreserveAssEffects"),
+                            )
+                        }
+                        Text(stringResource(Lang.subtitle_style_preserve_ass_effects_description), style = MaterialTheme.typography.bodySmall)
                     }
                     SubtitleAdvancedSettings(style, onStyleChange, delayMillis, onDelayChange)
                 }

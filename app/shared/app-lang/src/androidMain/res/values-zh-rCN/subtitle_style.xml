@@ -14,6 +14,9 @@
     <string name="subtitle_style_reset">恢复默认</string>
     <string name="subtitle_style_limits">外观设置适用于文本字幕。图片字幕的可用设置取决于播放器。画面中的硬字幕无法调整。</string>
     <string name="subtitle_style_preserve_ass_layout">保留 ASS/SSA 排版</string>
-    <string name="subtitle_style_preserve_ass_description">保留竖排、定位和特效。关闭后，ASS/SSA 字幕可使用简繁转换和自定义外观。</string>
+    <string name="subtitle_style_preserve_ass_description">保留竖排、定位和换行。手动位置只调整未指定位置的对白。</string>
+    <string name="subtitle_style_preserve_ass_effects">保留 ASS/SSA 特效</string>
+    <string name="subtitle_style_preserve_ass_effects_description">保留淡入淡出、卡拉 OK、动画和图形。关闭后仍可保留原有排版。</string>
+    <string name="subtitle_style_bold">字幕加粗</string>
     <string name="subtitle_style_reset_all">恢复全部默认</string>
 </resources>

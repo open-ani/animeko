@@ -21,6 +21,8 @@ data class SubtitleStyle(
     val overrideEmbeddedStyle: Boolean = false,
     val overrideVerticalPosition: Boolean = false,
     val preserveAssLayout: Boolean = true,
+    val preserveAssEffects: Boolean = preserveAssLayout,
+    val bold: Boolean = false,
 ) {
     fun normalized(): SubtitleStyle = copy(
         verticalPosition = verticalPosition.finiteOr(1f).coerceIn(0f, 1f),

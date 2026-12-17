@@ -27,6 +27,9 @@ kotlin {
         api(projects.utils.coroutines)
         api(projects.danmaku.danmakuApi)
         implementation(projects.utils.videoEnhancementShaderProvider)
+        implementation(projects.utils.io)
+        implementation(projects.utils.ktorClient)
+        implementation(libs.mediamp.ffmpeg)
     }
     sourceSets.commonTest.dependencies {
         implementation(projects.utils.uiTesting)

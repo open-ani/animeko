@@ -13,9 +13,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import me.him188.ani.app.data.models.preference.SubtitleStyle
 import me.him188.ani.app.data.models.preference.SubtitleTextConversion
 import me.him188.ani.app.domain.player.SubtitleTextConverter
+import me.him188.ani.app.videoplayer.subtitle.AssSubtitlePresentation
+import me.him188.ani.app.videoplayer.subtitle.MpvAssSource
+import me.him188.ani.app.videoplayer.subtitle.SubtitleAppearance
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.openani.mediamp.ffmpeg.FFmpegKit
 import org.openani.mediamp.mpv.MPVHandle
 
 /** 使用应用的 mpv runtime 解码字幕，路径由测试环境提供。 */
@@ -70,8 +75,11 @@ class MpvSubtitleReaderTest {
 
     @Test
     fun `positioned ASS stays with mpv during text capture`() = runTest {
-        MPVHandle.setRuntimeLibraryDirectory(checkNotNull(System.getenv("ANI_TEST_MPV_DIR")), false)
+        val runtimeDirectory = checkNotNull(System.getenv("ANI_TEST_MPV_DIR"))
+        MPVHandle.setRuntimeLibraryDirectory(runtimeDirectory, false)
+        FFmpegKit.setRuntimeLibraryDirectory(runtimeDirectory, false)
         val caption = Files.createTempFile("ani-positioned-subtitle-", ".ass")
+        val embeddedCaption = Files.createTempFile("ani-embedded-subtitle-", ".mks")
         try {
             Files.writeString(
                 caption,
@@ -91,6 +99,13 @@ class MpvSubtitleReaderTest {
                 Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,臺詞
                 """.trimIndent() + "\n",
             )
+            val muxing = FFmpegKit().execute(
+                listOf(
+                    "-nostdin", "-loglevel", "error", "-y", "-i", caption.toString(), "-c:s", "copy",
+                    "-f", "matroska", embeddedCaption.toString(),
+                ),
+            )
+            assertTrue(muxing.isSuccess)
             val media = checkNotNull(System.getenv("ANI_TEST_MPV_MEDIA"))
             MPVHandle(Any()).use { handle ->
                 handle.option("vo", "null")
@@ -115,9 +130,43 @@ class MpvSubtitleReaderTest {
                     assertFalse(handle.getPropertyBoolean("sub-visibility"))
                 }
                 assertTrue(handle.getPropertyBoolean("sub-visibility"))
+
+                val originalId = handle.getPropertyInt("sid")
+                val script = checkNotNull(MpvAssSource(embeddedCaption.toString(), streamIndex = 0).read())
+                val edited = AssSubtitlePresentation(
+                    SubtitleAppearance(
+                        fontScale = 1.5f,
+                        style = SubtitleStyle(
+                            preserveAssEffects = false,
+                            bold = true,
+                            backgroundEnabled = true,
+                            outlineWidth = 4f,
+                            verticalPosition = 0.25f,
+                            overrideVerticalPosition = true,
+                        ),
+                    ),
+                    SubtitleTextConversion.SIMPLIFIED,
+                ).apply(script)
+                assertContains(edited, "Style: Default,Arial,48.0")
+                assertContains(edited, """{\an7\pos(400,42)}标\N题""")
+                assertContains(edited, """{\an5\pos(320,90)}台词""")
+                assertContains(edited, ",&H66000000,-1,0,0,0,100,100,0,0,4,2.0,2.0,")
+                val renderer = MpvEditedAssTrack(handle)
+                try {
+                    renderer.update(edited)
+                    assertTrue(renderer.rendering)
+                    assertEquals(originalId, handle.getPropertyInt("sid"))
+                    assertFalse(handle.getPropertyBoolean("sub-visibility"))
+                    waitUntil { handle.getPropertyString("secondary-sub-text")?.contains("标\n题") == true }
+                } finally {
+                    renderer.update(null)
+                }
+                assertEquals(originalId, handle.getPropertyInt("sid"))
+                assertTrue(handle.getPropertyBoolean("sub-visibility"))
             }
         } finally {
             Files.deleteIfExists(caption)
+            Files.deleteIfExists(embeddedCaption)
         }
     }
 

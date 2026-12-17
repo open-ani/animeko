@@ -42,6 +42,7 @@ import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_close
 import me.him188.ani.app.ui.lang.subtitle_style_background
 import me.him188.ani.app.ui.lang.subtitle_style_background_color
+import me.him188.ani.app.ui.lang.subtitle_style_bold
 import me.him188.ani.app.ui.lang.subtitle_style_color_hint
 import me.him188.ani.app.ui.lang.subtitle_style_delay
 import me.him188.ani.app.ui.lang.subtitle_style_delay_hint
@@ -100,6 +101,10 @@ internal fun SubtitleAdvancedSettings(
     )
     SubtitleColorSetting(stringResource(Lang.subtitle_style_text_color), current.textColor, "SubtitleTextColor",
         { change(current.copy(textColor = it)) }, { change(current.copy(textColor = SubtitleStyle.Default.textColor)) })
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(Lang.subtitle_style_bold), Modifier.weight(1f))
+        Switch(current.bold, { onStyleChange(current.copy(bold = it)) }, Modifier.testTag("SubtitleBold"))
+    }
     SubtitleColorSetting(stringResource(Lang.subtitle_style_outline_color), current.outlineColor, "SubtitleOutlineColor",
         { change(current.copy(outlineColor = it)) }, { change(current.copy(outlineColor = SubtitleStyle.Default.outlineColor)) })
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

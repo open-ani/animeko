@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -57,6 +58,7 @@ class ExternalSubtitleController(
     private val mainScope = CoroutineScope(scope.coroutineContext + player.mainDispatcher)
     private val nativeTracks = player.subtitleTracks
     private val nativeCandidates = (nativeTracks?.candidates ?: flowOf(emptyList()))
+        .map { tracks -> tracks.filterNot { track -> track.labels.any { it.value == editedAssTrackTitle } } }
         .stateIn(mainScope, SharingStarted.Eagerly, emptyList())
     private val imported = MutableStateFlow<List<ExternalSubtitle>>(emptyList())
     private var nextId = 0L

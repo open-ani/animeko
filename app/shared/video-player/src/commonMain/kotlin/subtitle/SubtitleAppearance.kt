@@ -12,7 +12,8 @@ import me.him188.ani.app.data.models.preference.SubtitleTextConversion
 
 data class SubtitleAppearance(val fontScale: Float = 1f, val style: SubtitleStyle = SubtitleStyle.Default) {
     val effectiveStyle: SubtitleStyle get() = style.normalized()
-    val requiresTextOverlay: Boolean get() = effectiveStyle.copy(preserveAssLayout = true) != SubtitleStyle.Default
+    val requiresTextOverlay: Boolean
+        get() = effectiveStyle.copy(preserveAssLayout = true, preserveAssEffects = true) != SubtitleStyle.Default
     val effectiveFontScale: Float get() = if (fontScale.isFinite()) fontScale.coerceIn(MinFontSize / DefaultFontSize, MaxFontSize / DefaultFontSize) else 1f
     val fontSize: Float get() = DefaultFontSize * effectiveFontScale
 

@@ -23,14 +23,63 @@ internal fun matroskaSubtitleExportArguments(input: String, outputs: List<Pair<I
 
 /** 读取 FFmpeg 生成的单轨 S_TEXT/UTF8 文件，保留 BlockGroup 的时间和重叠对白。 */
 internal fun exportMatroskaSubtitleAsSrt(source: Source, sink: Sink) {
-    var timestampScale = 1_000_000L
     var cueIndex = 0
+    readMatroskaSubtitle(source) { start, end, text ->
+        sink.writeString("${++cueIndex}\n${srtTime(start)} --> ${srtTime(end)}\n")
+        sink.writeString(text)
+        sink.writeString("\n\n")
+    }
+}
+
+/** Converts a single Matroska ASS/SSA track into the script used by the subtitle renderer. */
+fun exportMatroskaSubtitleAsAss(source: Source, sink: Sink) {
+    var header: String? = null
+    var legacySsa = false
+    val events = mutableListOf<Pair<Long, String>>()
+    readMatroskaSubtitle(source, onTrack = { track ->
+        var codec: String? = null
+        track.forEachEbmlElement { field, content ->
+            when (field) {
+                0x86L -> codec = content.readString()
+                0x63a2L -> header = content.readString().trimEnd('\u0000', '\r', '\n')
+            }
+        }
+        require(codec == "S_TEXT/ASS" || codec == "S_TEXT/SSA") { "Expected an ASS or SSA subtitle track" }
+        legacySsa = codec == "S_TEXT/SSA" ||
+                header?.lineSequence()?.any { it.trim().equals("[V4 Styles]", ignoreCase = true) } == true
+    }) { start, end, text ->
+        // Matroska stores the read order and layer before the fields that follow the dialogue end time.
+        val fields = text.split(',', limit = 3)
+        require(fields.size == 3) { "Invalid Matroska ASS dialogue" }
+        val layer = if (legacySsa) "Marked=${fields[1]}" else fields[1]
+        events += fields[0].toLong() to "Dialogue: $layer,${assTime(start)},${assTime(end)},${fields[2]}\n"
+    }
+    val scriptInfo = requireNotNull(header) { "Matroska ASS track has no script header" }
+    val styles = scriptInfo.lineSequence().takeWhile { !it.trim().equals("[Events]", ignoreCase = true) }.joinToString("\n")
+    val layerField = if (legacySsa) "Marked" else "Layer"
+    sink.writeString(styles.trimEnd() + "\n\n[Events]\n")
+    sink.writeString("Format: $layerField, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    for ((_, dialogue) in events.sortedBy { it.first }) {
+        sink.writeString(dialogue)
+    }
+}
+
+private inline fun readMatroskaSubtitle(
+    source: Source,
+    crossinline onTrack: (Buffer) -> Unit = {},
+    onCue: (startMillis: Long, endMillis: Long, text: String) -> Unit,
+) {
+    var timestampScale = 1_000_000L
     while (!source.exhausted()) {
         val id = source.readEbmlInteger(keepMarker = true)
         val size = source.readEbmlInteger()
         if (id == 0x18538067L) continue // Segment 可以使用未知长度。
         require(size in 0..16 * 1024 * 1024) { "Subtitle element exceeds size limit" }
         when (id) {
+            0x1654ae6bL -> {
+                val tracks = Buffer().apply { write(source.readByteArray(size.toInt())) }
+                tracks.forEachEbmlElement { tag, track -> if (tag == 0xaeL) onTrack(track) }
+            }
             0x1549a966L -> {
                 val info = Buffer().apply { write(source.readByteArray(size.toInt())) }
                 info.forEachEbmlElement { tag, value ->
@@ -61,9 +110,7 @@ internal fun exportMatroskaSubtitleAsSrt(source: Source, sink: Sink) {
                                 val start = (timestamp + relativeTimestamp) * timestampScale / 1_000_000
                                 val end = start + duration * timestampScale / 1_000_000
                                 if (end > maxOf(0, start)) {
-                                    sink.writeString("${++cueIndex}\n${srtTime(maxOf(0, start))} --> ${srtTime(end)}\n")
-                                    sink.writeString(data.readString().trimEnd('\u0000', '\r', '\n'))
-                                    sink.writeString("\n\n")
+                                    onCue(maxOf(0, start), end, data.readString().trimEnd('\u0000', '\r', '\n'))
                                 }
                             }
                         }
@@ -73,6 +120,12 @@ internal fun exportMatroskaSubtitleAsSrt(source: Source, sink: Sink) {
             else -> source.skip(size)
         }
     }
+}
+
+private fun assTime(millis: Long): String {
+    val centis = millis / 10
+    return "${centis / 360_000}:${(centis / 6_000 % 60).toString().padStart(2, '0')}:" +
+            "${(centis / 100 % 60).toString().padStart(2, '0')}.${(centis % 100).toString().padStart(2, '0')}"
 }
 
 private fun srtTime(millis: Long): String =

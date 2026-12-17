@@ -14,6 +14,9 @@
     <string name="subtitle_style_reset">Reset</string>
     <string name="subtitle_style_limits">Appearance controls apply to text subtitles. Available controls for image subtitles depend on the player. Subtitles burned into the picture cannot be adjusted.</string>
     <string name="subtitle_style_preserve_ass_layout">Keep ASS/SSA layout</string>
-    <string name="subtitle_style_preserve_ass_description">Keeps vertical text, positioning, and effects. Turn off to apply Chinese text conversion and custom appearance to ASS/SSA subtitles.</string>
+    <string name="subtitle_style_preserve_ass_description">Keeps vertical text, positioning, and line breaks. Custom position applies to dialogue without an authored position.</string>
+    <string name="subtitle_style_preserve_ass_effects">Keep ASS/SSA effects</string>
+    <string name="subtitle_style_preserve_ass_effects_description">Keeps fades, karaoke, animation, and drawings. Layout can be kept separately.</string>
+    <string name="subtitle_style_bold">Bold subtitles</string>
     <string name="subtitle_style_reset_all">Reset all</string>
 </resources>

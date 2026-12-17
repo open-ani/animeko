@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -41,6 +42,8 @@ import me.him188.ani.app.domain.player.SubtitleTextConverter
 
 @Composable
 fun ExternalSubtitleOverlay(controller: ExternalSubtitleController, modifier: Modifier = Modifier) {
+    val selected by controller.selected.collectAsState()
+    if (selected != null && LocalNativeAssOverlay.current?.subtitle === selected) return
     val text by controller.text.collectAsState()
     SubtitleTextOverlay(text, modifier)
 }
@@ -82,7 +85,11 @@ internal fun SubtitleStyledText(text: String, fontSize: TextUnit, appearance: Su
         ).padding(horizontal = padding, vertical = padding / 2),
         contentAlignment = Alignment.Center,
     ) {
-        val typography = TextStyle(fontSize = fontSize, textAlign = TextAlign.Center)
+        val typography = TextStyle(
+            fontSize = fontSize,
+            fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+        )
         if (strokeWidth > 0) {
             Text(text, Modifier.clearAndSetSemantics {}, color = Color(style.outlineColor), maxLines = 6, overflow = TextOverflow.Ellipsis,
                 style = typography.copy(drawStyle = Stroke(strokeWidth * 2, join = StrokeJoin.Round)))
