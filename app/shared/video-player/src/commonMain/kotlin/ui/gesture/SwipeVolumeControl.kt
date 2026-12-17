@@ -96,10 +96,11 @@ fun Modifier.swipeLevelControlWithIndicator(
     step = step,
     enabled = enabled,
     afterStep = {
-        setup()
         indicatorState.progressValue = controller.level
     },
     onDragStarted = {
+        setup()
+        indicatorState.progressValue = controller.level
         indicatorState.visible = true
     },
     onDragStopped = {
