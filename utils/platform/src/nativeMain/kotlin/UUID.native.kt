@@ -3,7 +3,7 @@ package me.him188.ani.utils.platform
 import kotlin.random.Random
 
 @Suppress("ACTUAL_ANNOTATIONS_NOT_MATCH_EXPECT") // JvmInline
-actual value class Uuid internal constructor(
+actual inline value class Uuid internal constructor(
     @Suppress("MemberVisibilityCanBePrivate") internal val delegate: UuidDelegate
 ) {
     actual override fun toString(): String = delegate
