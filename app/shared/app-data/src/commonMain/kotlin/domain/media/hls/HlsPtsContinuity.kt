@@ -66,23 +66,13 @@ object HlsPtsContinuity {
         // 至少要有两组探测成功才谈得上连续性
         if (groups.count { it.firstPtsMillis != null } < 2) return Verdict.Inconclusive
 
-        // 不能假定首组就是正片: 有的源站在片头贴广告, 以它为基准会把整部正片判成广告.
-        // 逐个起点建链, 取覆盖时长最大的那条作为正片.
-        var best: Chain? = null
-        for (start in groups.indices) {
-            if (groups[start].firstPtsMillis == null) continue
-            val chain = buildChain(groups, start)
-            if (best == null || chain.coveredMillis > best.coveredMillis) {
-                best = chain
-            }
-        }
-        val mainChain = best ?: return Verdict.Inconclusive
+        val members = mainChainMembers(groups)
         val main = mutableSetOf<Int>()
         val adPositions = mutableSetOf<Int>()
         for (position in groups.indices) {
             if (groups[position].firstPtsMillis == null) continue
             when {
-                position in mainChain.members -> main += groups[position].index
+                members[position] -> main += groups[position].index
                 // 首组的正片同样从时间轴起点开始, 仅凭时间戳分不出片头广告. 样本里没有片头广告.
                 position == 0 -> Unit
                 isIndependentEncode(groups, position, adPositions) -> adPositions += position
@@ -111,63 +101,75 @@ object HlsPtsContinuity {
                 abs(pts - (previousPts + previous.durationMillis)) <= TOLERANCE_MILLIS
     }
 
-    private class Chain(val members: Set<Int>, val coveredMillis: Long)
-
     /**
-     * 以 [start] 组为锚点向两侧贪心建链. 游标每次按"本组实测 PTS + 本组时长"重设而不是累加 `#EXTINF`,
-     * 否则 `#EXTINF` 的舍入误差会沿着上百个组累积到阈值以上.
+     * 以每个探测成功的组为锚点向两侧贪心建链, 取覆盖时长最大的链, 平局取最早的锚点.
+     * 每次匹配后, 游标由匹配组实测的 PTS 和时长决定. 因此可以直接复用该组向外的链,
+     * 只为最终选中的锚点展开成员. 相邻组连续时两遍扫描都是线性的, 最坏仍为 O(n²).
      *
-     * 必须向前也延伸: 只向后建链的话, 锚点之前的组一律进不了链, 会被判成广告. 实测一个开头探测失败的
-     * 样本正是这样把整段片头判反的.
+     * 两个已知时间戳之间探测失败的组可能混有正片和广告, 匹配时允许游标在 0 到 gap 之间浮动.
+     * 每条链都包含所有探测失败的组, 所以比较覆盖时长时可以省略这部分共同的时长.
      */
-    private fun buildChain(groups: List<Group>, start: Int): Chain {
-        val members = mutableSetOf(start)
-        var covered = groups[start].durationMillis
-
-        var cursor = groups[start].firstPtsMillis!! + groups[start].durationMillis
-        var unprobed = 0L
-        for (index in start + 1 until groups.size) {
-            val group = groups[index]
-            val pts = group.firstPtsMillis
-            if (pts == null) {
-                // 探测失败的组没有证据, 一律留下, 但它到底占不占正片时间轴是未知的:
-                // 是正片就该推进游标, 是广告就不该. 两种都试 (见下), 在这里只把时长记着.
-                members += index
-                covered += group.durationMillis
-                unprobed += group.durationMillis
-                continue
-            }
-            // 探测失败的那几组里哪些占正片时间轴是未知的, 游标的真实位置因此落在一个区间里:
-            // 一个都不占是下界, 全都占是上界. 只比对这两个端点的话, 失败组里正片与广告混在一起时
-            // 两端都对不上, 链就断在这里——实测一个 17 秒的广告夹在两段探测失败的正片之间,
-            // 就让链前面 359 秒的正片被判成了广告.
-            if (pts >= cursor - TOLERANCE_MILLIS && pts <= cursor + unprobed + TOLERANCE_MILLIS) {
-                members += index
-                covered += group.durationMillis
-                cursor = pts + group.durationMillis
-                unprobed = 0
-            }
-        }
-
-        var backCursor = groups[start].firstPtsMillis!!
-        var backUnprobed = 0L
-        for (index in start - 1 downTo 0) {
-            val group = groups[index]
-            val pts = group.firstPtsMillis
-            if (pts == null) {
-                members += index
-                covered += group.durationMillis
-                backUnprobed += group.durationMillis
-                continue
-            }
+    private fun mainChainMembers(groups: List<Group>): BooleanArray {
+        val next = IntArray(groups.size) { -1 }
+        val previous = IntArray(groups.size) { -1 }
+        val forwardMillis = LongArray(groups.size)
+        val backwardMillis = LongArray(groups.size)
+        for (i in groups.indices.reversed()) {
+            val group = groups[i]
+            val pts = group.firstPtsMillis ?: continue
             val end = pts + group.durationMillis
-            if (end >= backCursor - backUnprobed - TOLERANCE_MILLIS && end <= backCursor + TOLERANCE_MILLIS) {
-                members += index
-                covered += group.durationMillis
-                backCursor = pts
-                backUnprobed = 0
+            var gap = 0L
+            for (j in i + 1 until groups.size) {
+                val candidate = groups[j]
+                val start = candidate.firstPtsMillis
+                if (start == null) {
+                    gap += candidate.durationMillis
+                } else if (start >= end - TOLERANCE_MILLIS && start <= end + gap + TOLERANCE_MILLIS) {
+                    next[i] = j
+                    forwardMillis[i] = candidate.durationMillis + forwardMillis[j]
+                    break
+                }
             }
         }
-        return Chain(members, covered)
+
+        var best = -1
+        var bestDuration = 0L
+        for (i in groups.indices) {
+            val group = groups[i]
+            val start = group.firstPtsMillis ?: continue
+            var gap = 0L
+            for (j in i - 1 downTo 0) {
+                val candidate = groups[j]
+                val pts = candidate.firstPtsMillis
+                if (pts == null) {
+                    gap += candidate.durationMillis
+                    continue
+                }
+                val end = pts + candidate.durationMillis
+                if (end >= start - gap - TOLERANCE_MILLIS && end <= start + TOLERANCE_MILLIS) {
+                    previous[i] = j
+                    backwardMillis[i] = candidate.durationMillis + backwardMillis[j]
+                    break
+                }
+            }
+            val duration = backwardMillis[i] + group.durationMillis + forwardMillis[i]
+            if (best == -1 || duration > bestDuration) {
+                best = i
+                bestDuration = duration
+            }
+        }
+
+        val members = BooleanArray(groups.size)
+        var cursor = best
+        while (cursor >= 0) {
+            members[cursor] = true
+            cursor = next[cursor]
+        }
+        cursor = previous[best]
+        while (cursor >= 0) {
+            members[cursor] = true
+            cursor = previous[cursor]
+        }
+        return members
     }
 }
