@@ -1235,6 +1235,44 @@ class KtorHttpDownloaderTest {
     }
 
     @Test
+    fun `resume clears the previous error when a failed segment recovers`() = testScope.runTest {
+        registerSingleUnstableSegmentPlaylist()
+        val downloadId = downloader.download(
+            url = "https://example.com/unstable-single.m3u8",
+            options = DownloadOptions(maxRetriesPerSegment = 1),
+        )
+        downloader.joinDownload(downloadId)
+        val failed = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, failed.status)
+        assertNotNull(failed.error)
+
+        assertTrue(downloader.resume(downloadId))
+        assertNull(downloader.getState(downloadId)?.error)
+        downloader.joinDownload(downloadId)
+        val progress = downloader.getProgressFlow(downloadId).first()
+        assertEquals(DownloadStatus.COMPLETED, progress.status)
+        assertNull(progress.error)
+        assertNull(progress.lastSegmentFailure)
+    }
+
+    @Test
+    fun `failed resume keeps the terminal error and clears segment retry details`() = testScope.runTest {
+        val downloadId = downloader.download(
+            url = "https://example.com/bad-segments.m3u8",
+            options = DownloadOptions(maxRetriesPerSegment = 1),
+        )
+        downloader.joinDownload(downloadId)
+        assertEquals(DownloadStatus.FAILED, downloader.getState(downloadId)?.status)
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        val progress = downloader.getProgressFlow(downloadId).first()
+        assertEquals(DownloadStatus.FAILED, progress.status)
+        assertNotNull(progress.error)
+        assertNull(progress.lastSegmentFailure)
+    }
+
+    @Test
     fun `resume - segment creation fails first time - fails second time then remain FAILED`() = testScope.runTest {
         // 1) Download => always fails
         val downloadId = downloader.download(

@@ -303,9 +303,9 @@ open class KtorHttpDownloader(
             }
         }
 
-        // Mark status = DOWNLOADING
+        clearSegmentFailure(downloadId)
         updateState(downloadId) {
-            it.copy(status = DOWNLOADING)
+            it.copy(status = DOWNLOADING, error = null)
         }
         emitProgress(downloadId)
 
@@ -314,6 +314,7 @@ open class KtorHttpDownloader(
                 logger.info { "Resumed: downloading segments for $downloadId" }
                 downloadSegments(downloadId, DownloadOptions(headers = st.requestHeaders))
 
+                clearSegmentFailure(downloadId)
                 updateState(downloadId) {
                     it.copy(status = MERGING)
                 }
@@ -331,6 +332,7 @@ open class KtorHttpDownloader(
                 throw e
             } catch (t: Throwable) {
                 logger.info { "Resumed download failed for $downloadId: ${t.message}" }
+                clearSegmentFailure(downloadId)
                 updateState(downloadId) {
                     it.copy(
                         status = FAILED,
