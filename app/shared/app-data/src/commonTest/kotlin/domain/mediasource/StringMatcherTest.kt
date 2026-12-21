@@ -63,6 +63,34 @@ class StringMatcherTest {
         assertEquals(0, result, "Non-empty vs. empty string should have 0% match")
     }
 
+    @Test
+    fun `match rates agree with a full matrix in both argument orders`() {
+        val titles = listOf("", "a", "aa", "ab", "ba", "aba", "a番", "番外篇", "番外篇 第2季", "🎬番外篇")
+        for (a in titles) {
+            for (b in titles) {
+                assertEquals(matrixMatchRate(a, b), StringMatcher.calculateMatchRate(a, b), "$a vs $b")
+            }
+        }
+    }
+
+    private fun matrixMatchRate(a: String, b: String): Int {
+        val length = maxOf(a.length, b.length)
+        if (length == 0) return 100
+
+        val distances = Array(a.length + 1) { i -> IntArray(b.length + 1) { j -> i + j } }
+        for (i in 1..a.length) {
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                distances[i][j] = minOf(
+                    distances[i - 1][j] + 1,
+                    distances[i][j - 1] + 1,
+                    distances[i - 1][j - 1] + cost,
+                )
+            }
+        }
+        return ((1 - distances[a.length][b.length].toDouble() / length) * 100).toInt()
+    }
+
     @TestFactory
     fun `test matches`() = runDynamicTests {
         infix fun String.matches(another: String): Pair<String, String> = this to another
