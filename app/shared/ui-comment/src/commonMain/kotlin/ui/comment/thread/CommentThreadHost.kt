@@ -21,6 +21,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import me.him188.ani.app.ui.comment.CommentDeleteRequest
+import me.him188.ani.app.ui.comment.CommentState
 import me.him188.ani.app.ui.comment.UIComment
 import me.him188.ani.app.ui.foundation.navigation.BackHandler
 
@@ -51,6 +53,29 @@ class CommentThreadHost(
      */
     fun close() {
         current = null
+    }
+}
+
+/**
+ * [request] 里的评论已在服务端删除, 更新评论列表 [listState] 与本宿主里打开着的 thread.
+ *
+ * - 根评论: 从列表里去掉; 正开着它的 thread 时关掉, 整楼已经不可见.
+ * - 楼中楼回复: 从打开着的那一楼里去掉, 并 [refreshList], 让列表里根评论的回复数与简要回复随之更新.
+ */
+fun CommentThreadHost.onCommentDeleted(
+    request: CommentDeleteRequest,
+    listState: CommentState,
+    refreshList: () -> Unit,
+) {
+    val rootStableId = request.rootStableId
+    if (rootStableId == null) {
+        listState.markDeleted(request.comment.stableId)
+        if (current?.key?.rootStableId == request.comment.stableId) {
+            close()
+        }
+    } else {
+        current?.takeIf { it.key.rootStableId == rootStableId }?.onReplyDeleted(request.comment)
+        refreshList()
     }
 }
 

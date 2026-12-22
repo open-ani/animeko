@@ -32,6 +32,7 @@ import me.him188.ani.app.domain.comment.GetCommentImageStatusUseCase
 import me.him188.ani.app.domain.comment.PostCommentUseCase
 import me.him188.ani.app.domain.comment.UploadCommentImageUseCase
 import me.him188.ani.app.ui.comment.BangumiCommentSticker
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentMapperContext
 import me.him188.ani.app.ui.comment.CommentMapperContext.parseToUIComment
@@ -42,6 +43,7 @@ import me.him188.ani.app.ui.comment.EditCommentSticker
 import me.him188.ani.app.ui.comment.UICommentSource
 import me.him188.ani.app.ui.comment.reportSnapshotText
 import me.him188.ani.app.ui.comment.thread.CommentThreadHost
+import me.him188.ani.app.ui.comment.thread.onCommentDeleted
 import me.him188.ani.app.ui.comment.thread.personCommentThreadState
 import me.him188.ani.app.ui.comment.toDataReason
 import me.him188.ani.app.ui.foundation.AbstractViewModel
@@ -117,6 +119,26 @@ abstract class PeopleDetailsViewModel(
             },
         )
 
+        val threadHost = CommentThreadHost { key, snapshot ->
+            personCommentThreadState(key, commentTarget, snapshot, commentRepository, backgroundScope)
+        }
+
+        val deleteState = CommentDeleteState(
+            onDelete = { request ->
+                commentRepository.deleteComment(commentTarget, request.comment.sourceCommentId)
+                threadHost.onCommentDeleted(
+                    request,
+                    listState = commentState,
+                    refreshList = { commentsRestarter.restart() },
+                )
+                // 评论数来自详情接口, 只统计根评论
+                if (request.rootStableId == null) {
+                    detailsRestarter.restart()
+                }
+            },
+            backgroundScope = backgroundScope,
+        )
+
         val reportState = CommentReportState(
             onSubmitReport = { comment, reason, detail ->
                 commentReportService.createReport(
@@ -155,11 +177,10 @@ abstract class PeopleDetailsViewModel(
             target = commentTarget,
             commentState = commentState,
             reportState = reportState,
+            deleteState = deleteState,
             editorState = editorState,
             originalCommentsUrl = originalCommentsUrl,
-            threadHost = CommentThreadHost { key, snapshot ->
-                personCommentThreadState(key, commentTarget, snapshot, commentRepository, backgroundScope)
-            },
+            threadHost = threadHost,
             onRefresh = {
                 commentsRestarter.restart()
                 detailsRestarter.restart()

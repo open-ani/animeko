@@ -15,16 +15,20 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.paging.PagingData
+import androidx.paging.filter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.UserInfo
 import me.him188.ani.app.ui.richtext.UIRichElement
@@ -34,7 +38,7 @@ import me.him188.ani.app.ui.richtext.UIRichElement
  */
 @Stable
 class CommentState(
-    val list: Flow<PagingData<UIComment>>,
+    list: Flow<PagingData<UIComment>>,
     countState: State<Int?>,
     private val onSubmitCommentReaction: suspend (comment: UIComment, value: String, selected: Boolean) -> Unit,
     private val backgroundScope: CoroutineScope,
@@ -42,6 +46,16 @@ class CommentState(
     private val onSubmitCommentVote: suspend (comment: UIComment, vote: UICommentVote?) -> Unit = { _, _ -> },
 ) {
     val count by countState
+
+    private val deletedIds = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * 评论列表. 已在本地标记为删除 ([markDeleted]) 的评论不在其中.
+     */
+    val list: Flow<PagingData<UIComment>> = list.combine(deletedIds) { page, deleted ->
+        if (deleted.isEmpty()) page else page.filter { it.stableId !in deleted }
+    }
+
     private val actionSubmitFailureChannel = Channel<Throwable>(Channel.BUFFERED)
 
     /**
@@ -127,6 +141,13 @@ class CommentState(
     }
 
     /**
+     * 把稳定 id 为 [stableId] 的评论从 [list] 里去掉. 评论在服务端删除成功后调用, 列表不必重新加载, 滚动位置也不变.
+     */
+    fun markDeleted(stableId: String) {
+        deletedIds.update { it + stableId }
+    }
+
+    /**
      * 清除已结算 (没有在途提交) 的乐观覆盖, 让列表回到以服务端数据为准.
      *
      * 应在 Paging 刷新完成后调用 (see [CommentOverlayCleanupEffect]); 在途提交的覆盖保留, 避免丢失乐观状态.
@@ -194,6 +215,10 @@ class UIComment(
      * [parentStableId] 的作者, 显示为 "回复 @某人". [parentStableId] 有值而它为 `null` 时父评论已被删除.
      */
     val replyTo: UserInfo? = null,
+    /**
+     * 当前登录用户能否删除这条评论 (只有作者本人可以), 由服务端给出.
+     */
+    val canDelete: Boolean = false,
 )
 
 /**
@@ -231,6 +256,7 @@ private fun UIComment.copyWithReactions(reactions: List<UICommentReaction>): UIC
         episodeId = episodeId,
         parentStableId = parentStableId,
         replyTo = replyTo,
+        canDelete = canDelete,
     )
 }
 
@@ -254,6 +280,7 @@ private fun UIComment.copyWithVote(likeCount: Int, selfVote: UICommentVote?): UI
         episodeId = episodeId,
         parentStableId = parentStableId,
         replyTo = replyTo,
+        canDelete = canDelete,
     )
 }
 

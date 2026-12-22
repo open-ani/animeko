@@ -61,6 +61,8 @@ import me.him188.ani.app.navigation.NavRoutes
 import me.him188.ani.app.ui.adaptive.AniTopAppBar
 import me.him188.ani.app.ui.adaptive.AniTopAppBarDefaults
 import me.him188.ani.app.ui.comment.BangumiCommentSticker
+import me.him188.ani.app.ui.comment.CommentDeleteHost
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentMapperContext
 import me.him188.ani.app.ui.comment.CommentReportHost
@@ -163,6 +165,32 @@ class CommentThreadViewModel(
         backgroundScope = backgroundScope,
     )
 
+    /**
+     * 删除自己的评论. 删掉的是根评论时重新加载, 页面随之显示 "评论不存在或已被删除"; 删掉回复只把它从列表里去掉.
+     */
+    val deleteState: CommentDeleteState = CommentDeleteState(
+        onDelete = { request ->
+            val comment = request.comment
+            when (val target = route.target) {
+                is CommentThreadTarget.Episode -> episodeCommentRepository.deleteComment(
+                    episodeId = comment.episodeId ?: target.episodeId.toLong(),
+                    commentId = comment.sourceCommentId,
+                )
+
+                is CommentThreadTarget.Person, is CommentThreadTarget.Character -> personCommentRepository.deleteComment(
+                    target.toPersonCommentTarget() ?: error("unreachable"),
+                    comment.sourceCommentId,
+                )
+            }
+            if (request.rootStableId == null) {
+                thread.refresh()
+            } else {
+                thread.onReplyDeleted(comment)
+            }
+        },
+        backgroundScope = backgroundScope,
+    )
+
     val editorState: CommentEditorState = CommentEditorState(
         showExpandEditCommentButton = true,
         initialEditExpanded = false,
@@ -211,7 +239,7 @@ class CommentThreadViewModel(
 }
 
 /**
- * 整页评论详情: 顶栏 (标题 "评论详情" + 位置副标题 + 前往所在剧集/人物的按钮) + [CommentThreadPane] + 举报弹层 + 编辑器.
+ * 整页评论详情: 顶栏 (标题 "评论详情" + 位置副标题 + 前往所在剧集/人物的按钮) + [CommentThreadPane] + 举报弹层 + 删除确认框 + 编辑器.
  * 宽屏居中单栏.
  *
  * @param onOpenTarget 前往评论所在的剧集 / 人物 / 角色页.
@@ -296,11 +324,13 @@ fun CommentThreadScreen(
                 .wrapContentWidth(align = Alignment.CenterHorizontally)
                 .widthIn(max = CommentThreadDefaults.MaximumContentWidth),
             reportState = vm.reportState,
+            deleteState = vm.deleteState,
             onOpenOriginal = { browserNavigator.openUri(vm.originalCommentsUrl) },
         )
     }
 
     CommentReportHost(vm.reportState)
+    CommentDeleteHost(vm.deleteState)
     if (showEditor) {
         EditCommentSheet(
             state = vm.editorState,

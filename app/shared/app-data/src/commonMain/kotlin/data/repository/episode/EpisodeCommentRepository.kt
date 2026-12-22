@@ -93,6 +93,13 @@ class EpisodeCommentRepository(
     ) {
         aniCommentService.voteEpisodeComment(episodeId, commentId, vote)
     }
+
+    /**
+     * 删除自己发的评论 (根评论或楼中楼回复). 只有 [EpisodeComment.canDelete] 的评论可以删除.
+     */
+    suspend fun deleteComment(episodeId: Long, commentId: String) {
+        aniCommentService.deleteEpisodeComment(episodeId, commentId)
+    }
 }
 
 /**

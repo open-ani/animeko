@@ -34,7 +34,7 @@ class EpisodeCommentPagingSourceTest {
             pages = mapOf(
                 null to AniEpisodeCommentsResponse(
                     total = 2,
-                    items = listOf(comment("ani:a", 100), comment("bangumi:1", 90, bangumi = true)),
+                    items = listOf(comment("ani:a", 100, canDelete = true), comment("bangumi:1", 90, bangumi = true)),
                     bangumiUnavailable = false,
                     nextCursor = null,
                 ),
@@ -47,6 +47,7 @@ class EpisodeCommentPagingSourceTest {
             listOf(EpisodeCommentSource.ANI, EpisodeCommentSource.BANGUMI),
             page.data.map { it.source },
         )
+        assertEquals(listOf(true, false), page.data.map { it.canDelete })
         assertNull(page.nextKey)
     }
 
@@ -159,7 +160,12 @@ class EpisodeCommentPagingSourceTest {
         )
     }
 
-    private fun comment(id: String, createdAt: Long, bangumi: Boolean = false): AniEpisodeComment {
+    private fun comment(
+        id: String,
+        createdAt: Long,
+        bangumi: Boolean = false,
+        canDelete: Boolean = false,
+    ): AniEpisodeComment {
         return AniEpisodeComment(
             id = id,
             sourceCommentId = id.substringAfter(':'),
@@ -172,6 +178,7 @@ class EpisodeCommentPagingSourceTest {
             canReply = !bangumi,
             source = if (bangumi) AniEpisodeCommentSource.BANGUMI else AniEpisodeCommentSource.ANIMEKO,
             likeCount = 0,
+            canDelete = canDelete,
         )
     }
 
