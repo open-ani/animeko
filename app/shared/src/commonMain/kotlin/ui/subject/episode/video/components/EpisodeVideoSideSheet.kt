@@ -9,12 +9,15 @@
 
 package me.him188.ani.app.ui.subject.episode.video.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -28,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.serialization.Serializable
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBarPadding
 import me.him188.ani.app.ui.lang.Lang
@@ -114,6 +118,7 @@ object EpisodeVideoSideSheets {
         sources: @Composable () -> Unit = {},
         /** 本次实际拉取到的弹幕来源, 见 [EpisodeVideoSettings]. */
         danmakuServiceIds: List<DanmakuServiceId> = emptyList(),
+        previewingShift: Boolean = false,
     ) {
         val danmakuSettingsText = stringResource(Lang.subject_episode_danmaku_settings_title)
         val closeText = stringResource(Lang.subject_episode_close)
@@ -143,12 +148,21 @@ object EpisodeVideoSideSheets {
 
         // 竖屏：主设置 & 正则过滤二级导航
         var currentPage by rememberSaveable { mutableStateOf(DanmakuSettingsPage.MAIN) }
+        val sheetAlpha by animateFloatAsState(
+            targetValue = if (previewingShift) 0f else 1f,
+            animationSpec = tween(150),
+            label = "danmakuSettingsSheetAlpha",
+        )
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
             modifier = Modifier
                 .desktopTitleBarPadding()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .graphicsLayer { alpha = sheetAlpha },
+            scrimColor = BottomSheetDefaults.ScrimColor.copy(
+                alpha = BottomSheetDefaults.ScrimColor.alpha * sheetAlpha,
+            ),
         ) {
             Box(
                 modifier = Modifier

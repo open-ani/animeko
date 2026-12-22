@@ -1536,6 +1536,21 @@ open class EpisodeViewModel(
         episodeDanmakuLoader.setShiftMillis(serviceId, shiftMillis)
     }
 
+    /** 校准对话框打开期间的临时偏移，仅作用于当前播放会话。 */
+    fun previewDanmakuSourceShiftMillis(serviceId: DanmakuServiceId, shiftMillis: Long?) {
+        episodeDanmakuLoader.previewShiftMillis(serviceId, shiftMillis)
+    }
+
+    /** 控制播放器控件与侧边面板在拖动校准滑块时淡出。 */
+    var danmakuShiftPreviewActive: Boolean by mutableStateOf(false)
+        private set
+
+    fun updateDanmakuShiftPreviewActive(active: Boolean) {
+        if (danmakuShiftPreviewActive != active) {
+            danmakuShiftPreviewActive = active
+        }
+    }
+
     fun startMatchingDanmakuForService(serviceId: DanmakuServiceId) {
         val providerId = pageState.value?.danmakuStatistics?.fetchResults
             ?.firstOrNull { it.serviceId == serviceId }?.providerId ?: return

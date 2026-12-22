@@ -9,6 +9,8 @@
 
 package me.him188.ani.app.ui.subject.episode.details
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -69,6 +71,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -230,6 +233,8 @@ fun EpisodeDetails(
     onSetDanmakuTextConversion: (DanmakuServiceId, DanmakuTextConversion?) -> Unit = { _, _ -> },
     onSetDanmakuTextConversionGlobal: (DanmakuTextConversion) -> Unit = {},
     onResetDanmakuTextConversionOverrides: () -> Unit = {},
+    onPreviewDanmakuSourceShift: (DanmakuServiceId, Long?) -> Unit = { _, _ -> },
+    onDanmakuShiftPreviewActiveChange: (Boolean) -> Unit = {},
 ) {
     var showSubjectDetails by rememberSaveable {
         mutableStateOf(false)
@@ -246,6 +251,7 @@ fun EpisodeDetails(
     var editingShiftServiceId by remember {
         mutableStateOf<DanmakuServiceId?>(null)
     }
+    var previewingDanmakuShift by remember { mutableStateOf(false) }
 
     if (state.subjectId != 0) {
         val subjectDetailsState by state.subjectDetailsStateLoader.state
@@ -720,10 +726,21 @@ fun EpisodeDetails(
     }
 
     if (showDanmakuInfoSheet) {
+        val sheetAlpha by animateFloatAsState(
+            targetValue = if (previewingDanmakuShift) 0f else 1f,
+            animationSpec = tween(150),
+            label = "danmakuInfoSheetAlpha",
+        )
         ModalBottomSheet(
             { showDanmakuInfoSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-            modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+            modifier = Modifier
+                .desktopTitleBarPadding()
+                .statusBarsPadding()
+                .graphicsLayer { alpha = sheetAlpha },
+            scrimColor = BottomSheetDefaults.ScrimColor.copy(
+                alpha = BottomSheetDefaults.ScrimColor.alpha * sheetAlpha,
+            ),
             contentWindowInsets = {
                 BottomSheetDefaults.windowInsets
                     .add(WindowInsets.desktopTitleBar())
@@ -781,6 +798,11 @@ fun EpisodeDetails(
             onConfirm = { newShift ->
                 onAdjustDanmakuSourceShift(editingShiftSource.serviceId, newShift)
                 editingShiftServiceId = null
+            },
+            onPreviewShift = { onPreviewDanmakuSourceShift(editingShiftSource.serviceId, it) },
+            onPreviewingChange = { previewing ->
+                previewingDanmakuShift = previewing
+                onDanmakuShiftPreviewActiveChange(previewing)
             },
         )
     }

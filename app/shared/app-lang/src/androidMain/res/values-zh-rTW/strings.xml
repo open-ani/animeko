@@ -1591,6 +1591,8 @@
     <string name="subject_episode_danmaku_time_shift_title">%1$s 彈幕時間校準</string>
     <string name="subject_episode_danmaku_time_shift_description">調整彈幕出現時間以匹配目前影片。正值表示彈幕延後，負值表示彈幕提前。</string>
     <string name="subject_episode_danmaku_time_shift_current_offset">目前偏移：%1$s</string>
+    <string name="subject_episode_danmaku_time_shift_input_label">偏移（秒）</string>
+    <string name="subject_episode_danmaku_time_shift_input_error">格式無效，最多支援三位小數。</string>
     <string name="subject_episode_danmaku_time_shift_reset">重設為 0</string>
     <string name="subject_episode_danmaku_time_shift_restore">恢復原值</string>
     <string name="subject_episode_danmaku_list_empty">暫無彈幕資料</string>

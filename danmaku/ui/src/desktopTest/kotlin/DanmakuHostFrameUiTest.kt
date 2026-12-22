@@ -164,6 +164,26 @@ class DanmakuHostFrameUiTest {
                 "on-screen danmaku must be kept untouched by a continuous repopulate",
             )
 
+            // 3.5) 同一弹幕的发送时间改变 (例如校准偏移预览): 即使 id 相同也必须按新时间重新放置
+            var shifted = false
+            scope.launch {
+                state.repopulate(
+                    listOf(danmaku("a", 4_000), danmaku("b", 5_000)),
+                    currentPlayMillis = 5_000,
+                )
+                shifted = true
+            }
+            waitUntil("repopulate (play time changed) done", timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                shifted
+            }
+            val shiftedA = assertNotNull(state.floatingById("a"))
+            assertTrue(
+                shiftedA !== replaced,
+                "changed playTimeMillis must not keep the old placement",
+            )
+            assertEquals(4_000L, shiftedA.danmaku.presentation.danmaku.playTimeMillis)
+
             // 4) 快进 (不连续) repopulate: 清屏重灌
             var seeked = false
             scope.launch {
