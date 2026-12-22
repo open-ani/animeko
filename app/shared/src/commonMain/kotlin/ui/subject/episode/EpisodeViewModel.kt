@@ -137,6 +137,7 @@ import me.him188.ani.app.ui.comment.UIComment
 import me.him188.ani.app.ui.comment.thread.CommentThreadHost
 import me.him188.ani.app.ui.comment.thread.CommentThreadKey
 import me.him188.ani.app.ui.comment.thread.episodeCommentThreadState
+import me.him188.ani.app.ui.comment.thread.onCommentDeleted
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowManualBrowseListener
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowMediaSelectorListener
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowUserAction
@@ -150,6 +151,7 @@ import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
 import me.him188.ani.app.navigation.EpisodeNavigationGuardRegistry
 import me.him188.ani.app.platform.Context
 import me.him188.ani.app.ui.comment.BangumiCommentSticker
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentMapperContext
 import me.him188.ani.app.ui.comment.CommentMapperContext.parseToUIComment
@@ -999,6 +1001,26 @@ open class EpisodeViewModel(
             backgroundScope = backgroundScope,
         )
     }
+
+    /**
+     * 删除自己的评论. 删除成功后不重新加载列表, 只把这条评论从列表或打开着的 thread 里去掉.
+     */
+    @OptIn(UnsafeEpisodeSessionApi::class)
+    val commentDeleteState: CommentDeleteState = CommentDeleteState(
+        onDelete = { request ->
+            episodeCommentRepository.deleteComment(
+                // 用评论所属集而非当前播放集: 自动连播/页内切集后两者可能不一致
+                episodeId = request.comment.episodeId ?: episodeIdFlow.first().toLong(),
+                commentId = request.comment.sourceCommentId,
+            )
+            commentThreadHost.onCommentDeleted(
+                request,
+                listState = episodeCommentState,
+                refreshList = { commentStateRestarter.restart() },
+            )
+        },
+        backgroundScope = backgroundScope,
+    )
 
     /**
      * 从评论列表打开 [comment] 的 thread, 列表里已有的这条评论作为快照先显示.

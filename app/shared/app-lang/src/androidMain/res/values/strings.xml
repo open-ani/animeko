@@ -1494,6 +1494,12 @@
     <string name="comment_report_submit">Submit report</string>
     <string name="comment_report_cancel">Cancel</string>
     <string name="comment_report_submitted">Report received</string>
+    <string name="comment_delete">Delete</string>
+    <string name="comment_delete_confirm_title">Delete this comment?</string>
+    <string name="comment_delete_confirm_text">This cannot be undone.</string>
+    <string name="comment_delete_confirm_text_with_replies">This cannot be undone. Replies to this comment (%1$d) will no longer be shown either.</string>
+    <string name="comment_delete_cancel">Cancel</string>
+    <string name="comment_deleted">Comment deleted</string>
     <string name="comment_add_emoji">Add emoji</string>
     <string name="comment_bold">Bold</string>
     <string name="comment_italic">Italic</string>

@@ -98,6 +98,8 @@ import me.him188.ani.app.platform.LocalContext
 import me.him188.ani.app.platform.features.StreamType
 import me.him188.ani.app.platform.features.getComponentAccessors
 import me.him188.ani.app.tools.rememberUiMonoTasker
+import me.him188.ani.app.ui.comment.CommentDeleteHost
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentReportHost
 import me.him188.ani.app.ui.comment.CommentReportState
@@ -436,6 +438,7 @@ private fun EpisodeScreenContent(
 
     // 页面级唯一 Host: 评论列表所在 tab 切走时也能收到举报结果提示
     CommentReportHost(vm.commentReportState)
+    CommentDeleteHost(vm.commentDeleteState)
 
     if (showEditCommentSheet) {
         EpisodeEditCommentSheet(
@@ -720,6 +723,7 @@ private fun EpisodeScreenSidebar(
                     EpisodeCommentColumn(
                         commentState = vm.episodeCommentState,
                         commentReportState = vm.commentReportState,
+                        commentDeleteState = vm.commentDeleteState,
                         commentEditorState = vm.commentEditorState,
                         threadHost = vm.commentThreadHost,
                         onOpenThread = { scope.launch { vm.openCommentThread(it) } },
@@ -881,6 +885,7 @@ private fun EpisodeScreenPhoneDetails(
             EpisodeCommentColumn(
                 commentState = vm.episodeCommentState,
                 commentReportState = vm.commentReportState,
+                commentDeleteState = vm.commentDeleteState,
                 commentEditorState = vm.commentEditorState,
                 threadHost = vm.commentThreadHost,
                 onOpenThread = { scope.launch { vm.openCommentThread(it) } },
@@ -1445,6 +1450,7 @@ private fun FullscreenMediaSelectorContainer(
 private fun EpisodeCommentColumn(
     commentState: CommentState,
     commentReportState: CommentReportState,
+    commentDeleteState: CommentDeleteState,
     commentEditorState: CommentEditorState,
     threadHost: CommentThreadHost,
     onOpenThread: (UIComment) -> Unit,
@@ -1486,6 +1492,7 @@ private fun EpisodeCommentColumn(
             EpisodeCommentColumn(
                 state = commentState,
                 reportState = commentReportState,
+                deleteState = commentDeleteState,
                 episodeId = episodeId,
                 onClickReply = {
                     setShowEditCommentSheet(true)
@@ -1527,6 +1534,7 @@ private fun EpisodeCommentColumn(
                     .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
                 onBack = { threadHost.close() },
                 reportState = commentReportState,
+                deleteState = commentDeleteState,
                 onOpenOriginal = { browserNavigator.openUri("https://bgm.tv/ep/$episodeId") },
             )
         },

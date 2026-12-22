@@ -37,6 +37,7 @@ import me.him188.ani.app.domain.foundation.LoadError
 import me.him188.ani.app.ui.comment.CommentColumn
 import me.him188.ani.app.ui.comment.CommentItem
 import me.him188.ani.app.ui.comment.CommentMenuHandlers
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentOverlayCleanupEffect
 import me.him188.ani.app.ui.comment.CommentReportState
 import me.him188.ani.app.ui.comment.CommentState
@@ -66,6 +67,7 @@ fun EpisodeCommentColumn(
     onClickUrl: (url: String) -> Unit,
     modifier: Modifier = Modifier,
     reportState: CommentReportState? = null,
+    deleteState: CommentDeleteState? = null,
     onExpandReplies: ((UIComment) -> Unit)? = null,
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
@@ -121,9 +123,12 @@ fun EpisodeCommentColumn(
                     onOpenOriginal = if (commentWithOverlay.source == UICommentSource.BANGUMI) {
                         { uriHandler.openUri("https://bgm.tv/ep/$episodeId") }
                     } else null,
-                    // 只支持举报 Animeko 自有评论
-                    onReport = if (commentWithOverlay.source == UICommentSource.ANI) {
+                    // 只支持举报 Animeko 自有评论; 自己的评论可删除, 不显示举报
+                    onReport = if (commentWithOverlay.source == UICommentSource.ANI && !commentWithOverlay.canDelete) {
                         reportState?.let { report -> { report.show(it) } }
+                    } else null,
+                    onDelete = if (commentWithOverlay.canDelete) {
+                        deleteState?.let { delete -> { delete.show(it) } }
                     } else null,
                 ),
             )

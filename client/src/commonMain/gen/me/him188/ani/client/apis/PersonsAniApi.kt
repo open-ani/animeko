@@ -157,6 +157,40 @@ open class PersonsAniApi : ApiClient {
 
 
     /**
+     * Delete own Ani person comment
+     * 删除自己发的 Ani 人物评论. 根评论与楼中楼回复都可以删除, 删除后不可恢复. 删除根评论后, 它下面的全部回复一并不再显示. &#x60;commentId&#x60; 是响应里的 &#x60;sourceCommentId&#x60; (裸 UUID), 不是带 &#x60;ani:&#x60; 前缀的 &#x60;id&#x60;. 只能删除响应里 &#x60;canDelete&#x3D;true&#x60; 的评论: 不是作者本人时 403; 评论不存在、已删除或不属于该人物/角色时 404.
+     * @param personId
+     * @param commentId
+     * @return kotlin.Any
+     */
+    @Suppress("UNCHECKED_CAST")
+    open suspend fun deletePersonComment(personId: kotlin.Long, commentId: kotlin.String): HttpResponse<kotlin.Any> {
+
+        val localVariableAuthNames = listOf<String>("auth-jwt")
+
+        val localVariableBody =
+            io.ktor.client.utils.EmptyContent
+
+        val localVariableQuery = mutableMapOf<String, List<String>>()
+        val localVariableHeaders = mutableMapOf<String, String>()
+
+        val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.DELETE,
+            "/v2/persons/{personId}/comments/{commentId}".replace("{" + "personId" + "}", "$personId").replace("{" + "commentId" + "}", "$commentId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+        )
+
+        return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+        ).wrap()
+    }
+
+
+    /**
      * 获取人物出演的角色 (条目 × 角色), 新条目在前.
      * 获取人物出演的角色 (条目 × 角色), 新条目在前.
      * @param personId

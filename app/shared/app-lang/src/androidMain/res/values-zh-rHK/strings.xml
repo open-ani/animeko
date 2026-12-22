@@ -1497,6 +1497,12 @@
     <string name="comment_report_submit">提交舉報</string>
     <string name="comment_report_cancel">取消</string>
     <string name="comment_report_submitted">已收到舉報</string>
+    <string name="comment_delete">刪除</string>
+    <string name="comment_delete_confirm_title">刪除這條評論？</string>
+    <string name="comment_delete_confirm_text">刪除後無法恢復。</string>
+    <string name="comment_delete_confirm_text_with_replies">刪除後無法恢復，這條評論下的 %1$d 條回覆也將不再顯示。</string>
+    <string name="comment_delete_cancel">取消</string>
+    <string name="comment_deleted">評論已刪除</string>
     <string name="comment_add_emoji">添加表情</string>
     <string name="comment_bold">粗體</string>
     <string name="comment_italic">斜體</string>

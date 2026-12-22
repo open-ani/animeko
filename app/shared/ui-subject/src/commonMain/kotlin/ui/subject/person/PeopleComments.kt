@@ -16,6 +16,8 @@ import me.him188.ani.app.data.models.person.PersonCommentTarget
 import me.him188.ani.app.domain.comment.CommentContext
 import me.him188.ani.app.domain.foundation.LoadError
 import me.him188.ani.app.navigation.CommentThreadTarget
+import me.him188.ani.app.ui.comment.CommentDeleteHost
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentReportHost
 import me.him188.ani.app.ui.comment.CommentReportState
@@ -27,16 +29,17 @@ import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.foundation.widgets.showLoadError
 
 /**
- * 人物/角色页评论区的全部状态: 列表 ([commentState]), 举报 ([reportState]), 编辑器 ([editorState]),
+ * 人物/角色页评论区的全部状态: 列表 ([commentState]), 举报 ([reportState]), 删除 ([deleteState]), 编辑器 ([editorState]),
  * 以及全量评论 sheet 里原地打开的 thread ([threadHost]). 由 [PeopleDetailsViewModel] 创建, 页面、侧边预览与全量评论 sheet 共用同一份.
  *
- * 与剧集评论一个路数: Ani 自有评论可回复/贴纸回应/点赞/举报, Bangumi 评论只读, 可在 Bangumi 打开.
+ * 与剧集评论一个路数: Ani 自有评论可回复/贴纸回应/点赞/举报, 自己的可删除; Bangumi 评论只读, 可在 Bangumi 打开.
  */
 @Stable
 class PeopleCommentsState(
     val target: PersonCommentTarget,
     val commentState: CommentState,
     val reportState: CommentReportState,
+    val deleteState: CommentDeleteState,
     val editorState: CommentEditorState,
     /** 评论来源页 (Bangumi 吐槽箱), 用于菜单的 "在 Bangumi 打开". */
     val originalCommentsUrl: String,
@@ -75,10 +78,11 @@ class PeopleCommentsState(
 /**
  * 评论区的页面级宿主, 与评论预览区块一起挂在页面上 (不随 sheet 关闭而消失):
  * - 举报弹层与提交结果提示 ([CommentReportHost]);
+ * - 删除评论的确认框与结果提示 ([CommentDeleteHost]);
  * - Bangumi 评论拉取失败的一次性提示 (列表照常显示 Ani 评论, 免得看起来像"没有评论");
  * - 全量评论 sheet ([PersonCommentsSheet], 内含写评论/回复的编辑器).
  *
- * 每个页面 (或侧边预览) 只应挂一个, 否则举报结果会被多个宿主各收一半.
+ * 每个页面 (或侧边预览) 只应挂一个, 否则举报与删除的结果会被多个宿主各收一半.
  */
 @Composable
 internal fun PeopleCommentsHost(
@@ -93,6 +97,7 @@ internal fun PeopleCommentsHost(
         }
     }
     CommentReportHost(comments.reportState)
+    CommentDeleteHost(comments.deleteState)
     if (showAllComments) {
         PersonCommentsSheet(comments, onDismissRequest = onDismissAllComments)
     }

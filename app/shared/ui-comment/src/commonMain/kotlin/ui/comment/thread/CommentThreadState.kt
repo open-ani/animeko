@@ -177,6 +177,18 @@ class CommentThreadState(
     }
 
     /**
+     * 楼里的一条回复 [reply] 已在服务端删除: 从回复列表里去掉它, 回复数减一; 它正是回复对象时回到根评论.
+     * 不重新加载, 列表的滚动位置不变.
+     */
+    fun onReplyDeleted(reply: UIComment) {
+        commentState.markDeleted(reply.stableId)
+        replyTotalState.value = replyTotalState.value?.let { (it - 1).coerceAtLeast(0) }
+        if (replyTarget?.stableId == reply.stableId) {
+            replyTarget = null
+        }
+    }
+
+    /**
      * 一条回复发送成功: 回复对象回到根评论, 重新加载, 加载完滚到末尾让用户看到自己的回复.
      */
     fun onReplySent() {

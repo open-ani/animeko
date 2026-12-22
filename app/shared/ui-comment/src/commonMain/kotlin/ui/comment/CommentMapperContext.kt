@@ -94,6 +94,7 @@ object CommentMapperContext {
                     episodeId = reply.episodeId,
                     parentStableId = reply.parentStableId,
                     replyTo = reply.replyTo,
+                    canDelete = reply.canDelete,
                 )
             },
             replyCount = comment.replyCount,
@@ -110,6 +111,7 @@ object CommentMapperContext {
             episodeId = comment.episodeId,
             parentStableId = comment.parentStableId,
             replyTo = comment.replyTo,
+            canDelete = comment.canDelete,
         )
     }
 
@@ -144,6 +146,7 @@ object CommentMapperContext {
                     rawContent = reply.content,
                     parentStableId = reply.parentStableId,
                     replyTo = reply.replyTo,
+                    canDelete = reply.canDelete,
                 )
             },
             replyCount = comment.replyCount,
@@ -156,6 +159,7 @@ object CommentMapperContext {
             rawContent = comment.content,
             parentStableId = comment.parentStableId,
             replyTo = comment.replyTo,
+            canDelete = comment.canDelete,
         )
     }
 
