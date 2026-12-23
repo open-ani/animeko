@@ -11,6 +11,7 @@ package me.him188.ani.app.navigation
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.runtime.Composable
@@ -22,6 +23,7 @@ import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.main_screen_page_cache_management
 import me.him188.ani.app.ui.lang.main_screen_page_collection
 import me.him188.ani.app.ui.lang.main_screen_page_exploration
+import me.him188.ani.app.ui.lang.playback_history_title
 import org.jetbrains.compose.resources.stringResource
 
 @Serializable
@@ -230,6 +232,7 @@ enum class MainScreenPage {
     Exploration,
     Collection,
     CacheManagement,
+    PlaybackHistory,
     ;
 
     companion object {
@@ -278,6 +281,7 @@ fun MainScreenPage.getIcon() = when (this) {
     MainScreenPage.Exploration -> Icons.Rounded.TravelExplore
     MainScreenPage.Collection -> Icons.Rounded.Star
     MainScreenPage.CacheManagement -> Icons.Rounded.DownloadDone
+    MainScreenPage.PlaybackHistory -> Icons.Rounded.History
 }
 
 @Stable
@@ -286,4 +290,5 @@ fun MainScreenPage.getText(): String = when (this) {
     MainScreenPage.Exploration -> stringResource(Lang.main_screen_page_exploration)
     MainScreenPage.Collection -> stringResource(Lang.main_screen_page_collection)
     MainScreenPage.CacheManagement -> stringResource(Lang.main_screen_page_cache_management)
+    MainScreenPage.PlaybackHistory -> stringResource(Lang.playback_history_title)
 }
