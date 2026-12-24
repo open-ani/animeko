@@ -97,7 +97,8 @@ sokkuri = "0.2.1" # 简繁转换 (OpenCC 的 KMP 移植, group: com.generalk1ng.
 libass-android = "0.5.0-beta01"
 compose-native-tray = "2.1.1"
 kmpalette = "4.0.0-beta02"
-haze = "1.7.2"
+# 1.7.3 supports the Compose 1.12+ Skiko graphics API used by iOS and desktop.
+haze = "1.7.3"
 aboutlibraries = "15.0.4" # https://github.com/mikepenz/AboutLibraries/releases
 
 [plugins]
