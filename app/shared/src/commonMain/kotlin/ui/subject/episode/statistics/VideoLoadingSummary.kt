@@ -50,6 +50,7 @@ import me.him188.ani.app.ui.lang.subject_episode_statistics_resolution_timed_out
 import me.him188.ani.app.ui.lang.subject_episode_statistics_unknown_error_tap
 import me.him188.ani.app.ui.lang.subject_episode_statistics_unsupported_media
 import me.him188.ani.app.ui.lang.subject_episode_statistics_web_engine_unavailable
+import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_cast_device_unreachable
 import org.jetbrains.compose.resources.stringResource
 
 
@@ -106,6 +107,8 @@ fun VideoLoadingSummary(
         val errorText = stringResource(Lang.subject_episode_statistics_error)
         val noMatchingFileText = stringResource(Lang.subject_episode_statistics_no_matching_file)
         val webEngineUnavailableText = stringResource(Lang.subject_episode_statistics_web_engine_unavailable)
+        val castDeviceUnreachableText =
+            stringResource(Lang.subject_episode_video_loading_cause_cast_device_unreachable)
         val resolutionTimedOutText = stringResource(Lang.subject_episode_statistics_resolution_timed_out)
         val unsupportedMediaText = stringResource(Lang.subject_episode_statistics_unsupported_media)
         val unknownErrorTapText = stringResource(Lang.subject_episode_statistics_unknown_error_tap)
@@ -142,6 +145,7 @@ fun VideoLoadingSummary(
                 when (state) {
                     VideoLoadingState.NoMatchingFile -> Text(noMatchingFileText)
                     VideoLoadingState.WebEngineUnavailable -> Text(webEngineUnavailableText)
+                    VideoLoadingState.CastDeviceUnreachable -> Text(castDeviceUnreachableText)
                     VideoLoadingState.ResolutionTimedOut -> Text(resolutionTimedOutText)
                     VideoLoadingState.UnsupportedMedia -> Text(unsupportedMediaText)
                     is VideoLoadingState.UnknownError -> {

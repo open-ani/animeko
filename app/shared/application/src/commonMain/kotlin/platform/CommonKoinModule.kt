@@ -62,6 +62,9 @@ import me.him188.ani.app.data.repository.torrent.peer.PeerFilterSubscriptionRepo
 import me.him188.ani.app.data.repository.user.AccessTokenSession
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.data.repository.user.UserRepository
+import me.him188.ani.app.domain.cast.CastDeviceDiscovery
+import me.him188.ani.app.domain.cast.CastPlayerFactory
+import me.him188.ani.app.domain.cast.DlnaCastService
 import me.him188.ani.app.domain.torrent.TorrentEngineType
 import me.him188.ani.app.domain.torrent.engines.PikPakEngine
 import me.him188.ani.torrent.pikpak.PikPakCredentials
@@ -270,6 +273,9 @@ private fun KoinApplication.otherModules(
     }
     single<LocalPlaybackBridge> { LocalPlaybackBridge() }
     single<PlaybackAutomationGate> { PlaybackAutomationGate() }
+    single { DlnaCastService(get(), get(), coroutineScope) }
+    single<CastDeviceDiscovery> { get<DlnaCastService>().discovery }
+    single<CastPlayerFactory> { get<DlnaCastService>().playerFactory }
     single(createdAtStart = true) {
         WatchTogetherManager(
             scope = coroutineScope,

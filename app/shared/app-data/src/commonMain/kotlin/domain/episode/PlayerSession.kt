@@ -20,9 +20,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.him188.ani.app.data.models.preference.HlsAdFilteringMode
+import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
+import me.him188.ani.app.domain.cast.CastMediaOptions
+import me.him188.ani.app.domain.cast.CastMediampPlayer
+import me.him188.ani.app.domain.cast.isCastDeviceUnreachable
 import me.him188.ani.app.domain.media.hls.HlsPlaybackOptions
 import me.him188.ani.app.domain.media.hls.HlsPlaybackPreparer
 import me.him188.ani.app.domain.media.hls.HlsPlaybackProxySession
+import me.him188.ani.app.domain.media.player.data.MediaDataProvider
 import me.him188.ani.app.domain.media.player.prefetch.MediaPrefetchController
 import me.him188.ani.app.domain.media.fetch.MediaFetchSession
 import me.him188.ani.app.domain.media.player.data.TorrentMediaData
@@ -39,6 +44,7 @@ import me.him188.ani.app.domain.mediasource.MediaSourceTags
 import me.him188.ani.app.domain.mediasource.instance.GetMediaSourceInstancesUseCase
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
+import me.him188.ani.app.videoplayer.RoutedMediampPlayer
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
@@ -50,6 +56,7 @@ import org.openani.mediamp.PlaybackException
 import org.openani.mediamp.errorOrNull
 import org.openani.mediamp.source.MediaData
 import org.openani.mediamp.source.UriMediaData
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.TimeSource
 
@@ -63,6 +70,9 @@ class MediaFetchSelectBundle(
 
 /**
  * PlayerSession 封装对 [MediampPlayer] 的控制. 主要是解析 Media 并播放: [loadMedia].
+ *
+ * [player] 是 [RoutedMediampPlayer] 并且正路由到投屏设备时, 媒体交给设备播放: 不经过只供本机访问的 HLS 代理,
+ * 设备如何取得媒体由 [CastMediampPlayer] 决定.
  */
 class PlayerSession(
     val player: MediampPlayer,
@@ -95,6 +105,18 @@ class PlayerSession(
         MutableStateFlow(VideoLoadingState.Initial)
 
     /**
+     * 最近一次解析的结果. [MediaDataProvider] 只描述资源的位置, 可以重复打开.
+     */
+    @Volatile
+    private var lastResolved: ResolvedMedia? = null
+
+    private class ResolvedMedia(
+        val media: Media,
+        val episode: EpisodeMetadata,
+        val provider: MediaDataProvider<MediaData>,
+    )
+
+    /**
      * 当前的视频加载状态.
      */
     val videoLoadingState: StateFlow<VideoLoadingState> get() = _videoLoadingStateFlow.asStateFlow()
@@ -119,12 +141,17 @@ class PlayerSession(
      * 经 HLS 代理播放时它同时是预缓存的起点 ([HlsPlaybackPreparer.prepare]);
      * 播放器打开的是去除广告后的播放列表, 两者都在这条时间轴上.
      * @param listener 观察本次加载的各阶段与结果, 供埋点使用.
+     * @param reuseResolved [media] 与上一次加载的是同一个时, 重新打开上次解析的结果而不再解析.
+     * 切换播放路由 (开始或结束投屏) 时使用: 网页资源的解析要重新加载页面, 耗时且可能失败, 而新路由要播放的就是同一个地址.
+     * @param displayTitle 投屏时显示在设备上的标题.
      */
     suspend fun loadMedia(
         media: Media?,
         episodeInfo: EpisodeMetadata,
         startPositionMillis: Long = 0L,
         listener: MediaLoadListener = MediaLoadListener.Noop,
+        reuseResolved: Boolean = false,
+        displayTitle: String? = null,
     ) = coroutineScope {
         val backgroundScope = this
         _videoLoadingStateFlow.value = VideoLoadingState.Initial // 避免一直显示已取消 (.Cancelled)
@@ -144,10 +171,12 @@ class PlayerSession(
         try {
             _videoLoadingStateFlow.value = VideoLoadingState.ResolvingSource
             listener.onResolveStart(mediaResolver.resolverFor(media)?.let { it::class.simpleName })
-            val source = mediaResolver.resolve(
-                media,
-                episodeInfo,
-            )
+            val source = lastResolved
+                ?.takeIf { reuseResolved && it.media == media && it.episode == episodeInfo }
+                ?.provider
+                ?: mediaResolver.resolve(media, episodeInfo).also {
+                    lastResolved = ResolvedMedia(media, episodeInfo, it)
+                }
             val resolvedEngineKey = (source as? TorrentBackedMediaDataProvider)?.engineKey
             _videoLoadingStateFlow.compareAndSet(
                 VideoLoadingState.ResolvingSource,
@@ -162,13 +191,19 @@ class PlayerSession(
             val openedEngineKey = (data as? TorrentMediaData)?.engineKey ?: resolvedEngineKey
             listener.onOpened(openedEngineKey, start.elapsedNow())
 
-            val preparedData = prepareHlsPlaybackIfEnabled(
-                data,
-                media,
-                startPositionHintMillis = startPositionMillis.takeIf { it > 0L },
-            ).also {
-                preparedHlsPlaybackProxySession = it.session
-            }.data
+            val castPlayer = (player as? RoutedMediampPlayer)?.remote?.value as? CastMediampPlayer
+            val preparedData = if (castPlayer != null) {
+                castPlayer.mediaOptions = castMediaOptions(media, displayTitle)
+                data
+            } else {
+                prepareHlsPlaybackIfEnabled(
+                    data,
+                    media,
+                    startPositionHintMillis = startPositionMillis.takeIf { it > 0L },
+                ).also {
+                    preparedHlsPlaybackProxySession = it.session
+                }.data
+            }
 
             phase = MediaLoadPhase.SET_MEDIA_DATA
             logger.info { "Set media data to player at ${startPositionMillis}ms: $preparedData" }
@@ -221,7 +256,7 @@ class PlayerSession(
             throw e
         } catch (e: PlaybackException) { // during player.setMediaData, 播放器拒绝了这个媒体
             logger.warn { IllegalStateException("Player rejected the media data", e) }
-            fail(VideoLoadingState.UnknownError(e))
+            fail(if (e.isCastDeviceUnreachable) VideoLoadingState.CastDeviceUnreachable else VideoLoadingState.UnknownError(e))
             stopPlayback()
         } catch (e: Throwable) {
             logger.error { IllegalStateException("Failed to resolve video source with unknown error", e) }
@@ -258,11 +293,7 @@ class PlayerSession(
         }
         val config = getVideoScaffoldConfigUseCase.invoke().first()
         val options = HlsPlaybackOptions(
-            filterSegments = when (config.effectiveHlsAdFilteringMode) {
-                HlsAdFilteringMode.ALL -> true
-                HlsAdFilteringMode.SMART -> MediaSourceTags.HLS_ADS in mediaSourceTags(media.mediaSourceId)
-                HlsAdFilteringMode.OFF -> false
-            },
+            filterSegments = shouldFilterHlsAds(config, media),
             // 自动跳过 OP/ED 需要提前缓存跳转目标处的分片, 这要求分片经由本地代理
             proxySegments = config.autoSkipOpEd,
         )
@@ -271,6 +302,23 @@ class PlayerSession(
         }
         val result = hlsPlaybackPreparer.prepare(data, options, startPositionHintMillis)
         return PreparedMediaData(result.data, result.session)
+    }
+
+    private suspend fun shouldFilterHlsAds(config: VideoScaffoldConfig, media: Media): Boolean {
+        return when (config.effectiveHlsAdFilteringMode) {
+            HlsAdFilteringMode.ALL -> true
+            HlsAdFilteringMode.SMART -> MediaSourceTags.HLS_ADS in mediaSourceTags(media.mediaSourceId)
+            HlsAdFilteringMode.OFF -> false
+        }
+    }
+
+    private suspend fun castMediaOptions(media: Media, displayTitle: String?): CastMediaOptions {
+        val config = getVideoScaffoldConfigUseCase.invoke().first()
+        return CastMediaOptions(
+            title = displayTitle,
+            filterHlsAds = shouldFilterHlsAds(config, media),
+            alwaysRelay = config.castAlwaysRelay,
+        )
     }
 
     private suspend fun mediaSourceTags(mediaSourceId: String): List<String> {

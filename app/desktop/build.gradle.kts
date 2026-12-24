@@ -341,6 +341,8 @@ val macOSExtraPlistKeys: String
                 </array>
             </dict>
         </array>
+        <key>NSLocalNetworkUsageDescription</key>
+        <string>Animeko uses the local network to find TVs and cast videos to them.</string>
     """.trimIndent()
 
 // workaround for CMP resources bug

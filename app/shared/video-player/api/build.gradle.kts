@@ -26,6 +26,7 @@ kotlin {
     }
     sourceSets.commonTest.dependencies {
         implementation(projects.utils.uiTesting)
+        implementation(libs.mediamp.test)
     }
     sourceSets.desktopMain.dependencies {
     }

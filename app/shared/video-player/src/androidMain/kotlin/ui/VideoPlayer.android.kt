@@ -23,6 +23,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView.ControllerVisibilityListener
 import io.github.peerless2012.ass.media.widget.AssSubtitleView
+import me.him188.ani.app.videoplayer.localBackend
 import me.him188.ani.app.videoplayer.media.LibassExoPlayerMediampPlayer
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.exoplayer.ExoPlayerMediampPlayer
@@ -39,8 +40,9 @@ actual fun VideoPlayer(
     if (isPreviewing) {
         Box(modifier)
     } else {
-        val libassPlayer = player as? LibassExoPlayerMediampPlayer
-        val exoPlayer = libassPlayer?.exoMediampPlayer ?: player as ExoPlayerMediampPlayer
+        val backend = player.localBackend()
+        val libassPlayer = backend as? LibassExoPlayerMediampPlayer
+        val exoPlayer = libassPlayer?.exoMediampPlayer ?: backend as ExoPlayerMediampPlayer
         ExoPlayerMediampPlayerSurface(exoPlayer, modifier) {
             (videoSurfaceView as? SurfaceView)?.let { registerAndroidVideoSurface(player, it) }
             controllerAutoShow = false

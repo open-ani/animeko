@@ -49,6 +49,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class KtorNetworkHlsProxyServer private constructor(
     private val selector: SelectorManager,
     serverSocket: ServerSocket,
+    private val bindHost: String,
 ) : HlsProxyServer {
     private val closed = atomic(false)
 
@@ -89,7 +90,7 @@ internal class KtorNetworkHlsProxyServer private constructor(
     private suspend fun rebind() {
         runCatching { serverSocket.close() }
         try {
-            val rebound = aSocket(selector).tcp().bind("127.0.0.1", port) { reuseAddress = true }
+            val rebound = aSocket(selector).tcp().bind(bindHost, port) { reuseAddress = true }
             serverSocket = rebound
             if (closed.value) rebound.close() // 与 close() 竞争
         } catch (e: CancellationException) {
@@ -153,11 +154,14 @@ internal class KtorNetworkHlsProxyServer private constructor(
         private val ACCEPT_RETRY_DELAY = 1.seconds
         private const val MAX_LINE_LENGTH = 16 * 1024
 
-        override suspend fun create(): KtorNetworkHlsProxyServer {
+        /** 创建只接受本机连接的服务. */
+        suspend fun create(): KtorNetworkHlsProxyServer = create(HlsProxyEndpoint.LOOPBACK_HOST)
+
+        override suspend fun create(bindHost: String): KtorNetworkHlsProxyServer {
             val selector = SelectorManager(Dispatchers.IO_)
             try {
-                val serverSocket = aSocket(selector).tcp().bind("127.0.0.1", 0) { reuseAddress = true }
-                return KtorNetworkHlsProxyServer(selector, serverSocket)
+                val serverSocket = aSocket(selector).tcp().bind(bindHost, 0) { reuseAddress = true }
+                return KtorNetworkHlsProxyServer(selector, serverSocket, bindHost)
             } catch (e: Throwable) {
                 selector.close()
                 throw e

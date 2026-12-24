@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import me.him188.ani.app.videoplayer.localBackend
 import me.him188.ani.app.videoplayer.ui.IosVideoLayerRegistry
 import me.him188.ani.app.videoplayer.ui.findIosVideoLayer
 import org.openani.mediamp.MediampPlayer
@@ -54,7 +55,7 @@ actual fun rememberPictureInPictureController(player: MediampPlayer): PictureInP
     // layer 由 VideoPlayer 的 UIKitView factory 异步创建, 通过版本号感知
     val version by IosVideoLayerRegistry.version.collectAsState()
     val layer = remember(player, version) { player.findIosVideoLayer() }
-    val avPlayer = player as? AVKitMediampPlayer
+    val avPlayer = player.localBackend() as? AVKitMediampPlayer
     val controller = remember(player, layer) {
         if (layer != null && avPlayer != null) {
             IosPictureInPictureController(layer, avPlayer)

@@ -219,6 +219,15 @@ data class VideoScaffoldConfig @SerializationOnly constructor(
      * @since 5.0
      */
     val backgroundBehavior: BackgroundBehavior = BackgroundBehavior.AUTO_PICTURE_IN_PICTURE,
+    /**
+     * 投屏时一律由本机转发媒体给设备, 而不是让设备直接访问源站.
+     *
+     * 默认只在必要时转发 (本地文件, BT, 需要请求头的地址, 要移除广告的 HLS). 设备自己访问不了源站时
+     * (例如源站需要代理) 打开这个选项. 转发期间本应用必须保持运行.
+     *
+     * @since 6.6
+     */
+    val castAlwaysRelay: Boolean = false,
     // WARNING: if you add new property here, review Companion properties.
     @Suppress("PropertyName") @Transient val _placeholder: Int = 0,
 ) {

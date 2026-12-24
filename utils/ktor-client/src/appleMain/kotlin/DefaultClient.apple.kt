@@ -29,3 +29,12 @@ actual fun HttpClientConfig<*>.engineMaxRequestsPerHost(value: Int) {
  * 不看 [HttpResponse.version], Ktor 的 Darwin 引擎总是报告 HTTP/1.1, 与实际协商的协议无关.
  */
 actual fun HttpResponse.sharesConnectionsAcrossRequests(): Boolean = true
+
+actual fun HttpClientConfig<*>.engineDirectConnection() {
+    @Suppress("UNCHECKED_CAST") // engine 块只会作用于实际的引擎配置, 类型在块内判断
+    (this as HttpClientConfig<HttpClientEngineConfig>).engine {
+        if (this !is DarwinClientEngineConfig) return@engine
+        // 空字典表示不使用任何代理, 而不是沿用系统设置
+        configureSession { connectionProxyDictionary = emptyMap<Any?, Any?>() }
+    }
+}

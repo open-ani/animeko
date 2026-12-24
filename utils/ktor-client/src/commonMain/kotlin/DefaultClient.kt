@@ -52,6 +52,14 @@ expect fun getPlatformKtorEngine(): HttpClientEngineFactory<*>
 expect fun HttpClientConfig<*>.engineMaxRequestsPerHost(value: Int)
 
 /**
+ * 让 [getPlatformKtorEngine] 引擎的请求一律直连, 不经过任何代理. 使用其他引擎时不做任何设置.
+ *
+ * 引擎在没有配置代理时仍会使用系统代理 (OkHttp 走 JVM 默认的 `ProxySelector`, NSURLSession 走系统网络设置),
+ * 访问局域网设备的请求经过代理就到不了目标.
+ */
+expect fun HttpClientConfig<*>.engineDirectConnection()
+
+/**
  * 向这个响应所在的 host 并发发出多个请求时, 它们是否共用少数几条连接, 而不是每个请求各开一条.
  * 对同一源站同时发出几十个请求之前据此决定并发数: 各开一条连接就是几十次 TLS 握手, 源站可能因此限流.
  */
