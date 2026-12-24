@@ -96,7 +96,7 @@ import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.navigation.LocalNavigator
 import me.him188.ani.app.navigation.SubjectDetailPlaceholder
 import me.him188.ani.app.platform.LocalContext
-import me.him188.ani.app.platform.navigation.LocalBrowserNavigator
+import me.him188.ani.app.platform.navigation.rememberAsyncBrowserNavigator
 import me.him188.ani.app.ui.episode.danmaku.DanmakuSourceSettingsDropdown
 import me.him188.ani.app.ui.episode.danmaku.DanmakuTimeShiftDialog
 import me.him188.ani.app.ui.episode.danmaku.renderDanmakuServiceId
@@ -118,7 +118,6 @@ import me.him188.ani.app.ui.lang.media_selector_sources
 import me.him188.ani.app.ui.lang.subject_episode_close_selector
 import me.him188.ani.app.ui.lang.subject_episode_related_recommendations
 import me.him188.ani.app.ui.lang.subject_episode_select_media_source
-import me.him188.ani.app.ui.lang.subject_episode_wish_change_to
 import me.him188.ani.app.ui.mediafetch.MediaSelectorState
 import me.him188.ani.app.ui.mediafetch.MediaSourceResultListPresentation
 import me.him188.ani.app.ui.mediafetch.TestMediaFetchRequest
@@ -276,7 +275,7 @@ fun EpisodeDetails(
     }
 
     val context = LocalContext.current
-    val browserNavigator = LocalBrowserNavigator.current
+    val browserNavigator = rememberAsyncBrowserNavigator()
 
     var expandDanmakuStatistics by rememberSaveable { mutableStateOf(false) }
     var expandEpisodeList by rememberSaveable { mutableStateOf(false) }
