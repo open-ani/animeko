@@ -344,7 +344,7 @@ class JellyfinMediaSourceAuthenticationTest {
             client = mockClient { request ->
                 assertEquals("/Items", request.url.encodedPath)
                 itemsCount++
-                assertEquals("emby-user-id", request.url.parameters["userId"])
+                assertEquals("emby-user-id", request.url.parameters["UserId"])
                 assertEquals(
                     """MediaBrowser Token="emby-api-key"""",
                     request.headers[HttpHeaders.Authorization],
@@ -635,6 +635,7 @@ class JellyfinMediaSourceAuthenticationTest {
                         }
                     }
 
+                    "/Items/episode-1/PlaybackInfo" -> respondJson("""{"MediaSources":[]}""")
                     else -> error("Unexpected request: ${request.url}")
                 }
             },
@@ -643,11 +644,11 @@ class JellyfinMediaSourceAuthenticationTest {
         val pagedSource = assertIs<PagedSource<MediaMatch>>(source.fetch(testRequest()))
         val results = assertNotNull(pagedSource.nextPageOrNull())
         val media = results.single().media
-        val download = assertIs<ResourceLocation.HttpStreamingFile>(media.download)
+        val video = assertNotNull(source.resolveApiVideo(media))
 
         assertEquals(
-            "$TEST_BASE_URL/Videos/episode-1/stream?static=true&MediaSourceId=episode-1&api_key=emby-key",
-            download.uri,
+            "$TEST_BASE_URL/Videos/episode-1/stream?static=true&api_key=emby-key",
+            video.m3u8Url,
         )
         assertEquals(
             "$TEST_BASE_URL/Videos/episode-1/episode-1/Subtitles/2/0/Stream.srt?api_key=emby-key",

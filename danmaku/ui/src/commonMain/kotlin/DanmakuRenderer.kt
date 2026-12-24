@@ -20,8 +20,8 @@ internal class DanmakuRenderer {
     private val alphaPaint = Paint()
     private var layerBounds = Rect.Zero
 
-    fun DrawScope.draw(state: DanmakuHostState, hostWidth: Int) {
-        val alpha = state.canvasAlpha.coerceIn(0f, 1f)
+    fun DrawScope.draw(state: DanmakuHostState, hostWidth: Int, opacity: Float = state.canvasAlpha) {
+        val alpha = opacity.coerceIn(0f, 1f)
         if (alpha == 0f) return
         if (alpha == 1f) {
             drawComments(state, hostWidth)
