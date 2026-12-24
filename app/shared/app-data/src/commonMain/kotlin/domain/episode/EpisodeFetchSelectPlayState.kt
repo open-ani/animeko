@@ -401,6 +401,7 @@ class EpisodeFetchSelectPlayState(
                                         else -> "user_switched"
                                     }
                                 },
+                                episodeId = episodeInfo.episodeId,
                             )
                             onMediaLoaded(episodeInfo.episodeId)
                         }

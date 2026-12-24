@@ -59,4 +59,3 @@ data class AniDanmakuPool (
 
 
 // @formatter:on
-
