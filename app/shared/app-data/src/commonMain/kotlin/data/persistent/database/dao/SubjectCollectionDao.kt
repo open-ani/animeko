@@ -330,6 +330,9 @@ interface SubjectCollectionDao {
     /**
      * 只包含保存在数据库的, 可能不完整
      */
+    @Query("""SELECT subjectId FROM subject_collection WHERE collectionType = :type""")
+    fun subjectIdsByCollectionType(type: UnifiedCollectionType): Flow<List<Int>>
+
     @Query("""SELECT COUNT(*) FROM subject_collection WHERE (collectionType is NOT NULL AND (:collectionType IS NULL OR collectionType = :collectionType))""")
     fun countCollected(collectionType: UnifiedCollectionType?): Flow<Int>
 

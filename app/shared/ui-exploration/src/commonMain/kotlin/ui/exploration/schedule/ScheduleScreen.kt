@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +81,8 @@ import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.exploration_schedule
 import me.him188.ani.app.ui.lang.exploration_schedule_last_weekday
 import me.him188.ani.app.ui.lang.exploration_schedule_next_weekday
+import me.him188.ani.app.ui.lang.exploration_schedule_no_followed
+import me.him188.ani.app.ui.lang.exploration_schedule_only_followed
 import me.him188.ani.app.ui.lang.exploration_schedule_this_weekday
 import me.him188.ani.app.ui.lang.exploration_schedule_weekday_friday
 import me.him188.ani.app.ui.lang.exploration_schedule_weekday_monday
@@ -143,6 +146,7 @@ fun ScheduleScreen(
     onRetry: () -> Unit,
     onClickItem: (item: AiringScheduleItemPresentation) -> Unit,
     modifier: Modifier = Modifier,
+    onOnlyFollowedChange: (Boolean) -> Unit = {},
     layoutParams: ScheduleScreenLayoutParams = ScheduleScreenLayoutParams.calculate(),
     colors: ScheduleScreenColors = ScheduleScreenDefaults.colors(),
     navigationIcon: @Composable () -> Unit = {},
@@ -156,6 +160,14 @@ fun ScheduleScreen(
                 title = { Text(stringResource(Lang.exploration_schedule)) },
                 Modifier.fillMaxWidth(),
                 navigationIcon = navigationIcon,
+                actions = {
+                    FilterChip(
+                        selected = presentation.onlyFollowed,
+                        onClick = { onOnlyFollowedChange(!presentation.onlyFollowed) },
+                        label = { Text(stringResource(Lang.exploration_schedule_only_followed)) },
+                        modifier = Modifier.padding(end = 16.dp),
+                    )
+                },
                 windowInsets = windowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
         },
@@ -188,6 +200,9 @@ fun ScheduleScreen(
                     layoutParams = layoutParams.columnLayoutParams,
                     state = state.scheduleColumnLazyListStates[day] ?: rememberLazyListState(),
                     itemColors = colors.itemColors,
+                    emptyMessage = if (presentation.onlyFollowed && !presentation.isPlaceholder) {
+                        stringResource(Lang.exploration_schedule_no_followed)
+                    } else null,
                 )
             }
         }

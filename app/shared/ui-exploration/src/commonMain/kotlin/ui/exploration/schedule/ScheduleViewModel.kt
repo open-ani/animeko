@@ -17,12 +17,14 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -33,6 +35,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import me.him188.ani.app.data.repository.subject.FollowedSubjectIdsRepository
 import me.him188.ani.app.domain.episode.AiringScheduleForDate
 import me.him188.ani.app.domain.episode.GetAnimeScheduleFlowUseCase
 import me.him188.ani.app.domain.foundation.LoadError
@@ -67,6 +70,13 @@ open class ScheduleViewModel(
     private val clock: Clock = Clock.System,
 ) : AbstractViewModel() {
     private val getAnimeScheduleFlowUseCase: GetAnimeScheduleFlowUseCase by koin.inject()
+
+    private val followedSubjectIdsRepository: FollowedSubjectIdsRepository by koin.inject()
+    private val onlyFollowed = MutableStateFlow(false)
+
+    fun setOnlyFollowed(value: Boolean) {
+        onlyFollowed.value = value
+    }
 
     private fun currentToday(): LocalDate = clock.now().toLocalDateTime(timeZone).date
 
@@ -121,6 +131,22 @@ open class ScheduleViewModel(
         airingSchedulesFlowRestarter.restart()
     }
 
+    private class FollowedFilter(
+        val enabled: Boolean,
+        val result: Result<Set<Int>>?,
+    )
+
+    private val followedFilterFlow = onlyFollowed.flatMapLatest { enabled ->
+        if (enabled) {
+            followedSubjectIdsRepository.followedSubjectIdsFlow()
+                .catching()
+                .map { FollowedFilter(true, it) }
+                .onStart { emit(FollowedFilter(true, null)) }
+        } else {
+            flowOf(FollowedFilter(false, Result.success(emptySet())))
+        }
+    }.restartable(airingSchedulesFlowRestarter)
+
     /**
      * [presentationFlow] 的 snapshot 镜像, 供 [pageState] 读取: 在 [presentationFlow] 的每次发出时同步更新, 二者内容永远相同.
      * 单独镜像一份是因为 [ScheduleScreenState.days] 用 `derivedStateOf` 读取日期列, 只有 Compose snapshot state 才能触发它重新计算,
@@ -128,8 +154,8 @@ open class ScheduleViewModel(
      */
     private val presentationState = mutableStateOf(ScheduleLoad(currentToday(), result = null).toPresentation(clock.now()))
 
-    val presentationFlow: StateFlow<SchedulePagePresentation> = combine(airingSchedulesFlow, minuteTicker) { load, _ ->
-        load.toPresentation(clock.now())
+    val presentationFlow: StateFlow<SchedulePagePresentation> = combine(airingSchedulesFlow, minuteTicker, followedFilterFlow) { load, _, filter ->
+        load.toPresentation(clock.now(), filter)
     }
         .onEach { presentationState.value = it }
         .stateIn(
@@ -146,31 +172,41 @@ open class ScheduleViewModel(
     /**
      * 日期列和列内容都由 [ScheduleLoad.today] 派生, 所以二者的日期序列总是相同.
      */
-    private fun ScheduleLoad.toPresentation(now: Instant): SchedulePagePresentation {
+    private fun ScheduleLoad.toPresentation(
+        now: Instant,
+        filter: FollowedFilter = FollowedFilter(false, Result.success(emptySet())),
+    ): SchedulePagePresentation {
         val days = ScheduleDay.generateForRecentTwoWeeks(today)
         val loaded = result
-            ?: return SchedulePagePresentation(
+        val error = loaded?.exceptionOrNull() ?: filter.result?.exceptionOrNull()
+        if (error == null && (loaded == null || filter.result == null)) {
+            return SchedulePagePresentation(
                 days = days,
                 airingSchedules = generatePlaceholderAiringScheduleList(today),
                 error = null,
                 isPlaceholder = true,
+                onlyFollowed = filter.enabled,
             )
+        }
 
         val timeZone = timeZone
         val currentDateTime = now.toLocalDateTime(timeZone)
         return SchedulePagePresentation(
             days = days,
-            airingSchedules = loaded.getOrNull()?.map { airingSchedule ->
+            airingSchedules = loaded?.getOrNull()?.map { airingSchedule ->
                 AiringSchedule(
                     airingSchedule.date,
                     SchedulePageDataHelper.toColumnItems(
-                        airingSchedule.list.map { it.toPresentation(timeZone) },
+                        airingSchedule.list
+                            .filter { !filter.enabled || it.subject.subjectId in filter.result?.getOrNull().orEmpty() }
+                            .map { it.toPresentation(timeZone) },
                         addIndicator = currentDateTime.date == airingSchedule.date,
                         currentDateTime.time,
                     ),
                 )
             }.orEmpty(),
-            error = loaded.exceptionOrNull()?.let { LoadError.fromException(it) },
+            error = error?.let { LoadError.fromException(it) },
+            onlyFollowed = filter.enabled,
         )
     }
 
@@ -200,6 +236,7 @@ data class SchedulePagePresentation(
     val airingSchedules: List<AiringSchedule>,
     val error: LoadError?,
     val isPlaceholder: Boolean = false,
+    val onlyFollowed: Boolean = false,
 )
 
 private fun generatePlaceholderAiringScheduleList(
