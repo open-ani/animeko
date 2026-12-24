@@ -639,6 +639,7 @@
     <string name="exploration_trending_ranking_heat">近 30 天 %1$s 人在看</string>
     <string name="exploration_trending_ranking_empty">暫無排行</string>
     <string name="exploration_schedule">新番時間表</string>
+    <string name="exploration_schedule_short">時間表</string>
     <string name="exploration_schedule_view_details">查看詳情</string>
     <string name="exploration_schedule_episode">第 %1$s 話</string>
     <string name="exploration_schedule_episode_ep_and_sort">第 %1$s (%2$s) 話</string>
@@ -988,6 +989,7 @@
     <string name="cache_episode_status_paused">已暫停</string>
     <string name="cache_episode_watched_progress">已觀看 %1$s</string>
     <string name="cache_management_episode_label">第%1$d話 · %2$s</string>
+    <string name="cache_management_episode_label_only">第%1$s話</string>
     <string name="cache_management_more_actions">更多操作</string>
     <string name="cache_management_play">播放</string>
     <string name="cache_management_invalid_cache_info">下載資訊無效，無法播放</string>
@@ -1277,6 +1279,9 @@
     <string name="media_selector_summary_change">更換</string>
     <string name="media_selector_summary_auto_selecting">正在自動選擇資料來源</string>
     <string name="media_selector_summary_select_source">請選擇資料來源</string>
+    <string name="media_selector_summary_banner_searching">正在查询数据源</string>
+    <string name="media_selector_summary_banner_select_source">请选择数据源</string>
+    <string name="media_selector_summary_banner_switch_source">切换数据源</string>
     <string name="media_selector_summary_source">資料來源</string>
     <string name="media_selector_summary_dropped_file">本機檔案</string>
     <string name="media_selector_summary_searched">已查找：</string>
@@ -1364,10 +1369,12 @@
     <string name="subject_episode_episode_list">劇集列表</string>
     <string name="subject_episode_view_more_episodes">查看更多劇集</string>
     <string name="subject_progress_continue_watching">繼續觀看 %1$s</string>
+    <string name="subject_progress_continue_watching_short">繼續觀看 %1$s</string>
     <string name="subject_progress_done">已看完</string>
     <string name="subject_progress_not_on_air">還未開播</string>
     <string name="subject_progress_starts_on">%1$s開播</string>
     <string name="subject_progress_start_watching">開始觀看</string>
+    <string name="subject_progress_start_watching_short">開始觀看</string>
     <string name="subject_progress_updates_on">%1$s更新</string>
     <string name="subject_progress_watched">看過 %1$s</string>
     <string name="subject_progress_unknown">未知</string>

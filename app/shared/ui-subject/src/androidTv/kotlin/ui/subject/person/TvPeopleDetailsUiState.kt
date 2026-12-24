@@ -13,6 +13,7 @@ import me.him188.ani.app.data.models.person.PersonCastInfo
 import me.him188.ani.app.data.models.person.PersonDetailsInfo
 import me.him188.ani.app.data.models.person.PersonSubjectSummary
 import me.him188.ani.app.data.models.person.PersonWorkInfo
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.PersonInfo
 import me.him188.ani.app.data.models.subject.PersonType
 import me.him188.ani.app.domain.foundation.LoadError
@@ -23,6 +24,17 @@ import me.him188.ani.app.ui.comment.UICommentVote
 enum class TvPeopleKind { Character, VoiceActor, Staff }
 
 data class TvPeopleTarget(val id: Int, val kind: TvPeopleKind)
+
+/**
+ * 按界面语言选择的人物/角色显示名.
+ *
+ * 中文界面显示中文名 [name]; 其他语言显示原名 [originalName], 没有原名时退回中文名.
+ * 与数据层 `PersonInfo.displayNameIn` 的选择规则一致.
+ */
+internal fun TvPeopleProfile.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> name
+    else -> originalName.ifBlank { name }
+}
 
 data class TvPeopleProfile(
     val name: String,

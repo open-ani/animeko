@@ -14,6 +14,7 @@ import androidx.paging.PagingData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import me.him188.ani.app.data.models.schedule.AnimeSeason
 import me.him188.ani.app.data.models.schedule.AnimeSeasonId
@@ -38,6 +39,10 @@ data class SearchPageState(
      * 可选的浏览季度列表, 按时间降序 (最新在前). 由 ViewModel 从 GetAnimeSeasonIdsFlowUseCase 填充.
      */
     val seasons: List<AnimeSeasonId> = emptyList(),
+    /** 英文界面下按 subjectId 补全的英文显示名. */
+    val englishNames: StateFlow<Map<Int, String>> = MutableStateFlow(emptyMap()),
+    /** 请求补全这些条目的英文显示名. 界面只在英文界面下调用. */
+    val requestEnglishNames: (Collection<Int>) -> Unit = {},
 ) {
     data class EpisodeTarget(
         val subjectId: Int,

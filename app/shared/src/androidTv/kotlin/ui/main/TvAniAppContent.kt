@@ -40,6 +40,8 @@ import me.him188.ani.app.navigation.findLast
 import me.him188.ani.app.navigation.rememberAniBackStack
 import me.him188.ani.app.tools.LocalTimeFormatter
 import me.him188.ani.app.tools.TimeFormatter
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
+import me.him188.ani.app.ui.foundation.rememberContentLanguage
 import me.him188.ani.tv.ui.collection.TvCollectionRoute
 import me.him188.ani.tv.ui.collection.TvCollectionViewModel
 import me.him188.ani.tv.ui.di.TvAppDependencies
@@ -148,6 +150,7 @@ fun TvAniAppContent(
     CompositionLocalProvider(
         LocalNavigator provides aniNavigator,
         LocalTimeFormatter provides remember { TimeFormatter() },
+        LocalContentLanguage provides rememberContentLanguage(),
     ) {
         // tv MaterialTheme 不绘制窗口背景, 根部铺一层 Surface (深色 surface + content color)
         Surface(modifier.fillMaxSize()) {

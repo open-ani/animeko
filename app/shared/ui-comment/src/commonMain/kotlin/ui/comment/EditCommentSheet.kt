@@ -30,6 +30,7 @@ import me.him188.ani.app.ui.foundation.widgets.rememberModalBottomImeAwareSheetS
  *
  * 调用方在展示前应先调用 [CommentEditorState.startEdit] 设定发送目标, 并在 [onDismiss] 里调用 [CommentEditorState.cancelSend].
  *
+ * @param panelTitleOverride 覆盖编辑器标题 [CommentEditorState.panelTitle], 供调用方按界面语言本地化标题.
  * @param onSendComplete 发送成功且 sheet 已关闭后回调, 调用方可据此刷新列表.
  */
 @Composable
@@ -38,6 +39,7 @@ fun EditCommentSheet(
     onDismiss: () -> Unit,
     onSendComplete: () -> Unit,
     modifier: Modifier = Modifier,
+    panelTitleOverride: String? = null,
 ) {
     val density = LocalDensity.current
     val focusRequester = remember { FocusRequester() }
@@ -61,6 +63,7 @@ fun EditCommentSheet(
                 .ifThen(!state.editExpanded) { padding(top = contentPadding) }
                 .padding(contentPadding),
             stickerPanelHeight = with(density) { imePresentMaxHeight.toDp() },
+            panelTitleOverride = panelTitleOverride,
             focusRequester = focusRequester,
             onSendComplete = {
                 sheetState.close()

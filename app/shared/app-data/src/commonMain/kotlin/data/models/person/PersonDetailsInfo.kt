@@ -12,8 +12,10 @@ package me.him188.ani.app.data.models.person
 import androidx.compose.runtime.Immutable
 import me.him188.ani.app.data.models.subject.CharacterInfo
 import me.him188.ani.app.data.models.subject.CharacterRole
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.PersonInfo
 import me.him188.ani.app.data.models.subject.PersonPosition
+import me.him188.ani.app.data.models.subject.localizedNameIn
 import me.him188.ani.app.data.models.subject.nameCn
 
 /**
@@ -68,6 +70,12 @@ data class PersonSubjectSummary(
     val imageLarge: String,
 ) {
     val displayName get() = nameCn.takeIf { it.isNotBlank() } ?: name
+
+    /** 按内容语言选择的显示名: 中文界面用中文名, 其他语言用原名. */
+    fun displayNameIn(language: ContentLanguage): String = when (language) {
+        ContentLanguage.CHINESE -> displayName
+        else -> name.ifBlank { nameCn }
+    }
 }
 
 /** 人物参与的一部作品: 担任的全部职位, 以及配音. */
@@ -87,6 +95,21 @@ data class PersonWorkInfo(
     val roleNames: List<String> = buildList {
         if (castCount > 0) add("配音")
         positions.mapNotNullTo(this) { it.nameCn }
+    }.distinct()
+
+    /**
+     * 按内容语言选择的参与方式: 中文界面与 [roleNames] 相同, 其他语言使用职位英文名与 `Voice`.
+     */
+    fun roleNamesIn(language: ContentLanguage): List<String> = buildList {
+        if (castCount > 0) {
+            add(
+                when (language) {
+                    ContentLanguage.CHINESE -> "配音"
+                    else -> "Voice"
+                },
+            )
+        }
+        positions.mapNotNullTo(this) { it.localizedNameIn(language) }
     }.distinct()
 }
 

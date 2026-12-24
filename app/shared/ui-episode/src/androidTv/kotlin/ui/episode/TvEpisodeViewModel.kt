@@ -141,6 +141,8 @@ class TvEpisodeViewModel(
                 subjectName = bundle.subjectCollectionInfo.subjectInfo.displayName,
                 episodeSort = episode.sort.toString(),
                 episodeName = episode.nameCn.ifBlank { episode.name },
+                subjectInfo = bundle.subjectCollectionInfo.subjectInfo,
+                episodeInfo = episode,
             )
         }
         .stateIn(backgroundScope, SharingStarted.WhileSubscribed(5_000), TvEpisodeTitle("", ""))
@@ -174,6 +176,7 @@ class TvEpisodeViewModel(
                     stillUrl = info.imageLarge,
                     isKnownBroadcast = info.isKnownCompleted(subject.recurrence),
                     type = info.type,
+                    episodeInfo = info,
                 )
             }
         }

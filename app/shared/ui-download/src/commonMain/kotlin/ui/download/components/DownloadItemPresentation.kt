@@ -25,12 +25,15 @@ internal fun DownloadSnapshot.toDownloadItem(
 ): DownloadItem {
     val subjectId = metadata.subjectId.toIntOrNull() ?: 0
     val episodeId = metadata.episodeId.toIntOrNull() ?: 0
+    val subjectName = metadata.subjectNameCN ?: metadata.subjectNames.firstOrNull().orEmpty()
     return DownloadItem(
         subjectId = subjectId,
         episodeId = episodeId,
         id = id,
         sort = metadata.episodeSort,
-        subjectName = metadata.subjectNameCN ?: metadata.subjectNames.firstOrNull().orEmpty(),
+        subjectName = subjectName,
+        // 缓存记录同时保存了条目名与全部别名, 第一个与主中文名不同的是原名 (或别名).
+        subjectNameOriginal = metadata.subjectNames.firstOrNull { it.isNotBlank() && it != subjectName },
         displayName = metadata.episodeName,
         creationTime = metadata.creationTime,
         stats = DownloadItem.Stats(downloadSpeed, progress, totalSize),

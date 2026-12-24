@@ -31,6 +31,7 @@ import me.him188.ani.app.data.models.notification.NotificationIcon
 import me.him188.ani.app.data.models.notification.NotificationTarget
 import me.him188.ani.app.data.models.notification.NotificationType
 import me.him188.ani.app.data.models.notification.SystemNotificationEvent
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.exploration_schedule_episode
 import me.him188.ani.app.ui.lang.notification_account_third_party_unbound
@@ -104,9 +105,13 @@ class NotificationFormattingTest {
 
     // region report result
 
-    private fun reportTargetTextOf(notification: AppNotification, useOriginalTitle: Boolean): NotificationText {
+    private fun reportTargetTextOf(
+        notification: AppNotification,
+        useOriginalTitle: Boolean,
+        language: ContentLanguage = ContentLanguage.CHINESE,
+    ): NotificationText {
         val content = notification.content as AppNotificationContent.ReportResult
-        return reportTargetText(content, notification.display, useOriginalTitle)
+        return reportTargetText(content, notification.display, useOriginalTitle, language)
     }
 
     @Test
@@ -114,6 +119,51 @@ class NotificationFormattingTest {
         val text = notificationRowText(createTestReportResult(), useOriginalTitle = false)
         assertEquals(NotificationText.Res(Lang.notification_report_result_row_title), text.headline)
         assertEquals(NotificationText.Words(listOf(plain("葬送的芙莉莲"), episode("12"))), text.supporting)
+    }
+
+    @Test
+    fun `other languages show the original subject name regardless of the original title setting`() {
+        for (language in listOf(ContentLanguage.JAPANESE, ContentLanguage.ENGLISH)) {
+            assertEquals(
+                NotificationText.Words(listOf(plain("葬送のフリーレン"), episode("12"))),
+                reportTargetTextOf(createTestReportResult(), useOriginalTitle = false, language = language),
+            )
+            assertEquals(
+                NotificationText.Words(listOf(plain("葬送のフリーレン"), episode("12"))),
+                reportTargetTextOf(createTestReportResult(), useOriginalTitle = true, language = language),
+            )
+        }
+    }
+
+    @Test
+    fun `other languages fall back to the chinese name when the original name is blank`() {
+        assertEquals(
+            NotificationText.Words(listOf(plain("葬送的芙莉莲"), episode("12"))),
+            reportTargetTextOf(createTestReportResult(subjectName = " "), useOriginalTitle = false, language = ContentLanguage.ENGLISH),
+        )
+    }
+
+    @Test
+    fun `preferred subject name follows the original title setting in chinese only`() {
+        assertEquals(
+            "葬送的芙莉莲",
+            preferredSubjectName("葬送のフリーレン", "葬送的芙莉莲", useOriginalTitle = false),
+        )
+        assertEquals(
+            "葬送のフリーレン",
+            preferredSubjectName("葬送のフリーレン", "葬送的芙莉莲", useOriginalTitle = true),
+        )
+        for (language in listOf(ContentLanguage.JAPANESE, ContentLanguage.ENGLISH)) {
+            assertEquals(
+                "葬送のフリーレン",
+                preferredSubjectName("葬送のフリーレン", "葬送的芙莉莲", useOriginalTitle = false, language = language),
+            )
+        }
+        assertEquals(
+            "葬送的芙莉莲",
+            preferredSubjectName(null, "葬送的芙莉莲", useOriginalTitle = false, language = ContentLanguage.ENGLISH),
+        )
+        assertNull(preferredSubjectName(" ", null, useOriginalTitle = false, language = ContentLanguage.ENGLISH))
     }
 
     @Test
@@ -416,6 +466,21 @@ class NotificationFormattingTest {
                 createTestCommentReply(targetType = CommentReportTargetType.PERSON_COMMENT, targetName = "種﨑敦美"),
                 false,
             ).overline,
+        )
+    }
+
+    @Test
+    fun `comment reply row shows the original subject name in other languages`() {
+        val notification = createTestCommentReply(body = "同意")
+        for (language in listOf(ContentLanguage.JAPANESE, ContentLanguage.ENGLISH)) {
+            assertEquals(
+                NotificationText.Words(listOf(plain("葬送のフリーレン"), episode("1"))),
+                notificationRowText(notification, useOriginalTitle = false, language = language).overline,
+            )
+        }
+        assertEquals(
+            NotificationText.Words(listOf(plain("葬送的芙莉莲"), episode("1"))),
+            notificationRowText(notification, useOriginalTitle = false, language = ContentLanguage.CHINESE).overline,
         )
     }
 

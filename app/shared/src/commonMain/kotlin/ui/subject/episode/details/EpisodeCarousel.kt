@@ -42,11 +42,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import me.him188.ani.app.data.models.episode.EpisodeCollectionInfo
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.domain.media.cache.EpisodeCacheStatus
 import me.him188.ani.app.domain.media.cache.isCachedOrCaching
 import me.him188.ani.app.tools.MonoTasker
 import me.him188.ani.app.tools.toPercentageOrZero
 import me.him188.ani.app.tools.toProgress
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.icons.PlayingIcon
 import me.him188.ani.app.ui.foundation.lists.PaginatedGroup
@@ -170,8 +172,13 @@ fun EpisodeCarousel(
                             )
                         },
                         title = {
+                            // 中文界面只显示中文名, 没有时回退默认集名; 其他语言显示原名.
+                            val episodeName = when (LocalContentLanguage.current) {
+                                ContentLanguage.CHINESE -> collection.episodeInfo.nameCn
+                                else -> collection.episodeInfo.name
+                            }
                             Text(
-                                collection.episodeInfo.nameCn.ifEmpty {
+                                episodeName.ifEmpty {
                                     stringResource(
                                         Lang.subject_episode_default_title,
                                         collection.episodeInfo.sort.toString(),

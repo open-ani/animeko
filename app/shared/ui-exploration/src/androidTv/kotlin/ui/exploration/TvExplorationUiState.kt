@@ -17,7 +17,18 @@ data class TvSubjectMediaUiState(
     val backdropCache: Map<Int, String?> = emptyMap(),
 )
 
-data class TvHeroSubject(val subjectId: Int, val title: String, val imageUrl: String)
+/**
+ * 探索页条目的展示身份.
+ *
+ * @property title 中文显示名; 导航占位等场景继续使用它.
+ * @property originalTitle 条目原名 (通常为日文), 供非中文界面选择标题; 没有原名数据时与 [title] 相同.
+ */
+data class TvHeroSubject(
+    val subjectId: Int,
+    val title: String,
+    val imageUrl: String,
+    val originalTitle: String = title,
+)
 
 sealed interface TvExplorationIntent {
     data class ShowHero(val subject: TvHeroSubject) : TvExplorationIntent

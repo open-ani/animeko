@@ -117,6 +117,8 @@ internal fun testDownloadCache(
     creationTime: Long = episodeId * 100L,
     state: MediaCacheState = MediaCacheState.IN_PROGRESS,
     range: EpisodeRange? = null,
+    subjectNames: List<String> = listOf("Subject $subjectId"),
+    subjectNameCN: String? = null,
 ): TestMediaCache {
     val media = TestMediaList.first().copy(mediaId = "media-$subjectId-$episodeId", episodeRange = range)
     return TestMediaCache(
@@ -124,7 +126,8 @@ internal fun testDownloadCache(
         MediaCacheMetadata(
             subjectId = subjectId.toString(),
             episodeId = episodeId.toString(),
-            subjectNames = listOf("Subject $subjectId"),
+            subjectNameCN = subjectNameCN,
+            subjectNames = subjectNames,
             episodeSort = EpisodeSort(episodeId),
             episodeName = "Episode $episodeId",
             creationTime = creationTime,

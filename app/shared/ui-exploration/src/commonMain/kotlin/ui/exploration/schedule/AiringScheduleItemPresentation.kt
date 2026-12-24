@@ -30,15 +30,16 @@ import me.him188.ani.utils.platform.collections.ImmutableEnumMap
 @Immutable
 data class AiringScheduleItemPresentation(
     val subjectId: Int,
+    /** 条目的中文标题. 日程页显示它, 不随界面语言切换. */
     val subjectTitle: String,
-    /** 条目原名 (通常为日文), 供"显示原名"设置开启时使用; 关闭时忽略, 显示 [subjectTitle]. */
+    /** 条目原名 (通常为日文). 仅在开启「显示原名」时显示, 替代 [subjectTitle]. */
     val subjectOriginalTitle: String = subjectTitle,
     val imageUrl: String,
     val episodeId: Int,
     val episodeSort: EpisodeSort,
     val episodeEp: EpisodeSort?,
     val episodeName: String?,
-    /** 剧集原名, 同 [subjectOriginalTitle] 的开关约定. */
+    /** 剧集原名, 选择规则同 [subjectOriginalTitle]. */
     val episodeOriginalName: String? = episodeName,
 
     val subjectCollectionType: UnifiedCollectionType,

@@ -19,6 +19,7 @@ import me.him188.ani.app.data.models.notification.AppNotificationContent
 import me.him188.ani.app.data.models.notification.NotificationDestination
 import me.him188.ani.app.data.models.notification.NotificationDisplay
 import me.him188.ani.app.data.models.notification.SystemNotificationEvent
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.comment_report_reason_harassment
 import me.him188.ani.app.ui.lang.comment_report_reason_illegal
@@ -65,21 +66,24 @@ data class NotificationRowText(
  * 计算通知列表一行的文本.
  *
  * @param useOriginalTitle 用户是否偏好显示条目原名, 见 `SubjectAppearanceSettings.useOriginalTitle`.
+ * @param language 当前界面语言对应的内容语言, UI 传 `LocalContentLanguage.current`. 通知只带服务端的条目原名与
+ * 简体中文名, 没有英文别名, 因此英文界面显示原名.
  */
 fun notificationRowText(
     notification: AppNotification,
     useOriginalTitle: Boolean,
+    language: ContentLanguage = ContentLanguage.CHINESE,
 ): NotificationRowText = when (val content = notification.content) {
     is AppNotificationContent.ReportResult -> NotificationRowText(
         headline = NotificationText.Res(Lang.notification_report_result_row_title),
-        supporting = reportTargetText(content, notification.display, useOriginalTitle),
+        supporting = reportTargetText(content, notification.display, useOriginalTitle, language),
     )
 
     is AppNotificationContent.AccountSecurity -> accountSecurityRowText(content, notification.display)
 
     is AppNotificationContent.System -> systemRowText(content, notification.display)
 
-    is AppNotificationContent.CommentReply -> commentReplyRowText(content, notification.display, useOriginalTitle)
+    is AppNotificationContent.CommentReply -> commentReplyRowText(content, notification.display, useOriginalTitle, language)
 
     AppNotificationContent.Unknown -> displayRowText(notification.display)
 }
@@ -92,13 +96,14 @@ fun commentReplyRowText(
     content: AppNotificationContent.CommentReply,
     display: NotificationDisplay,
     useOriginalTitle: Boolean,
+    language: ContentLanguage = ContentLanguage.CHINESE,
 ): NotificationRowText = NotificationRowText(
     headline = NotificationText.Res(
         Lang.notification_comment_reply_row_title,
         listOf(NotificationText.Plain(content.replier.nickname)),
     ),
     supporting = display.body?.let { firstLineOf(it) }?.let { NotificationText.Plain(it) },
-    overline = commentReplyTargetText(content, display, useOriginalTitle),
+    overline = commentReplyTargetText(content, display, useOriginalTitle, language),
 )
 
 /**
@@ -109,8 +114,9 @@ fun commentReplyTargetText(
     content: AppNotificationContent.CommentReply,
     display: NotificationDisplay,
     useOriginalTitle: Boolean,
+    language: ContentLanguage = ContentLanguage.CHINESE,
 ): NotificationText? {
-    val subjectName = preferredSubjectName(content.subjectName, content.subjectNameCn, useOriginalTitle)
+    val subjectName = preferredSubjectName(content.subjectName, content.subjectNameCn, useOriginalTitle, language)
     val targetName = content.targetName?.takeIf { it.isNotBlank() }
     return when (content.targetType) {
         CommentReportTargetType.EPISODE_COMMENT -> {
@@ -247,8 +253,9 @@ fun reportTargetText(
     content: AppNotificationContent.ReportResult,
     display: NotificationDisplay,
     useOriginalTitle: Boolean,
+    language: ContentLanguage = ContentLanguage.CHINESE,
 ): NotificationText {
-    val subjectName = preferredSubjectName(content.subjectName, content.subjectNameCn, useOriginalTitle)
+    val subjectName = preferredSubjectName(content.subjectName, content.subjectNameCn, useOriginalTitle, language)
     val targetName = content.targetName?.takeIf { it.isNotBlank() }
     val fallback = NotificationText.Res(content.targetType?.labelRes ?: Lang.notification_report_target_comment)
     return when (content.targetType) {
@@ -270,16 +277,26 @@ fun reportTargetText(
 }
 
 /**
- * 按用户偏好选择条目名: 默认中文名, 偏好原名时用原名. 偏好的名字为空时用另一个. 两者都为空时返回 `null`.
+ * 按用户偏好与界面语言选择条目名.
+ *
+ * 通知只带服务端下发的条目原名 ([name]) 与简体中文名 ([nameCn]), 没有英文别名:
+ * - 中文界面遵循「显示原名」偏好, 默认用中文名;
+ * - 其他语言 (日文与英文) 显示原名, 因为英文界面显示原名比显示中文名更可读.
+ *
+ * 偏好的名字为空时用另一个. 两者都为空时返回 `null`.
  */
 fun preferredSubjectName(
     name: String?,
     nameCn: String?,
     useOriginalTitle: Boolean,
+    language: ContentLanguage = ContentLanguage.CHINESE,
 ): String? {
     val cn = nameCn?.takeIf { it.isNotBlank() }
     val original = name?.takeIf { it.isNotBlank() }
-    return if (useOriginalTitle) original ?: cn else cn ?: original
+    return when (language) {
+        ContentLanguage.CHINESE -> if (useOriginalTitle) original ?: cn else cn ?: original
+        ContentLanguage.JAPANESE, ContentLanguage.ENGLISH -> original ?: cn
+    }
 }
 
 /**

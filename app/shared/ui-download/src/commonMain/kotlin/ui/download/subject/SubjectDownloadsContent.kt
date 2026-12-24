@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.download.components.DownloadItem
 import me.him188.ani.app.ui.download.components.DownloadRow
 import me.him188.ani.app.ui.download.components.DownloadSelectionState
-import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.foundation.theme.stronglyWeaken
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.cache_filter_collection_done
@@ -169,8 +168,7 @@ fun EpisodeDownloadRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
-        val title = if (useOriginalTitle) episode.originalTitle else episode.title
+        val title = episode.localizedDisplayName()
         Text(
             text = stringResource(Lang.cache_management_episode_label, episode.sort, title),
             modifier = Modifier.weight(1f),

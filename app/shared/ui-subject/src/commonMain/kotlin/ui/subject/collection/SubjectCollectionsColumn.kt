@@ -37,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,14 +65,15 @@ import androidx.paging.compose.collectAsLazyPagingItemsWithLifecycle
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import kotlinx.coroutines.flow.MutableStateFlow
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.SubjectCollectionInfo
 import me.him188.ani.app.data.models.subject.TestSubjectCollections
 import me.him188.ani.app.data.models.subject.TestSubjectProgressInfos
-import me.him188.ani.app.data.models.subject.preferredDisplayName
 import me.him188.ani.app.data.models.subject.listCoverUrl
 import me.him188.ani.app.domain.foundation.LoadError
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.AsyncImage
-import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.animation.LocalAniMotionScheme
 import me.him188.ani.app.ui.foundation.ifThen
@@ -243,7 +245,7 @@ private fun SubjectCollectionItemContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                item.subjectInfo.preferredDisplayName(LocalSubjectAppearanceSettings.current.useOriginalTitle),
+                item.subjectInfo.localizedDisplayName(),
                 style = MaterialTheme.typography.titleMedium,
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
@@ -283,18 +285,39 @@ private fun SubjectCollectionItemContent(
         Spacer(Modifier.weight(1f))
 
 
+        val englishLayout = LocalContentLanguage.current == ContentLanguage.ENGLISH
         Row(
-            Modifier
-                .padding(vertical = 12.dp)
-                .padding(horizontal = 12.dp)
-                .align(Alignment.End),
+            if (englishLayout) {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp)
+                    .padding(horizontal = 8.dp)
+            } else {
+                Modifier
+                    .padding(vertical = 12.dp)
+                    .padding(horizontal = 12.dp)
+                    .align(Alignment.End)
+            },
+            horizontalArrangement = if (englishLayout) Arrangement.SpaceBetween else Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onShowEpisodeList) {
+            TextButton(
+                onShowEpisodeList,
+                contentPadding = if (englishLayout) {
+                    PaddingValues(horizontal = 8.dp)
+                } else {
+                    ButtonDefaults.TextButtonContentPadding
+                },
+            ) {
                 Text(stringResource(Lang.video_player_select_episode))
             }
 
-            Box(Modifier.width(IntrinsicSize.Min)) { playButton() }
+            // 用 weight 限制可用宽度, 让播放按钮能拿到有界的 maxWidth 并按需缩写文案.
+            if (englishLayout) {
+                Box(Modifier.weight(1f, fill = false)) { playButton() }
+            } else {
+                Box(Modifier.width(IntrinsicSize.Min)) { playButton() }
+            }
         }
     }
 }

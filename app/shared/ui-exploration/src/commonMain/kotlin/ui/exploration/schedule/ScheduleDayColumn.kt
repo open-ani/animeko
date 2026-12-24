@@ -45,7 +45,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.packInts
 import kotlinx.datetime.LocalTime
 import me.him188.ani.app.ui.external.placeholder.placeholder
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.ui.foundation.AsyncImage
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.foundation.layout.paddingIfNotEmpty
 import me.him188.ani.app.ui.foundation.layout.plus
@@ -67,6 +69,8 @@ fun ScheduleDayColumn(
     layoutParams: ScheduleDayColumnLayoutParams = ScheduleDayColumnLayoutParams.Default,
     state: LazyListState = rememberLazyListState(),
     itemColors: ListItemColors = ListItemDefaults.colors(),
+    /** 英文界面下按 subjectId 补全的英文显示名. */
+    localizedNames: Map<Int, String> = emptyMap(),
 ) {
     Column(modifier) {
         Row(Modifier.paddingIfNotEmpty(layoutParams.dayOfWeekPaddings)) {
@@ -109,9 +113,22 @@ fun ScheduleDayColumn(
 
                     is AiringScheduleColumnItem.Data -> {
                         val item = columnItem.item
+                        // 日程页默认显示服务端下发的中文标题. 英文界面优先显示补全的英文名, 「显示原名」设置优先于两者.
                         val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
-                        val subjectTitle = if (useOriginalTitle) item.subjectOriginalTitle else item.subjectTitle
-                        val episodeName = if (useOriginalTitle) item.episodeOriginalName else item.episodeName
+                        val englishLayout = LocalContentLanguage.current == ContentLanguage.ENGLISH
+                        val subjectTitle = when {
+                            useOriginalTitle -> item.subjectOriginalTitle
+                            englishLayout -> localizedNames[item.subjectId] ?: item.subjectTitle
+                            else -> item.subjectTitle
+                        }
+                        val episodeName = item.episodeName?.let { name ->
+                            // 英文界面没有英文剧集名, 回退到原名; 其他语言保持原有显示.
+                            if (useOriginalTitle || englishLayout) {
+                                item.episodeOriginalName ?: name
+                            } else {
+                                name
+                            }
+                        }
                         ScheduleItem(
                             onClick = { onClickItem(item) },
                             subjectTitle = {

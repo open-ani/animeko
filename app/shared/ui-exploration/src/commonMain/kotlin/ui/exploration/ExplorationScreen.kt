@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.carousel.CarouselState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,14 +57,18 @@ import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItemsWithLifecycle
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.recommend.RecommendedItemInfo
 import me.him188.ani.app.data.models.recommend.RecommendedSubjectInfo
 import me.him188.ani.app.data.models.recommend.TestRecommendedItemInfos
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.FollowedSubjectInfo
 import me.him188.ani.app.data.models.subject.TestFollowedSubjectInfos
 import me.him188.ani.app.data.models.subject.subjectInfo
@@ -82,6 +87,7 @@ import me.him188.ani.app.ui.exploration.recommend.recommendationItems
 import me.him188.ani.app.ui.exploration.trends.TestTrendingSubjectInfos
 import me.him188.ani.app.ui.exploration.trends.TrendingSubjectsCarousel
 import me.him188.ani.app.ui.foundation.HorizontalScrollControlState
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.animation.LocalAniMotionScheme
@@ -95,6 +101,7 @@ import me.him188.ani.app.ui.foundation.layout.paneHorizontalPadding
 import me.him188.ani.app.ui.foundation.layout.plus
 import me.him188.ani.app.ui.foundation.rememberHorizontalScrollControlState
 import me.him188.ani.app.ui.foundation.session.SelfAvatar
+import me.him188.ani.app.ui.foundation.text.AutoAbbreviatedText
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.foundation.theme.appChromeHazeSource
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
@@ -103,6 +110,7 @@ import me.him188.ani.app.ui.lang.exploration_continue_watching
 import me.him188.ani.app.ui.lang.exploration_horizontal_scroll_tip
 import me.him188.ani.app.ui.lang.exploration_recommendations
 import me.him188.ani.app.ui.lang.exploration_schedule
+import me.him188.ani.app.ui.lang.exploration_schedule_short
 import me.him188.ani.app.ui.lang.exploration_search
 import me.him188.ani.app.ui.lang.exploration_settings
 import me.him188.ani.app.ui.lang.exploration_title
@@ -131,6 +139,10 @@ class ExplorationPageState(
     val recommendationPager: Flow<PagingData<RecommendedItemInfo>>,
     val horizontalScrollTipFlow: Flow<Boolean>,
     private val onSetDisableHorizontalScrollTip: () -> Unit,
+    /** 英文界面下按 subjectId 补全的英文显示名. 由 [requestEnglishNames] 填充. */
+    val englishNames: StateFlow<Map<Int, String>> = MutableStateFlow(emptyMap()),
+    /** 请求补全这些条目的英文显示名. 界面只在英文界面下调用. */
+    val requestEnglishNames: (Collection<Int>) -> Unit = {},
 ) {
     val trendingSubjectsCarouselState = CarouselState(
         itemCount = {
@@ -230,6 +242,26 @@ fun ExplorationScreen(
 
         val recommendationPager = state.recommendationPager.collectAsLazyPagingItemsWithLifecycle()
         val recommendationPagerLoadError by recommendationPager.rememberLoadErrorState()
+        val language = LocalContentLanguage.current
+        val showEnglishNames = language == ContentLanguage.ENGLISH
+        val englishNames by state.englishNames.collectAsStateWithLifecycle()
+        // 趋势与推荐接口只下发中文名与原名. 英文界面下按 subjectId 补全英文显示名, 中文界面不发起请求.
+        LaunchedEffect(showEnglishNames, state.trendingSubjectInfoPager.itemCount) {
+            if (showEnglishNames) {
+                state.requestEnglishNames(
+                    state.trendingSubjectInfoPager.itemSnapshotList.items.mapNotNull { it?.bangumiId },
+                )
+            }
+        }
+        LaunchedEffect(showEnglishNames, recommendationPager.itemCount) {
+            if (showEnglishNames) {
+                state.requestEnglishNames(
+                    recommendationPager.itemSnapshotList.items.mapNotNull {
+                        (it as? RecommendedSubjectInfo)?.bangumiId
+                    },
+                )
+            }
+        }
         val aniMotionScheme = LocalAniMotionScheme.current
         val layoutParams = RecommendationDefaults.layoutParameters()
         LazyVerticalGrid(
@@ -254,30 +286,10 @@ fun ExplorationScreen(
                     NavTitleHeader(
                         title = { Text(stringResource(Lang.exploration_trending), softWrap = false) },
                         trailingActions = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                // 窄屏上放不下时 (如英文) 新番时间表的文字先省略, "更多" 总是完整显示
-                                TextButton(
-                                    { navigator.navigateSchedule() },
-                                    Modifier.weight(1f, fill = false),
-                                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                ) {
-                                    Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(ButtonDefaults.IconSize))
-                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                    Text(
-                                        stringResource(Lang.exploration_schedule),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                TextButton({ navigator.navigateTrendingRanking() }) {
-                                    Text(stringResource(Lang.exploration_trending_more), softWrap = false)
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        null,
-                                        Modifier.size(ButtonDefaults.IconSize),
-                                    )
-                                }
-                            }
+                            TrendingHeaderTrailingActions(
+                                onNavigateSchedule = { navigator.navigateSchedule() },
+                                onNavigateTrendingRanking = { navigator.navigateTrendingRanking() },
+                            )
                         },
                     )
 
@@ -301,6 +313,7 @@ fun ExplorationScreen(
                     ) {
                         TrendingSubjectsCarousel(
                             state.trendingSubjectInfoPager,
+                            localizedNames = if (showEnglishNames) englishNames else emptyMap(),
                             onClick = {
                                 Analytics.recordEvent(SubjectEnter) {
                                     put("source", "home_trending")
@@ -379,8 +392,9 @@ fun ExplorationScreen(
             }
 
             recommendationItems(
-                recommendationPager,
+                data = recommendationPager,
                 loadError = recommendationPagerLoadError,
+                localizedNames = if (showEnglishNames) englishNames else emptyMap(),
                 onClick = { info ->
                     when (info) {
                         is RecommendedSubjectInfo -> {
@@ -395,7 +409,43 @@ fun ExplorationScreen(
                         }
                     }
                 },
-                layoutParams,
+                layoutParams = layoutParams,
+            )
+        }
+    }
+}
+
+/**
+ * 首页 Trending 区块头右侧的操作按钮.
+ *
+ * 新番时间表的文字在窄屏放不下时 (如英文) 显示短文案, "更多" 总是完整显示.
+ */
+@Composable
+internal fun TrendingHeaderTrailingActions(
+    onNavigateSchedule: () -> Unit,
+    onNavigateTrendingRanking: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(
+            onNavigateSchedule,
+            Modifier.weight(1f, fill = false),
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+        ) {
+            Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(ButtonDefaults.IconSize))
+            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+            AutoAbbreviatedText(
+                fullText = stringResource(Lang.exploration_schedule),
+                compactText = stringResource(Lang.exploration_schedule_short),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(onNavigateTrendingRanking) {
+            Text(stringResource(Lang.exploration_trending_more), softWrap = false)
+            Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                null,
+                Modifier.size(ButtonDefaults.IconSize),
             )
         }
     }

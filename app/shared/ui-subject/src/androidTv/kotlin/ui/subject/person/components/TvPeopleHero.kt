@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.him188.ani.app.ui.foundation.AsyncImage
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.foundation_loading
 import me.him188.ani.app.ui.lang.person_details_meta
@@ -56,12 +57,14 @@ import me.him188.ani.tv.ui.subject.components.TvSubjectDetailsDefaults
 import me.him188.ani.tv.ui.subject.details.formatCount
 import me.him188.ani.tv.ui.subject.person.TvPeopleKind
 import me.him188.ani.tv.ui.subject.person.TvPeopleProfile
+import me.him188.ani.tv.ui.subject.person.displayNameIn
 import me.him188.ani.tv.ui.subject.person.peopleKindLabel
 import me.him188.ani.tv.ui.subject.person.peopleMetadata
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun TvPeopleIdentity(kind: TvPeopleKind, profile: TvPeopleProfile?, loading: Boolean = false) {
+    val displayName = profile?.displayNameIn(LocalContentLanguage.current) ?: peopleKindLabel(kind)
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(peopleKindLabel(kind), color = TvSubjectDetailsDefaults.SecondaryContent,
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp), modifier = Modifier.testTag("tv-people-kind"))
@@ -72,11 +75,11 @@ internal fun TvPeopleIdentity(kind: TvPeopleKind, profile: TvPeopleProfile?, loa
                 TvDetailsTextPlaceholder(lines = 1, fontSize = 19.sp, lineHeight = 24.sp, lastLineFraction = .5f)
                 TvDetailsTextPlaceholder(Modifier.padding(top = 4.dp), lines = 1, fontSize = 15.sp, lineHeight = 20.sp, lastLineFraction = .8f)
             }
-        } else Text(profile?.name ?: peopleKindLabel(kind),
+        } else Text(displayName,
             color = TvSubjectDetailsDefaults.Content,
             style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp, lineHeight = 48.sp),
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("tv-people-name"))
-        profile?.originalName?.takeIf { it.isNotBlank() && it != profile.name }?.let {
+        profile?.originalName?.takeIf { it.isNotBlank() && it != displayName }?.let {
             Text(it, color = TvSubjectDetailsDefaults.SecondaryContent,
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 24.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

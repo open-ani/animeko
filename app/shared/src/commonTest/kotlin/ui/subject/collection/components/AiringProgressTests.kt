@@ -41,10 +41,12 @@ class AiringProgressTests {
     private val today = Instant.parse("2024-08-23T12:00:00Z")
     private val strings = SubjectStatusStrings(
         continueWatchingFormat = "继续观看 %1\$s",
+        continueWatchingCompactFormat = "续看 %1\$s",
         done = "已看完",
         notOnAir = "还未开播",
         startsOnFormat = "%1\$s开播",
         startWatching = "开始观看",
+        startWatchingCompact = "开看",
         updatesOnFormat = "%1\$s更新",
         watchedFormat = "看过 %1\$s",
         unknown = "未知",
@@ -64,6 +66,7 @@ class AiringProgressTests {
         val airingLabel get() = airingLabelState.run { """${progressText(strings)} · ${totalEpisodesText(strings)}""" }
         val highlightProgress get() = airingLabelState.highlightProgress
         val buttonText get() = subjectProgressState.buttonText(strings)
+        val buttonTextCompact get() = subjectProgressState.buttonText(strings, compact = true)
         val buttonIsPrimary get() = subjectProgressState.buttonIsPrimary
     }
 
@@ -138,6 +141,7 @@ class AiringProgressTests {
                 assertEquals("未开播 · 预定全 12 话", airingLabel)
                 assertEquals(false, highlightProgress)
                 assertEquals("明天开播", buttonText)
+                assertEquals("明天开播", buttonTextCompact)
                 assertEquals(false, buttonIsPrimary)
             }
         }
@@ -171,6 +175,7 @@ class AiringProgressTests {
                 assertEquals("连载中 · 预定全 12 话", airingLabel)
                 assertEquals(false, highlightProgress)
                 assertEquals("开始观看", buttonText)
+                assertEquals("开看", buttonTextCompact)
                 assertEquals(true, buttonIsPrimary)
             }
         }
@@ -236,6 +241,7 @@ class AiringProgressTests {
                 assertEquals("连载至 02 · 预定全 12 话", airingLabel)
                 assertEquals(true, highlightProgress)
                 assertEquals("继续观看 02", buttonText)
+                assertEquals("续看 02", buttonTextCompact)
                 assertEquals(true, buttonIsPrimary)
             }
         }
@@ -244,6 +250,8 @@ class AiringProgressTests {
                 assertEquals("看过 02 · 预定全 12 话", airingLabel)
                 assertEquals(false, highlightProgress)
                 assertEquals("看过 02", buttonText)
+                // Watched 状态没有短文案, compact 也返回完整文案.
+                assertEquals("看过 02", buttonTextCompact)
                 assertEquals(false, buttonIsPrimary)
             }
         }
@@ -298,6 +306,7 @@ class AiringProgressTests {
                 assertEquals("已看完 · 全 12 话", airingLabel)
                 assertEquals(false, highlightProgress)
                 assertEquals("已看完", buttonText)
+                assertEquals("已看完", buttonTextCompact)
                 assertEquals(false, buttonIsPrimary)
             }
         }

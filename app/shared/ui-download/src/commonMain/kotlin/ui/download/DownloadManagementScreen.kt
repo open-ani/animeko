@@ -88,6 +88,7 @@ import me.him188.ani.app.ui.download.components.SubjectDownloadGroup
 import me.him188.ani.app.ui.download.components.SubjectDownloadGroupCard
 import me.him188.ani.app.ui.download.components.TestCacheGroupSates
 import me.him188.ani.app.ui.download.components.createTestMediaStats
+import me.him188.ani.app.ui.download.components.localizedSubjectName
 import me.him188.ani.app.ui.download.components.rememberDownloadFilterAndSortState
 import me.him188.ani.app.ui.download.components.rememberDownloadSelectionState
 import me.him188.ani.app.ui.download.subject.SubjectDownloadsDetailPane
@@ -203,7 +204,7 @@ fun DownloadManagementScreen(
                 SubjectDownloadsDetailPane(
                     // 切换条目后实例要到下一帧才就绪, 期间显示加载态而不是旧条目或空占位.
                     presenter = presenter?.takeIf { it.subjectId == group.subjectId },
-                    loadingTitle = group.subjectName,
+                    loadingTitle = group.localizedSubjectName(),
                     selectionState = selectionState,
                     onPlay = onPlay,
                     onViewDetail = { onNavigateCacheDetail(it.id) },
@@ -341,7 +342,7 @@ fun DownloadManagementScreen(
                 appBarColors = appBarColors,
                 windowInsets = AniWindowInsets.forTopAppBarWithoutDesktopTitle(),
                 scrollBehavior = scrollBehavior,
-                detailPaneTitle = if (isSinglePaneDetailVisible) currentViewingGroup?.subjectName else null,
+                detailPaneTitle = if (isSinglePaneDetailVisible) currentViewingGroup?.localizedSubjectName() else null,
                 onNavigateBackFromDetail = { tasker.launch { navigator.navigateBack() } },
             )
         },
@@ -608,7 +609,7 @@ private fun DefaultDownloadGroupDetailPane(
                 )
             } else {
                 SubjectDownloadsHeader(
-                    title = group.subjectName,
+                    title = group.localizedSubjectName(),
                     downloads = group.entries,
                     totalEpisodeCount = group.totalEpisodeCount,
                     onPauseAll = onPauseAll,

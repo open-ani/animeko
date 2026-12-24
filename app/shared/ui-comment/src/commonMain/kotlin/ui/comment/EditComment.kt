@@ -84,6 +84,8 @@ import org.jetbrains.compose.resources.stringResource
  * 评论编辑.
  *
  * @param stickerPanelHeight 表情面板的高度，调用者可以提供 IME 高度来配合实现沉浸效果
+ * @param panelTitleOverride 覆盖 [CommentEditorState.panelTitle] 的标题. 调用方按界面语言本地化标题时传入,
+ * 为 `null` 时仍用 [CommentEditorState.panelTitle].
  *
  * @see EditCommentScaffold
  */
@@ -93,6 +95,7 @@ fun EditComment(
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester = remember { FocusRequester() },
     stickerPanelHeight: Dp = EditCommentDefaults.MinStickerHeight.dp,
+    panelTitleOverride: String? = null,
     onSendComplete: () -> Unit = { },
     onCloseRequest: () -> Unit = { },
 ) {
@@ -154,7 +157,7 @@ fun EditComment(
             val title = if (replyToName != null) {
                 stringResource(Lang.comment_reply_to_name, replyToName)
             } else {
-                state.panelTitle
+                panelTitleOverride ?: state.panelTitle
             }
             title?.let { EditCommentDefaults.Title(it) }
         },

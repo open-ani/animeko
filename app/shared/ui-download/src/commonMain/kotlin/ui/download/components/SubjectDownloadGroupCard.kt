@@ -108,7 +108,7 @@ fun SubjectDownloadGroupCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    group.subjectName,
+                    group.localizedSubjectName(),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

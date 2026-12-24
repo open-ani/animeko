@@ -46,9 +46,11 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.subject.PersonType
-import me.him188.ani.app.data.models.subject.nameCn
 import me.him188.ani.app.ui.comment.CommentOverlayCleanupEffect
 import me.him188.ani.app.ui.foundation.AsyncImage
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
+import me.him188.ani.app.ui.foundation.localizedDisplayName
+import me.him188.ani.app.ui.foundation.localizedName
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.comment_preview_image
 import me.him188.ani.app.ui.lang.comment_preview_quote
@@ -144,29 +146,34 @@ internal fun TvPeopleDetailsScreen(
                 profileLoading, state.error.takeIf { profile == null }, { onIntent(TvPeopleIntent.Retry) },
                 placeholder = { TvDetailsPersonPlaceholder(it) }) { index, itemModifier ->
                 val actor = actorItems[index]
-                TvDetailsPersonCard(actor.imageMedium, actor.displayName, "", {
+                TvDetailsPersonCard(actor.imageMedium, actor.localizedDisplayName(), "", {
                     navigate(TvPeopleIntent.OpenPerson(TvPeopleTarget(actor.id, TvPeopleKind.VoiceActor)))
                 }, itemModifier, portrait = actor.type == PersonType.Individual)
             })
             subjects?.let { add(peopleSection("works", stringResource(Lang.person_details_character_subjects), it,
                 placeholder = { TvDetailsLandscapePlaceholder(it) },
                 key = { record -> record.subject.subjectId.toString() }) { record, itemModifier ->
-                TvPeopleWorkCard(record.subject, record.role.nameCn.orEmpty(), itemModifier) { navigate(TvPeopleIntent.OpenSubject(record.subject)) }
+                TvPeopleWorkCard(record.subject, record.role.localizedName(), itemModifier) { navigate(TvPeopleIntent.OpenSubject(record.subject)) }
             }) }
         }
         if (state.target.kind == TvPeopleKind.VoiceActor) casts?.let {
             add(peopleSection("casts", stringResource(Lang.person_details_casts), it,
                 placeholder = { TvDetailsPersonPlaceholder(it) },
                 key = { record -> "${record.character.id}:${record.subject.subjectId}" }) { record, itemModifier ->
-                TvDetailsPersonCard(record.character.imageMedium, record.character.displayName, record.subject.displayName,
-                    { navigate(TvPeopleIntent.OpenPerson(TvPeopleTarget(record.character.id, TvPeopleKind.Character))) }, itemModifier)
+                TvDetailsPersonCard(
+                    record.character.imageMedium,
+                    record.character.localizedDisplayName(),
+                    record.subject.localizedDisplayName(),
+                    { navigate(TvPeopleIntent.OpenPerson(TvPeopleTarget(record.character.id, TvPeopleKind.Character))) },
+                    itemModifier,
+                )
             })
         }
         if (state.target.kind != TvPeopleKind.Character) works?.let {
             add(peopleSection("works", stringResource(Lang.person_details_works), it,
                 placeholder = { TvDetailsLandscapePlaceholder(it) },
                 key = { record -> record.subject.subjectId.toString() }) { record, itemModifier ->
-                TvPeopleWorkCard(record.subject, record.roleNames.joinToString(" · "), itemModifier) {
+                TvPeopleWorkCard(record.subject, record.roleNamesIn(LocalContentLanguage.current).joinToString(" · "), itemModifier) {
                     navigate(TvPeopleIntent.OpenSubject(record.subject))
                 }
             })
@@ -358,7 +365,7 @@ internal fun TvPeopleDetailsScreen(
                 TvPeopleOverlay.Introduction -> TvPeopleIntroduction(state.target.kind, profile, state.loading, state.error, close)
                 TvPeopleOverlay.Discussion -> TvPeopleDiscussion(
                     state = TvPeopleDiscussionState(
-                        name = profile?.name.orEmpty(), page = presentation.discussionPage,
+                        name = profile?.displayNameIn(LocalContentLanguage.current).orEmpty(), page = presentation.discussionPage,
                         commentId = presentation.commentId, commentFocus = presentation.commentFocus,
                         image = presentation.image, generation = generation,
                         bangumiUnavailable = state.bangumiUnavailable, reportBusy = state.reportBusy,
@@ -385,7 +392,8 @@ internal fun TvPeopleDetailsScreen(
                 TvPeopleOverlay.Image -> TvDetailsFullscreenOverlay(profile?.image.orEmpty(), close, "people-image") { imageFocus ->
                     Box(Modifier.fillMaxSize().padding(24.dp).tvFocusAnchor(imageFocus, TvDetailsKey("people-image"))
                         .focusable().testTag("tv-people-full-image")) {
-                        AsyncImage(profile?.image.orEmpty(), profile?.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        AsyncImage(profile?.image.orEmpty(), profile?.displayNameIn(LocalContentLanguage.current),
+                            Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     }
                 }
             }

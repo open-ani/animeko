@@ -45,6 +45,9 @@ import me.him188.ani.app.ui.comment.UIComment
 import me.him188.ani.app.ui.comment.UICommentSource
 import me.him188.ani.app.ui.comment.UICommentVote
 import me.him188.ani.app.ui.foundation.AsyncImage
+import me.him188.ani.app.ui.foundation.localizedDisplayName
+import me.him188.ani.app.ui.foundation.localizedName
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.comment_dislike
 import me.him188.ani.app.ui.lang.comment_hide_hidden
@@ -177,7 +180,7 @@ internal fun TvSubjectDetailsPanels(
             val item = items.peek(index) ?: return@repeat
             entries += TvDetailsPanelEntry("subject:${item.subjectId}") { modifier ->
                 items[index]?.let {
-                    TvOptionRow(it.displayName, modifier = modifier) {
+                    TvOptionRow(it.localizedDisplayName(), modifier = modifier) {
                         onIntent(TvSubjectDetailsIntent.OpenTagSubject(it.subjectId))
                     }
                 }
@@ -242,7 +245,7 @@ internal fun TvSubjectDetailsPanels(
                     entries += TvDetailsPanelEntry("episode:${episode.episodeId}") { modifier ->
                         val play = { onIntent(TvSubjectDetailsIntent.PlayEpisode(episode.episodeId)) }
                         TvOptionRow(
-                            "${episode.sort} · ${episode.nameCn.ifBlank { episode.name }}",
+                            "${episode.sort} · ${localizedTitle(episode.nameCn, episode.name)}",
                             value = if (episode.isDoneOrDropped) stringResource(Lang.subject_episode_watched) else "",
                             selected = episode.episodeId == details.playTargetId,
                             supportingText = stringResource(Lang.subject_episode_long_press_mark_watched),
@@ -263,7 +266,16 @@ internal fun TvSubjectDetailsPanels(
                 val item = lists.characters.peek(index) ?: return@repeat
                 entries += TvDetailsPanelEntry("character:${item.character.id}") { modifier ->
                     lists.characters[index]?.let {
-                        TvOptionRow(it.character.displayName, supportingText = it.character.actors.joinToString { it.displayName }, modifier = modifier) {
+                        val actors = it.character.actors
+                        val actorNames = ArrayList<String>(actors.size)
+                        for (i in actors.indices) {
+                            actorNames += actors[i].localizedDisplayName()
+                        }
+                        TvOptionRow(
+                            it.character.localizedDisplayName(),
+                            supportingText = actorNames.joinToString(),
+                            modifier = modifier,
+                        ) {
                             onIntent(TvSubjectDetailsIntent.OpenCharacter(it.character.id))
                         }
                     }
@@ -277,7 +289,7 @@ internal fun TvSubjectDetailsPanels(
                 val item = lists.staff.peek(index) ?: return@repeat
                 entries += TvDetailsPanelEntry("person:${item.personInfo.id}:${item.position}") { modifier ->
                     lists.staff[index]?.let {
-                        TvOptionRow(it.personInfo.displayName, modifier = modifier) {
+                        TvOptionRow(it.personInfo.localizedDisplayName(), modifier = modifier) {
                             onIntent(TvSubjectDetailsIntent.OpenStaff(it.personInfo.id))
                         }
                     }
@@ -288,11 +300,11 @@ internal fun TvSubjectDetailsPanels(
         TvDetailsPanelKind.Tags -> {
             title = stringResource(Lang.subject_details_tags)
             details.info.tags.forEach { tag ->
-                row("tag:${tag.name}", tag.name) { open(TvDetailsPanelKind.TagResults, tag.name, "tag:${tag.name}") }
+                row("tag:${tag.name}", tag.localizedName()) { open(TvDetailsPanelKind.TagResults, tag.name, "tag:${tag.name}") }
             }
         }
         TvDetailsPanelKind.TagResults -> {
-            title = panel.argument
+            title = details.info.tags.firstOrNull { it.name == panel.argument }?.localizedName() ?: panel.argument
             if (state.tagResults?.tag == panel.argument) {
                 val items = state.tagResults.subjects.collectAsLazyPagingItems()
                 subjectRows(items)

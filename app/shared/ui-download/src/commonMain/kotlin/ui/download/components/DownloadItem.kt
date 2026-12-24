@@ -32,6 +32,14 @@ data class DownloadItem(
     val sort: EpisodeSort,
     val subjectName: String,
     val displayName: String,
+    /**
+     * 条目原名, 用于非中文界面与「显示原名」设置. `null` 表示未知, 此时用 [subjectName].
+     */
+    val subjectNameOriginal: String? = null,
+    /**
+     * 剧集原名, 用于非中文界面与「显示原名」设置. `null` 表示未知, 此时用 [displayName].
+     */
+    val displayNameOriginal: String? = null,
     val creationTime: Long?,
     val stats: Stats,
     val status: DownloadStatus,

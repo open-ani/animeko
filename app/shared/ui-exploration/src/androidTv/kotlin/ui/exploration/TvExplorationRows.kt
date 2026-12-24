@@ -66,8 +66,10 @@ import me.him188.ani.app.data.models.recommend.RecommendedItemInfo
 import me.him188.ani.app.data.models.recommend.RecommendedSubjectInfo
 import me.him188.ani.app.data.models.subject.FollowedSubjectInfo
 import me.him188.ani.app.data.models.subject.SubjectCollectionInfo
+import me.him188.ani.app.data.models.subject.nameOrNameCn
 import me.him188.ani.app.data.models.subject.subjectInfo
 import me.him188.ani.app.ui.foundation.AsyncImage
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.exploration_continue_watching
 import me.him188.ani.app.ui.lang.exploration_for_you
@@ -112,7 +114,7 @@ internal sealed class TvExplorationRow(val key: String, val area: TvExplorationA
             val item = (if (load) items[index] else items.peek(index)) ?: return null
             val info = item.subjectInfo
             return TvHomeCard(
-                TvHeroSubject(info.subjectId, info.displayName, info.imageLarge),
+                TvHeroSubject(info.subjectId, info.displayName, info.imageLarge, originalTitle = info.nameOrNameCn),
                 item.subjectCollectionInfo, item.subjectProgressInfo.nextEpisodeIdToPlay,
             )
         }
@@ -129,7 +131,14 @@ internal sealed class TvExplorationRow(val key: String, val area: TvExplorationA
             if (index !in 0 until count) return null
             val sourceIndex = indices[rowIndex * columns + index]
             val item = (if (load) items[sourceIndex] else items.peek(sourceIndex)) as? RecommendedSubjectInfo ?: return null
-            return TvHomeCard(TvHeroSubject(item.bangumiId, item.nameCn, item.imageLarge))
+            return TvHomeCard(
+                TvHeroSubject(
+                    item.bangumiId,
+                    item.nameCn.ifBlank { item.name },
+                    item.imageLarge,
+                    originalTitle = item.name.ifBlank { item.nameCn },
+                ),
+            )
         }
     }
 
@@ -219,7 +228,7 @@ internal fun TvExplorationRowItem(
                         }
                         TvLandscapeCard(
                             imageUrl = media.backdropCache[subject.subjectId] ?: subject.imageUrl,
-                            title = subject.title, width = null,
+                            title = localizedTitle(card.subject.title, card.subject.originalTitle), width = null,
                             onClick = { onIntent(TvExplorationIntent.OpenSubject(subject, row.area)) },
                             onFocused = { onCardFocused(row, subject) },
                             memoryId = "exploration-rec-${subject.subjectId}",
@@ -313,10 +322,11 @@ private fun HomePoster(
     val width = TvExplorationDefaults.ImmersiveCardWidth
     val height = TvExplorationDefaults.ImmersiveCardHeight
     val radius = 12.dp
+    val description = localizedTitle(card.subject.title, card.subject.originalTitle)
     Column(Modifier.width(width)) {
         Box(
             modifier.width(width).height(height)
-                .semantics { contentDescription = card.subject.title }
+                .semantics { contentDescription = description }
                 .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
