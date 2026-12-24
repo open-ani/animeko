@@ -9,6 +9,21 @@
 
 package me.him188.ani.app.domain.media.resolver
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.Url
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
@@ -26,17 +41,15 @@ import me.him188.ani.datasources.api.source.ConnectionStatus
 import me.him188.ani.datasources.api.source.MediaFetchRequest
 import me.him188.ani.datasources.api.source.MediaMatch
 import me.him188.ani.datasources.api.source.MediaSource
+import me.him188.ani.datasources.api.source.MediaSourceConfig
 import me.him188.ani.datasources.api.source.MediaSourceInfo
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.datasources.api.source.MediaSourceLocation
 import me.him188.ani.datasources.api.topic.EpisodeRange
 import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.datasources.api.topic.ResourceLocation
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import me.him188.ani.datasources.jellyfin.EmbyMediaSource
+import me.him188.ani.utils.ktor.asScopedHttpClient
 
 class ApiVideoMediaResolverTest {
     private class FakeSource(
@@ -78,6 +91,43 @@ class ApiVideoMediaResolverTest {
 
     private fun resolverOf(vararg sources: MediaSource) =
         ApiVideoMediaResolver(MediaSourceApiVideoResolverLoader(flowOf(sources.toList())))
+
+    @Test
+    fun `Emby playback uses authenticated subtitles for its selected media version`() = runTest {
+        val client = HttpClient(MockEngine { request ->
+            assertEquals(HttpMethod.Get, request.method)
+            assertEquals("/Items/123/PlaybackInfo", request.url.encodedPath)
+            respond(
+                """{"MediaSources":[{"Id":"version-2","DirectStreamUrl":"/Videos/123/original.mkv?static=true",
+                    "SupportsTranscoding":true,"TranscodingUrl":"/Videos/123/master.m3u8",
+                    "MediaStreams":[{"Type":"Video","Index":0},
+                    {"Type":"Subtitle","Index":3,"Codec":"subrip","IsExternal":true,"IsTextSubtitleStream":true,
+                    "Title":"简体中文","Language":"zh-Hans"},
+                    {"Type":"Subtitle","Index":4,"Codec":"ass","IsExternal":false,"IsTextSubtitleStream":true}]}]}""",
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }) {
+            install(ContentNegotiation) { json() }
+        }
+        client.use {
+            val source = EmbyMediaSource.Factory().create(
+                "emby-test",
+                MediaSourceConfig(arguments = mapOf("baseUrl" to "https://emby.test", "userId" to "user", "apikey" to "key")),
+                client.asScopedHttpClient(),
+            )
+            val media = apiVideoMedia(source.mediaSourceId).copy(
+                download = ResourceLocation.WebVideo("https://emby.test", apiParameters = mapOf("itemId" to "123")),
+            )
+            val provider = resolverOf(source).resolve(media, episode) as HttpStreamingMediaDataProvider
+            assertTrue(provider.uri.startsWith("https://emby.test/Videos/123/original.mkv?static=true"))
+            val data = provider.open(backgroundScope)
+            val subtitle = data.extraFiles.subtitles.single()
+            val subtitleUrl = Url(subtitle.uri)
+            assertEquals("/Videos/123/version-2/Subtitles/3/0/Stream.srt", subtitleUrl.encodedPath)
+            assertEquals("key", subtitleUrl.parameters["api_key"])
+            assertEquals("zh-Hans", subtitle.language)
+        }
+    }
 
     @Test
     fun `supports only web videos resolved by api`() {
