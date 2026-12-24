@@ -67,6 +67,7 @@ fun ScheduleDayColumn(
     layoutParams: ScheduleDayColumnLayoutParams = ScheduleDayColumnLayoutParams.Default,
     state: LazyListState = rememberLazyListState(),
     itemColors: ListItemColors = ListItemDefaults.colors(),
+    emptyMessage: String? = null,
 ) {
     Column(modifier) {
         Row(Modifier.paddingIfNotEmpty(layoutParams.dayOfWeekPaddings)) {
@@ -81,6 +82,18 @@ fun ScheduleDayColumn(
             contentPadding = PaddingValues(vertical = 8.dp).plus(WindowInsets.navigationBars.asPaddingValues()),
             verticalArrangement = Arrangement.spacedBy(layoutParams.listVerticalSpacing),
         ) {
+            if (emptyMessage != null && items.none {
+                    it is AiringScheduleColumnItem.Data || it is AiringScheduleColumnItem.PlaceholderData
+                }) {
+                item {
+                    Text(
+                        emptyMessage,
+                        Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
             items(
                 items,
                 key = { item ->

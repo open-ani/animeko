@@ -32,6 +32,7 @@ import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import me.him188.ani.app.data.models.subject.LightEpisodeInfo
 import me.him188.ani.app.data.models.subject.LightSubjectInfo
+import me.him188.ani.app.data.repository.subject.FollowedSubjectIdsRepository
 import me.him188.ani.app.domain.episode.AiringScheduleForDate
 import me.him188.ani.app.domain.episode.EpisodeWithAiringTime
 import me.him188.ani.app.domain.episode.GetAnimeScheduleFlowUseCase
@@ -167,10 +168,14 @@ class ScheduleViewModelTest {
 
     private val timeZone = TimeZone.of("Asia/Shanghai")
 
+    private val followedIds = MutableStateFlow(setOf(2))
+    private var followedIdsSource: Flow<Set<Int>> = followedIds
+
     private fun koinWith(useCase: GetAnimeScheduleFlowUseCase): Koin = koinApplication {
         modules(
             module {
                 single<GetAnimeScheduleFlowUseCase> { useCase }
+                single<FollowedSubjectIdsRepository> { FollowedSubjectIdsRepository { followedIdsSource } }
             },
         )
     }.koin
@@ -462,6 +467,82 @@ class ScheduleViewModelTest {
         assertEquals(listOf(today, today), useCase.calls.value)
         assertEquals(15, loaded.airingSchedules.size)
 
+        subscription.cancel()
+    }
+
+    @Test
+    fun `followed filter reacts to collection changes and restores all without refetching schedule`() = runTest {
+        val useCase = FakeGetAnimeScheduleFlowUseCase { day, _ -> flow { emit(scheduleFor(day)) } }
+        val vm = newViewModel(useCase, OffsetClock(LocalDateTime(2026, 9, 4, 12, 0).toInstant(timeZone)))
+        val subscription = fixtureScope.launch { vm.presentationFlow.collect {} }
+        val all = awaitReal { vm.presentationFlow.first { !it.isPlaceholder } }
+        vm.setOnlyFollowed(true)
+        val filtered = awaitReal { vm.presentationFlow.first { it.onlyFollowed && !it.isPlaceholder } }
+        assertColumnsMatchDays(filtered)
+        assertEquals(all.days, filtered.days)
+        assertTrue(filtered.airingSchedules.all { column ->
+            column.episodes.filterIsInstance<AiringScheduleColumnItem.Data>().map { it.item.subjectId } == listOf(2)
+        })
+
+        followedIds.value = setOf(1)
+        val changed = awaitReal {
+            vm.presentationFlow.first { presentation ->
+                presentation.airingSchedules.all { column ->
+                    column.episodes.filterIsInstance<AiringScheduleColumnItem.Data>().map { it.item.subjectId } == listOf(1)
+                }
+            }
+        }
+        assertTrue(changed.airingSchedules.all { column ->
+            column.episodes.filterIsInstance<AiringScheduleColumnItem.Data>().all { it.showTime && it.item.time == null }
+        })
+
+        followedIds.value = emptySet()
+        val empty = awaitReal {
+            vm.presentationFlow.first { presentation ->
+                presentation.airingSchedules.all { column -> column.episodes.none { it is AiringScheduleColumnItem.Data } }
+            }
+        }
+        assertColumnsMatchDays(empty)
+        assertEquals(15, empty.airingSchedules.size)
+        assertTrue(empty.airingSchedules.flatMap { it.episodes }.single() is AiringScheduleColumnItem.CurrentTimeIndicator)
+
+        vm.setOnlyFollowed(false)
+        val restored = awaitReal { vm.presentationFlow.first { !it.onlyFollowed && !it.isPlaceholder } }
+        assertEquals(
+            all.airingSchedules.map { it.date to it.episodes.filterIsInstance<AiringScheduleColumnItem.Data>() },
+            restored.airingSchedules.map { it.date to it.episodes.filterIsInstance<AiringScheduleColumnItem.Data>() },
+        )
+        assertEquals(1, useCase.calls.value.size)
+        subscription.cancel()
+    }
+
+    @Test
+    fun `followed filter preserves loading and reports errors with retry`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var attempts = 0
+        followedIdsSource = flow {
+            gate.await()
+            if (attempts++ == 0) error("Collection load failed")
+            emit(setOf(2))
+        }
+        val useCase = FakeGetAnimeScheduleFlowUseCase { day, _ -> flow { emit(scheduleFor(day)) } }
+        val vm = newViewModel(useCase, OffsetClock(LocalDateTime(2026, 9, 4, 12, 0).toInstant(timeZone)))
+        val subscription = fixtureScope.launch { vm.presentationFlow.collect {} }
+        awaitReal { vm.presentationFlow.first { !it.isPlaceholder } }
+        vm.setOnlyFollowed(true)
+        val loading = awaitReal { vm.presentationFlow.first { it.onlyFollowed } }
+        assertTrue(loading.isPlaceholder)
+        assertColumnsMatchDays(loading)
+        gate.complete(Unit)
+        val failed = awaitReal { vm.presentationFlow.first { it.error != null } }
+        assertTrue(failed.onlyFollowed)
+        vm.refresh()
+        val recovered = awaitReal {
+            vm.presentationFlow.first { it.onlyFollowed && !it.isPlaceholder && it.error == null }
+        }
+        assertTrue(recovered.airingSchedules.all { column ->
+            column.episodes.filterIsInstance<AiringScheduleColumnItem.Data>().map { it.item.subjectId } == listOf(2)
+        })
         subscription.cancel()
     }
 

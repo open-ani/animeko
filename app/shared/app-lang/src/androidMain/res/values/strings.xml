@@ -644,6 +644,8 @@
     <string name="exploration_trending_ranking_heat">%1$s watching in the last 30 days</string>
     <string name="exploration_trending_ranking_empty">No ranking yet</string>
     <string name="exploration_schedule">Anime Schedule</string>
+    <string name="exploration_schedule_only_followed">Following only</string>
+    <string name="exploration_schedule_no_followed">No followed anime airing on this day</string>
     <string name="exploration_schedule_view_details">View details</string>
     <string name="exploration_schedule_episode">Ep. %1$s</string>
     <string name="exploration_schedule_episode_ep_and_sort">Ep. %1$s (%2$s)</string>
