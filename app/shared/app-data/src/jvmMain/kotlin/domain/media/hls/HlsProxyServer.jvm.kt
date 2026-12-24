@@ -25,14 +25,15 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
-internal actual val PlatformHlsProxyServerFactory: HlsProxyServerFactory = HlsProxyServerFactory { JvmHlsProxyServer() }
+internal actual val PlatformHlsProxyServerFactory: HlsProxyServerFactory =
+    HlsProxyServerFactory { bindHost -> JvmHlsProxyServer(bindHost) }
 
 /**
  * 基于 [ServerSocket] 的实现, 每个连接一个线程.
  */
-internal class JvmHlsProxyServer : HlsProxyServer {
+internal class JvmHlsProxyServer(bindHost: String = HlsProxyEndpoint.LOOPBACK_HOST) : HlsProxyServer {
     private val closed = AtomicBoolean(false)
-    private val serverSocket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    private val serverSocket = ServerSocket(0, 50, InetAddress.getByName(bindHost))
 
     override val port: Int get() = serverSocket.localPort
 

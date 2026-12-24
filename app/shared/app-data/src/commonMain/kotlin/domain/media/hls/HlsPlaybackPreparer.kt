@@ -27,11 +27,45 @@ data class HlsPlaybackOptions(
      * 通过本地代理转发媒体分片, 以支持提前缓存指定时间范围 ([HlsPlaybackProxySession.setPrefetchRange]).
      */
     val proxySegments: Boolean = false,
+    /**
+     * 代理服务监听的地址, 以及写进播放列表的主机名. 默认只供本机的播放器访问.
+     */
+    val endpoint: HlsProxyEndpoint = HlsProxyEndpoint.Loopback,
+    /**
+     * 是否把拼接流各 discontinuity 组的时间戳接到同一条时间轴上. `null` 表示按本机播放器的需要决定.
+     * 由其他设备播放 (投屏) 时本机播放器的需要不适用, 由调用方指定.
+     */
+    val alignTimestamps: Boolean? = null,
 ) {
     val isEnabled: Boolean get() = filterSegments || proxySegments
 
     companion object {
         val Disabled = HlsPlaybackOptions()
+    }
+}
+
+/**
+ * HLS 代理服务的网络位置.
+ *
+ * @param bindHost 监听的本机地址.
+ * @param advertisedHost 写进播放列表和分片地址的主机名, 播放器用它连回代理.
+ */
+data class HlsProxyEndpoint(
+    val bindHost: String,
+    val advertisedHost: String,
+) {
+    companion object {
+        const val LOOPBACK_HOST = "127.0.0.1"
+
+        /** 只供本机的播放器访问. */
+        val Loopback = HlsProxyEndpoint(LOOPBACK_HOST, LOOPBACK_HOST)
+
+        /**
+         * 供局域网内的其他设备访问.
+         *
+         * @param localAddress 本机在该局域网内的地址.
+         */
+        fun lan(localAddress: String) = HlsProxyEndpoint(bindHost = "0.0.0.0", advertisedHost = localAddress)
     }
 }
 

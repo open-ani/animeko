@@ -36,6 +36,27 @@ interface PermissionManager {
      * Android only. 请求一个完全授予可读写权限的外部共享空间路径，返回其 URL string
      */
     suspend fun requestExternalDocumentTree(context: ContextMP): String?
+
+    /**
+     * 是否有访问局域网内设备的权限, 搜索投屏设备并与之通信需要它.
+     *
+     * 只有 Android 17 及以上需要用户授权; 其他系统上不存在这项权限, 返回 `true`.
+     */
+    fun checkLocalNetworkPermission(context: ContextMP): Boolean = true
+
+    /**
+     * 请求 [checkLocalNetworkPermission] 所说的权限.
+     *
+     * 用户拒绝过两次后系统不再弹出询问而直接返回 `false`, 此时只能由用户到系统设置里授权, 见 [openSystemAppSettings].
+     *
+     * @return `true` 已有权限或成功授权, `false` 用户拒绝
+     */
+    suspend fun requestLocalNetworkPermission(context: ContextMP): Boolean = true
+
+    /**
+     * 打开系统设置里本应用的页面, 用户可以在那里手动授予权限. 没有这种页面的系统上什么也不做.
+     */
+    fun openSystemAppSettings(context: ContextMP) {}
 }
 
 object GrantedPermissionManager : PermissionManager {

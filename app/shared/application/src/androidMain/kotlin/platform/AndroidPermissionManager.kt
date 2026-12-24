@@ -12,6 +12,7 @@ package me.him188.ani.app.platform
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
@@ -61,10 +62,39 @@ class AndroidPermissionManager : PermissionManager {
         context.startActivity(openSystemNotificationIntent)
     }
 
+    override fun checkLocalNetworkPermission(context: ContextMP): Boolean {
+        // Android 17 起, 以它为目标版本的应用访问局域网 (含组播与监听端口) 需要这项运行时权限; 更早的系统上不存在这项权限
+        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_PERMISSION_SDK) return true
+        return ActivityCompat.checkSelfPermission(context, ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+    }
+
+    override suspend fun requestLocalNetworkPermission(context: ContextMP): Boolean {
+        if (checkLocalNetworkPermission(context)) return true
+        val activity = context.findActivity() as? AniComponentActivity ?: return false
+        return activity.requestPermission(ACCESS_LOCAL_NETWORK)
+    }
+
+    override fun openSystemAppSettings(context: ContextMP) {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
     override suspend fun requestExternalDocumentTree(context: ContextMP): String? {
         val activity = context.findActivity() as? AniComponentActivity ?: return null
         val result = activity.requestExternalDocumentTree()
         logger.info { "request external document tree result: $result" }
         return result
+    }
+
+    private companion object {
+        const val ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
+        /** Android 17. */
+        const val LOCAL_NETWORK_PERMISSION_SDK = 37
     }
 }

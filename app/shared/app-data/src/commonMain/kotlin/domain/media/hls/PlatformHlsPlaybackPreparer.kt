@@ -67,7 +67,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * 在本机 127.0.0.1 上起一个极简 HTTP 服务代理 HLS 播放:
+ * 在本机起一个极简 HTTP 服务代理 HLS 播放. 服务默认只监听 127.0.0.1, 投屏时按 [HlsPlaybackOptions.endpoint] 监听局域网地址:
  *
  * - [HlsPlaybackOptions.filterSegments]: 改写播放列表, 移除疑似广告分片 ([HlsManifestFilter]).
  *   可能含广告的播放列表同时代理分片, 并在探测广告期间预先下载起播要用的分片 (首片, 续播时为续播位置处的分片).
@@ -135,7 +135,7 @@ class PlatformHlsPlaybackPreparer internal constructor(
                     headers = data.headers,
                     client = sessionClient,
                     options = options,
-                    alignTimestamps = alignTimestamps,
+                    alignTimestamps = options.alignTimestamps ?: alignTimestamps,
                     startPositionHintMillis = startPositionHintMillis,
                     segmentCacheMaxBytes = segmentCacheMaxBytes,
                     serverFactory = serverFactory,
@@ -294,7 +294,10 @@ private class LocalHlsProxySession private constructor(
         firstPtsByUri.getOrPut(uri) { scope.async { probeFirstPtsTicks(uri) } }
     }
 
-    val playlistUri: String = "http://127.0.0.1:${server.port}/playlist.m3u8"
+    /** 播放器连回本代理用的地址前缀, 不含末尾的 `/`. */
+    private val localBaseUrl: String = "http://${options.endpoint.advertisedHost}:${server.port}"
+
+    val playlistUri: String = "$localBaseUrl/playlist.m3u8"
 
     // ---------- 预缓存 ----------
 
@@ -918,7 +921,7 @@ private class LocalHlsProxySession private constructor(
                     }
                 }
 
-                else -> "http://127.0.0.1:${server.port}${proxied[segmentCursor++].route}"
+                else -> localBaseUrl + proxied[segmentCursor++].route
             }
         } + if (content.endsWith('\n')) "\n" else ""
 
@@ -954,7 +957,7 @@ private class LocalHlsProxySession private constructor(
         val route = synchronized(routesLock) {
             "/playlist/${nextRouteId++}.m3u8".also { playlistRoutes[it] = remoteUri }
         }
-        return "http://127.0.0.1:${server.port}$route"
+        return localBaseUrl + route
     }
 
     private class ProxiedSegment(
@@ -1050,7 +1053,7 @@ private class LocalHlsProxySession private constructor(
                 alignTimestamps,
                 startPositionHintMillis,
                 segmentCacheMaxBytes,
-                serverFactory.create(),
+                serverFactory.create(options.endpoint.bindHost),
             )
             try {
                 session.initialContent = with(session) { RemotePlaylist(manifest, baseUri).toLocalPlaylist().content }
@@ -1223,7 +1226,7 @@ private fun segmentExtension(remoteUri: String): String {
 /**
  * 解析 `bytes=start-end` 形式的 Range 头 (只支持单个范围). 无法满足时返回 `null`.
  */
-private fun parseByteRange(header: String, totalLength: Long): LongRange? {
+internal fun parseByteRange(header: String, totalLength: Long): LongRange? {
     val spec = header.trim().removePrefix("bytes=").takeIf { it != header.trim() } ?: return null
     if (',' in spec) return null
     val dash = spec.indexOf('-')

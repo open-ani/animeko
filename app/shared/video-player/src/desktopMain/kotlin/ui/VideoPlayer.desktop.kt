@@ -11,6 +11,7 @@ package me.him188.ani.app.videoplayer.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import me.him188.ani.app.videoplayer.localBackend
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.mpv.MpvMediampPlayer
 import org.openani.mediamp.mpv.compose.MpvMediampPlayerSurface
@@ -21,8 +22,8 @@ actual fun VideoPlayer(
     modifier: Modifier,
 ) {
     // 桌面端统一使用 mpv (mediamp-mpv) 后端.
-    when (player) {
-        is MpvMediampPlayer -> MpvMediampPlayerSurface(player, modifier = modifier)
-        else -> error("Unsupported desktop MediampPlayer: ${player::class.qualifiedName}")
+    when (val backend = player.localBackend()) {
+        is MpvMediampPlayer -> MpvMediampPlayerSurface(backend, modifier = modifier)
+        else -> error("Unsupported desktop MediampPlayer: ${backend::class.qualifiedName}")
     }
 }

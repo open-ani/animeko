@@ -28,6 +28,7 @@ import io.ktor.utils.io.streams.asInput
 import okhttp3.Dispatcher
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import java.net.Proxy
 import kotlin.math.max
 
 actual fun getPlatformKtorEngine(): HttpClientEngineFactory<*> = OkHttp
@@ -52,6 +53,14 @@ actual fun HttpClientConfig<*>.engineMaxRequestsPerHost(value: Int) {
                 },
             )
         }
+    }
+}
+
+actual fun HttpClientConfig<*>.engineDirectConnection() {
+    @Suppress("UNCHECKED_CAST") // 同 engineMaxRequestsPerHost
+    (this as HttpClientConfig<HttpClientEngineConfig>).engine {
+        if (this !is OkHttpConfig) return@engine
+        config { proxy(Proxy.NO_PROXY) }
     }
 }
 

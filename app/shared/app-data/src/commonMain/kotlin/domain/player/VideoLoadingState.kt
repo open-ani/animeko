@@ -66,6 +66,12 @@ sealed interface VideoLoadingState {
      * 自动换源对此无效, 见 [me.him188.ani.app.domain.player.extension.PlayerLoadErrorHandler].
      */
     data object WebEngineUnavailable : Failed()
+
+    /**
+     * 投屏设备没有应答 (已关机, 离开了网络, 或系统不允许本应用访问局域网). 换任何资源都会同样失败,
+     * 自动换源对此无效, 见 [me.him188.ani.app.domain.player.extension.PlayerLoadErrorHandler].
+     */
+    data object CastDeviceUnreachable : Failed()
     data class UnknownError(
         val cause: Throwable,
     ) : Failed()

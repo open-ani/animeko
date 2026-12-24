@@ -63,6 +63,7 @@ fun EpisodeVideoDefaults.SideSheets(
     mediaSelectorPage: @Composable VideoSideSheetScope.() -> Unit,
     episodeSelectorPage: @Composable VideoSideSheetScope.() -> Unit,
     modifier: Modifier = Modifier,
+    castPage: @Composable VideoSideSheetScope.() -> Unit = {},
 ) {
     VideoSideSheets(
         controller = sheetsController,
@@ -73,6 +74,7 @@ fun EpisodeVideoDefaults.SideSheets(
             EpisodeVideoSideSheetPage.EDIT_DANMAKU_REGEX_FILTER -> editDanmakuRegexFilterPage()
             EpisodeVideoSideSheetPage.MEDIA_SELECTOR -> mediaSelectorPage()
             EpisodeVideoSideSheetPage.EPISODE_SELECTOR -> episodeSelectorPage()
+            EpisodeVideoSideSheetPage.CAST -> castPage()
         }
     }
 
@@ -95,6 +97,9 @@ enum class EpisodeVideoSideSheetPage {
     EDIT_DANMAKU_REGEX_FILTER,
     MEDIA_SELECTOR,
     EPISODE_SELECTOR,
+
+    /** 选择投屏设备. */
+    CAST,
 }
 
 @Serializable
