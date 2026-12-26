@@ -32,10 +32,10 @@ import me.him188.ani.app.data.models.subject.nameCnOrName
 import me.him188.ani.app.data.models.subject.nameOrNameCn
 import me.him188.ani.app.data.network.LightRelatedCharacterInfo
 import me.him188.ani.app.data.network.LightRelatedPersonInfo
-import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.paneVerticalPadding
+import me.him188.ani.app.ui.foundation.localizedTitle
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.exploration_search_staff_prefix
 import me.him188.ani.app.ui.lang.subject_airing_total_episodes_completed
@@ -49,6 +49,7 @@ import org.jetbrains.compose.resources.getString
 class SubjectPreviewItemInfo(
     val subjectId: Int,
     val imageUrl: String,
+    /** 条目的简体中文显示名. */
     val title: String,
     val tags: String,
     val staff: String?,
@@ -63,7 +64,7 @@ class SubjectPreviewItemInfo(
      * 隐藏此条目. 用于 workaround bangumi 搜出来不满足条件的条目
      */
     val hide: Boolean = false,
-    /** 条目原名 (通常为日文), 供"显示原名"设置开启时使用; 默认与 [title] 相同. */
+    /** 条目原名 (通常为日文). 中文界面且未开启「显示原名」时显示 [title], 否则显示此名. 默认与 [title] 相同. */
     val originalTitle: String = title,
 ) {
     companion object {
@@ -229,9 +230,8 @@ fun SubjectPreviewItem(
         SubjectItemDefaults.Image(info.imageUrl)
     },
     title: @Composable (Int) -> Unit = { maxLines ->
-        val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
         Text(
-            if (useOriginalTitle) info.originalTitle else info.title,
+            localizedTitle(chineseTitle = info.title, originalTitle = info.originalTitle),
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )

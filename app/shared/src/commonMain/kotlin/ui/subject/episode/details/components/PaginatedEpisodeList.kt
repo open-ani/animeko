@@ -34,13 +34,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.him188.ani.app.data.models.episode.EpisodeCollectionInfo
-import me.him188.ani.app.data.models.episode.preferredDisplayName
-import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.foundation.LongClickProgressFill
 import me.him188.ani.app.ui.foundation.icons.PlayingIcon
 import me.him188.ani.app.ui.foundation.lists.PaginatedGroup
 import me.him188.ani.app.ui.foundation.lists.PaginatedList
 import me.him188.ani.app.ui.foundation.lists.rememberPaginatedListState
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.subject.episode.details.EpisodeCarouselState
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.datasources.api.topic.isDoneOrDropped
@@ -155,7 +154,7 @@ private fun EpisodeDetailsListItem(
             headlineContent = {
                 Text(
                     "${episode.episodeInfo.sort}  " +
-                        episode.episodeInfo.preferredDisplayName(LocalSubjectAppearanceSettings.current.useOriginalTitle),
+                        episode.episodeInfo.localizedDisplayName(),
                     color = if (isPlaying) {
                         MaterialTheme.colorScheme.primary
                     } else if (isWatched) {

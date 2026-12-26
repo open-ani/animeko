@@ -97,7 +97,7 @@ private fun SubjectDownloadsDetailPaneContent(
                 )
             } else {
                 SubjectDownloadsHeader(
-                    title = state.title,
+                    title = state.displayTitle(),
                     downloads = state.downloads,
                     totalEpisodeCount = state.totalEpisodes,
                     onPauseAll = actions.pauseAll,

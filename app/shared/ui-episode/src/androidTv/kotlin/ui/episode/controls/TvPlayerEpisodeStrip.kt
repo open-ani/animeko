@@ -121,6 +121,7 @@ internal fun EpisodeStripCard(
     onLongClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val title = episode.displayTitleLabel
     Surface(
         onClick = onClick,
         modifier = modifier
@@ -216,7 +217,7 @@ internal fun EpisodeStripCard(
                     }
                 }
                 Text(
-                    episode.title,
+                    title,
                     Modifier.padding(top = 2.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (episode.watched && !isCurrent) {

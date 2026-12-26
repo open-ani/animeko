@@ -18,6 +18,14 @@ class RelatedSubjectInfo(
     fun preferredDisplayName(useOriginalTitle: Boolean): String =
         if (useOriginalTitle) name?.ifBlank { nameCn } ?: nameCn else displayName
 
+    /**
+     * 按内容语言选择的显示名. 关联条目只有原名与简体中文名: 中文界面用中文名, 其他语言用原名.
+     */
+    fun displayNameIn(language: ContentLanguage): String = when (language) {
+        ContentLanguage.CHINESE -> displayName
+        else -> name?.ifBlank { nameCn } ?: nameCn
+    }
+
     companion object {
         fun sortList(subjectList: List<RelatedSubjectInfo>): List<RelatedSubjectInfo> {
             return subjectList.sortedByDescending {

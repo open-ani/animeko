@@ -32,6 +32,7 @@ import me.him188.ani.app.data.repository.subject.SubjectSearchCompletionReposito
 import me.him188.ani.app.data.repository.subject.SubjectSearchHistoryRepository
 import me.him188.ani.app.data.repository.subject.SubjectSearchRepository
 import me.him188.ani.app.data.repository.user.SettingsRepository
+import me.him188.ani.app.domain.subject.SubjectEnglishNameStore
 import me.him188.ani.app.domain.episode.GetAnimeSeasonIdsFlowUseCase
 import me.him188.ani.app.domain.episode.SetEpisodeCollectionTypeUseCase
 import me.him188.ani.app.domain.search.SubjectSearchQuery
@@ -69,6 +70,7 @@ open class SearchViewModel(
     private val subjectSearchRepository: SubjectSearchRepository by inject()
     private val subjectDetailsStateFactory: SubjectDetailsStateFactory by inject()
     private val settingsRepository: SettingsRepository by inject()
+    private val subjectEnglishNameStore: SubjectEnglishNameStore by inject()
     private val getAnimeSeasonIdsFlowUseCase: GetAnimeSeasonIdsFlowUseCase by inject()
     val setEpisodeCollectionType: SetEpisodeCollectionTypeUseCase by inject()
 
@@ -125,6 +127,8 @@ open class SearchViewModel(
             selectedItemIndex = -1,
             searchHistoryPager = searchHistoryPager,
             searchState = searchState,
+            englishNames = subjectEnglishNameStore.names,
+            requestEnglishNames = subjectEnglishNameStore::request,
         ),
     )
     val searchPageState = _searchPageState.asStateFlow()

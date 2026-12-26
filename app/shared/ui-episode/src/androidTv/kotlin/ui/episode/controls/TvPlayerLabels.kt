@@ -10,10 +10,14 @@
 package me.him188.ani.tv.ui.episode.controls
 
 import androidx.compose.runtime.Composable
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
+import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_default_title
 import me.him188.ani.tv.ui.episode.TvEpisodeTitle
 import me.him188.ani.tv.ui.episode.TvStripEpisode
+import me.him188.ani.tv.ui.episode.displayTitle
+import me.him188.ani.tv.ui.episode.episodeDisplayName
 import org.jetbrains.compose.resources.stringResource
 
 /** 倍速展示: 1.0 -> "1x", 1.25 -> "1.25x". */
@@ -30,7 +34,19 @@ internal val TvStripEpisode.sortLabel: String
     @Composable get() = stringResource(Lang.subject_episode_default_title, sort)
 
 internal val TvEpisodeTitle.episodeLine: String
-    @Composable get() = listOf(
-        if (episodeSort.isBlank()) "" else stringResource(Lang.subject_episode_default_title, episodeSort),
-        episodeName,
-    ).filter { it.isNotBlank() }.joinToString(" · ")
+    @Composable get() {
+        val name = episodeDisplayName(
+            useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle,
+            language = LocalContentLanguage.current,
+        )
+        return listOf(
+            if (episodeSort.isBlank()) "" else stringResource(Lang.subject_episode_default_title, episodeSort),
+            name,
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+internal val TvStripEpisode.displayTitleLabel: String
+    @Composable get() = displayTitle(
+        useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle,
+        language = LocalContentLanguage.current,
+    )

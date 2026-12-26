@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.carousel.CarouselState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,14 +57,18 @@ import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItemsWithLifecycle
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.recommend.RecommendedItemInfo
 import me.him188.ani.app.data.models.recommend.RecommendedSubjectInfo
 import me.him188.ani.app.data.models.recommend.TestRecommendedItemInfos
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.FollowedSubjectInfo
 import me.him188.ani.app.data.models.subject.TestFollowedSubjectInfos
 import me.him188.ani.app.data.models.subject.subjectInfo
@@ -82,6 +87,7 @@ import me.him188.ani.app.ui.exploration.recommend.recommendationItems
 import me.him188.ani.app.ui.exploration.trends.TestTrendingSubjectInfos
 import me.him188.ani.app.ui.exploration.trends.TrendingSubjectsCarousel
 import me.him188.ani.app.ui.foundation.HorizontalScrollControlState
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.animation.LocalAniMotionScheme
@@ -131,6 +137,10 @@ class ExplorationPageState(
     val recommendationPager: Flow<PagingData<RecommendedItemInfo>>,
     val horizontalScrollTipFlow: Flow<Boolean>,
     private val onSetDisableHorizontalScrollTip: () -> Unit,
+    /** 英文界面下按 subjectId 补全的英文显示名. 由 [requestEnglishNames] 填充. */
+    val englishNames: StateFlow<Map<Int, String>> = MutableStateFlow(emptyMap()),
+    /** 请求补全这些条目的英文显示名. 界面只在英文界面下调用. */
+    val requestEnglishNames: (Collection<Int>) -> Unit = {},
 ) {
     val trendingSubjectsCarouselState = CarouselState(
         itemCount = {
@@ -230,6 +240,26 @@ fun ExplorationScreen(
 
         val recommendationPager = state.recommendationPager.collectAsLazyPagingItemsWithLifecycle()
         val recommendationPagerLoadError by recommendationPager.rememberLoadErrorState()
+        val language = LocalContentLanguage.current
+        val showEnglishNames = language == ContentLanguage.ENGLISH
+        val englishNames by state.englishNames.collectAsStateWithLifecycle()
+        // 趋势与推荐接口只下发中文名与原名. 英文界面下按 subjectId 补全英文显示名, 中文界面不发起请求.
+        LaunchedEffect(showEnglishNames, state.trendingSubjectInfoPager.itemCount) {
+            if (showEnglishNames) {
+                state.requestEnglishNames(
+                    state.trendingSubjectInfoPager.itemSnapshotList.items.mapNotNull { it?.bangumiId },
+                )
+            }
+        }
+        LaunchedEffect(showEnglishNames, recommendationPager.itemCount) {
+            if (showEnglishNames) {
+                state.requestEnglishNames(
+                    recommendationPager.itemSnapshotList.items.mapNotNull {
+                        (it as? RecommendedSubjectInfo)?.bangumiId
+                    },
+                )
+            }
+        }
         val aniMotionScheme = LocalAniMotionScheme.current
         val layoutParams = RecommendationDefaults.layoutParameters()
         LazyVerticalGrid(
@@ -301,6 +331,7 @@ fun ExplorationScreen(
                     ) {
                         TrendingSubjectsCarousel(
                             state.trendingSubjectInfoPager,
+                            localizedNames = if (showEnglishNames) englishNames else emptyMap(),
                             onClick = {
                                 Analytics.recordEvent(SubjectEnter) {
                                     put("source", "home_trending")
@@ -379,8 +410,9 @@ fun ExplorationScreen(
             }
 
             recommendationItems(
-                recommendationPager,
+                data = recommendationPager,
                 loadError = recommendationPagerLoadError,
+                localizedNames = if (showEnglishNames) englishNames else emptyMap(),
                 onClick = { info ->
                     when (info) {
                         is RecommendedSubjectInfo -> {
@@ -395,7 +427,7 @@ fun ExplorationScreen(
                         }
                     }
                 },
-                layoutParams,
+                layoutParams = layoutParams,
             )
         }
     }

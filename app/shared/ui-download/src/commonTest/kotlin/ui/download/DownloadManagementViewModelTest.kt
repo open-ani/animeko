@@ -72,6 +72,21 @@ class DownloadManagementViewModelTest {
     }
 
     @Test
+    fun `downloads keep the original subject name from cache metadata`() = withFixture {
+        storage.listFlow.value = listOf(
+            testDownloadCache(
+                1,
+                subjectId = 3,
+                subjectNameCN = "葬送的芙莉莲",
+                subjectNames = listOf("葬送的芙莉莲", "葬送のフリーレン", "Frieren: Beyond Journey's End"),
+            ),
+        )
+        val group = awaitState { it.groups.isNotEmpty() }.groups.single()
+        assertEquals("葬送的芙莉莲", group.subjectName)
+        assertEquals("葬送のフリーレン", group.entries.single().subjectNameOriginal)
+    }
+
+    @Test
     fun `groups with unfinished downloads come first and then newest creation time`() = withFixture {
         val downloading = testDownloadCache(5, subjectId = 2, creationTime = 50)
         storage.listFlow.value = listOf(

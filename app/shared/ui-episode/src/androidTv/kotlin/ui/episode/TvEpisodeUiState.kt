@@ -9,6 +9,8 @@
 
 package me.him188.ani.tv.ui.episode
 
+import me.him188.ani.app.data.models.episode.EpisodeInfo
+import me.him188.ani.app.data.models.subject.SubjectInfo
 import me.him188.ani.app.domain.episode.EpisodeCollections
 import me.him188.ani.app.domain.episode.SubjectRecommendation
 import me.him188.ani.app.domain.media.player.MediaCacheProgressInfo
@@ -31,6 +33,10 @@ data class TvEpisodeTitle(
     val subjectName: String = "",
     val episodeSort: String = "",
     val episodeName: String = "",
+    /** 条目原始信息; 提供时按界面语言选择 [subjectName]. */
+    val subjectInfo: SubjectInfo? = null,
+    /** 剧集原始信息; 提供时按界面语言选择 [episodeName]. */
+    val episodeInfo: EpisodeInfo? = null,
 )
 
 data class TvStripEpisode(
@@ -41,6 +47,8 @@ data class TvStripEpisode(
     val stillUrl: String? = null,
     val isKnownBroadcast: Boolean = false,
     val type: EpisodeType? = EpisodeType.MainStory,
+    /** 剧集原始信息; 提供时按界面语言选择 [title]. */
+    val episodeInfo: EpisodeInfo? = null,
 )
 
 data class TvPlayerPanelState(

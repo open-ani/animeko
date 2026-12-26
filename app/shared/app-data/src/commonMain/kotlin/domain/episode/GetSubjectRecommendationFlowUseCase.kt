@@ -10,6 +10,7 @@
 package me.him188.ani.app.domain.episode
 
 import me.him188.ani.app.data.network.SubjectService
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.data.models.subject.preferredDisplayName as subjectPreferredDisplayName
 import me.him188.ani.app.domain.usecase.UseCase
 import me.him188.ani.utils.platform.Uuid
@@ -37,6 +38,14 @@ fun SubjectRecommendation.preferredDisplayName(useOriginalTitle: Boolean): Strin
     } else {
         nameCn.takeIf { !it.isNullOrBlank() } ?: name
     }
+
+/**
+ * 按内容语言选择的显示名. 推荐条目只有原名与简体中文名: 中文界面用中文名, 其他语言用原名.
+ */
+fun SubjectRecommendation.displayNameIn(language: ContentLanguage): String = when (language) {
+    ContentLanguage.CHINESE -> nameCn.takeIf { !it.isNullOrBlank() } ?: name
+    else -> name.ifBlank { nameCn.orEmpty() }
+}
 
 fun interface GetSubjectRecommendationUseCase : UseCase {
     suspend operator fun invoke(subjectId: Int): List<SubjectRecommendation>

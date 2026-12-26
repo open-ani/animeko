@@ -30,15 +30,14 @@ import me.him188.ani.app.data.models.recommend.RecommendedItemInfo
 import me.him188.ani.app.data.models.recommend.RecommendedSubjectInfo
 import me.him188.ani.app.data.models.recommend.TestRecommendedItemInfos
 import me.him188.ani.app.data.models.recommend.id
-import me.him188.ani.app.data.models.recommend.preferredDisplayName
 import me.him188.ani.app.data.models.recommend.type
 import me.him188.ani.app.domain.foundation.LoadError
-import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.animation.LocalAniMotionScheme
 import me.him188.ani.app.ui.foundation.layout.CarouselItemDefaults
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.minimumHairlineSize
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.search.LoadErrorCard
 import me.him188.ani.app.ui.search.createTestPager
 import me.him188.ani.app.ui.search.rememberLoadErrorState
@@ -52,6 +51,7 @@ fun LazyGridScope.recommendationItems(
     loadError: LoadError?,
     onClick: (RecommendedItemInfo) -> Unit,
     layoutParams: RecommendationLayoutParams,
+    localizedNames: Map<Int, String> = emptyMap(),
 ) {
     if (loadError != null) {
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -87,11 +87,16 @@ fun LazyGridScope.recommendationItems(
                     onClick = { item?.let { onClick(it) } },
                     modifier = animateItem,
                     shape = layoutParams.cardShape,
+                    localizedNames = localizedNames,
                 )
             }
         }
     }
 }
+
+/** 英文界面下推荐条目的标题: 已补全的英文名优先, 未补全时返回 null. */
+internal fun recommendedSubjectTitle(item: RecommendedSubjectInfo, localizedNames: Map<Int, String>): String? =
+    localizedNames[item.bangumiId]
 
 @Composable
 private fun RecommendedSubjectCard(
@@ -99,10 +104,11 @@ private fun RecommendedSubjectCard(
     onClick: () -> Unit,
     shape: Shape = CarouselItemDefaults.shape,
     modifier: Modifier = Modifier,
+    localizedNames: Map<Int, String> = emptyMap(),
 ) {
-    val useOriginalTitle = LocalSubjectAppearanceSettings.current.useOriginalTitle
+    val name = item?.let { recommendedSubjectTitle(it, localizedNames) ?: it.localizedDisplayName() }
     SubjectCoverCard(
-        name = item?.preferredDisplayName(useOriginalTitle),
+        name = name,
         image = item?.imageLarge,
         isPlaceholder = item == null,
         onClick = onClick,

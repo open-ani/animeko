@@ -52,10 +52,17 @@ import me.him188.ani.app.ui.search.rememberLoadErrorState
 import me.him188.ani.app.ui.search.rememberTestLazyPagingItems
 import me.him188.ani.utils.platform.annotations.TestOnly
 
+/**
+ * 英文界面下条目标题的显示名: 已补全的英文名优先, 否则回退接口下发的中文名.
+ */
+internal fun trendingSubjectTitle(item: TrendingSubjectInfo, localizedNames: Map<Int, String>): String =
+    localizedNames[item.bangumiId] ?: item.nameCn
+
 @Composable
 fun TrendingSubjectsCarousel(
     items: LazyPagingItems<TrendingSubjectInfo>,
     onClick: (TrendingSubjectInfo) -> Unit,
+    localizedNames: Map<Int, String> = emptyMap(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     itemSpacing: Dp = 8.dp,
     modifier: Modifier = Modifier,
@@ -70,7 +77,9 @@ fun TrendingSubjectsCarousel(
         val content: @Composable CarouselItemScope.(Int) -> Unit = { index ->
             val item = if (items.isLoadingFirstPageOrRefreshing) null else items[index]
             CarouselItem(
-                label = { CarouselItemDefaults.Text(item?.nameCn ?: "") },
+                label = {
+                    item?.let { CarouselItemDefaults.Text(trendingSubjectTitle(it, localizedNames)) }
+                },
                 Modifier.placeholder(item == null, shape = rememberMaskShape(CarouselItemDefaults.shape)),
             ) {
                 if (item != null) {
@@ -79,7 +88,7 @@ fun TrendingSubjectsCarousel(
                             item.imageLarge,
                             // 必须撑满 item. 只给高度时宽度取决于解码后的 bitmap, 窗口变宽后会留空白且空白处无法点击
                             modifier = Modifier.height(size.imageHeight).fillMaxWidth(),
-                            contentDescription = item.nameCn,
+                            contentDescription = trendingSubjectTitle(item, localizedNames),
                             contentScale = ContentScale.Crop,
                         )
                     }

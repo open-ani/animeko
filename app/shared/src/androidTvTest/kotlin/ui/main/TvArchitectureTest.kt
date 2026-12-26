@@ -61,6 +61,13 @@ class TvArchitectureTest {
         "me.him188.ani.app.ui.watchtogether.watchTogetherStatusText",
         // Shared resources and locale-dependent text mappings contain no phone layouts.
         "me.him188.ani.app.ui.lang.",
+        // 条目内容按界面语言选择显示名: 纯名称选择与偏好读取, 不含手机布局.
+        "me.him188.ani.app.ui.foundation.localizedDisplayName",
+        "me.him188.ani.app.ui.foundation.localizedName",
+        "me.him188.ani.app.ui.foundation.localizedTitle",
+        "me.him188.ani.app.ui.foundation.LocalContentLanguage",
+        "me.him188.ani.app.ui.foundation.rememberContentLanguage",
+        "me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings",
         "me.him188.ani.app.ui.rating.RateRequest",
         // Platform-neutral star glyphs and score descriptions, without the phone rating editor.
         "me.him188.ani.app.ui.rating.FiveRatingStars",

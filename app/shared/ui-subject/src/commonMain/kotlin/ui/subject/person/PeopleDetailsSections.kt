@@ -57,6 +57,7 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItemsWithLifecycle
 import me.him188.ani.app.data.models.person.InfoboxRowInfo
 import me.him188.ani.app.data.models.person.PersonSubjectSummary
+import me.him188.ani.app.data.models.subject.ContentLanguage
 import me.him188.ani.app.navigation.LocalNavigator
 import me.him188.ani.app.navigation.SubjectDetailPlaceholder
 import me.him188.ani.app.tools.formatDateTime
@@ -64,8 +65,10 @@ import me.him188.ani.app.ui.comment.CommentState
 import me.him188.ani.app.ui.comment.UIComment
 import me.him188.ani.app.ui.external.placeholder.placeholder
 import me.him188.ani.app.ui.foundation.ImageViewer
+import me.him188.ani.app.ui.foundation.LocalContentLanguage
 import me.him188.ani.app.ui.foundation.avatar.AvatarImage
 import me.him188.ani.app.ui.foundation.layout.rememberConnectedScrollState
+import me.him188.ani.app.ui.foundation.localizedDisplayName
 import me.him188.ani.app.ui.foundation.rememberImageViewerHandler
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.richtext.RichTextDefaults
@@ -170,6 +173,17 @@ internal fun characterRoleLabel(role: Int): String = stringResource(
 @Composable
 internal fun peopleMetaLine(kindLabel: String, collects: Int): String =
     stringResource(Lang.person_details_meta, kindLabel, remember(collects) { groupThousands(collects) })
+
+/**
+ * 人物/角色详情里显示在主名下方的次要名字: 中文界面显示原名, 其他语言显示中文名.
+ *
+ * 与主名相同时由 [PeopleHeaderRow] / [PeopleTitleBlock] 跳过, 避免重复显示.
+ */
+@Composable
+internal fun secondaryPersonName(name: String, nameCn: String): String = when (LocalContentLanguage.current) {
+    ContentLanguage.CHINESE -> name
+    else -> nameCn
+}
 
 /**
  * 头部行: 竖版立绘/照片 (固定 110x147, crop 顶部对齐) + 名字/原名/meta 行. 用于单栏与侧边预览.
@@ -331,7 +345,7 @@ internal fun PeopleSubjectCard(
             AvatarImage(subject.imageLarge, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         }
         Text(
-            subject.displayName,
+            subject.localizedDisplayName(),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
