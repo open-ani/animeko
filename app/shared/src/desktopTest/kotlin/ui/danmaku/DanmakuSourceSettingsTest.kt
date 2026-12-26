@@ -110,7 +110,7 @@ class DanmakuSourceSettingsTest {
         onNodeWithTag("danmaku-shift-increase").performClick()
         onNodeWithTag("danmaku-shift-confirm").performClick()
         runOnIdle {
-            assertEquals(3000L, sources.first { it.serviceId == dandan }.shiftMillis)
+            assertEquals(3500L, sources.first { it.serviceId == dandan }.shiftMillis)
             assertEquals(0L, sources.first { it.serviceId == ani }.shiftMillis)
         }
         onNodeWithTag("danmaku-source-${ani.value}").performClick()

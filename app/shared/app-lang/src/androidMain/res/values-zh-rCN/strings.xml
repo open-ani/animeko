@@ -1638,6 +1638,8 @@
     <string name="subject_episode_danmaku_time_shift_title">%1$s 弹幕时间校准</string>
     <string name="subject_episode_danmaku_time_shift_description">调整弹幕出现时间以匹配当前视频。正值表示弹幕延后，负值表示弹幕提前。</string>
     <string name="subject_episode_danmaku_time_shift_current_offset">当前偏移：%1$s</string>
+    <string name="subject_episode_danmaku_time_shift_input_label">偏移（秒）</string>
+    <string name="subject_episode_danmaku_time_shift_input_error">格式无效，最多支持三位小数。</string>
     <string name="subject_episode_danmaku_time_shift_reset">重置为 0</string>
     <string name="subject_episode_danmaku_time_shift_restore">恢复原值</string>
     <string name="subject_episode_danmaku_list_empty">暂无弹幕数据</string>

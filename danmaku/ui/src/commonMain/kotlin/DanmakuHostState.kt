@@ -724,15 +724,27 @@ class DanmakuHostState(
         fun key(info: DanmakuInfo) = "${info.serviceId.value}:${info.id}"
 
         var newestPresentPlayTime = Long.MIN_VALUE
+        val presentPlayTimes = HashMap<String, Long>()
+        fun recordPresent(info: DanmakuInfo) {
+            newestPresentPlayTime = maxOf(newestPresentPlayTime, info.playTimeMillis)
+            presentPlayTimes[key(info)] = info.playTimeMillis
+        }
         forEachFloatingDanmaku {
-            newestPresentPlayTime = maxOf(newestPresentPlayTime, it.danmaku.presentation.danmaku.playTimeMillis)
+            recordPresent(it.danmaku.presentation.danmaku)
         }
         forEachFixedDanmaku {
-            newestPresentPlayTime = maxOf(newestPresentPlayTime, it.danmaku.presentation.danmaku.playTimeMillis)
+            recordPresent(it.danmaku.presentation.danmaku)
         }
 
+        // 同一弹幕的发送时间变了 (例如校准偏移), 不能复用旧位置, 需要按新时间重新放置。
+        val playTimeChanged = list.any { presentation ->
+            val info = presentation.danmaku
+            val presentTime = presentPlayTimes[key(info)]
+            presentTime != null && presentTime != info.playTimeMillis
+        }
         val isContinuous = list.isNotEmpty() &&
                 newestPresentPlayTime != Long.MIN_VALUE &&
+                !playTimeChanged &&
                 (currentPlayMillis - newestPresentPlayTime).absoluteValue <= REPOPULATE_CONTINUOUS_THRESHOLD_MILLIS
 
         if (!isContinuous) {

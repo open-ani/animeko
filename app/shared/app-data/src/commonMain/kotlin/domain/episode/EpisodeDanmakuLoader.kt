@@ -9,13 +9,10 @@
 
 package me.him188.ani.app.domain.episode
 
-import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -26,7 +23,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
-import kotlinx.coroutines.flow.update
 import me.him188.ani.app.data.repository.danmaku.SearchDanmakuRequest
 import me.him188.ani.app.domain.danmaku.DanmakuFetcher
 import me.him188.ani.app.domain.danmaku.DanmakuLoaderImpl
@@ -112,13 +108,13 @@ class EpisodeDanmakuLoader(
         sharingStarted = sharingStarted,
     )
 
-    private val config = MutableStateFlow(persistentMapOf<DanmakuServiceId, DanmakuOriginConfig>())
-    val configFlow = config.asStateFlow()
+    private val configStore = DanmakuOriginConfigStore()
+    val configFlow = configStore.configFlow
 
     private val danmakuTextConverter = DanmakuTextConverter()
 
     private val danmakuSessionFlow: Flow<DanmakuSession> =
-        combine(config, danmakuTextConversion) { configMap, conversion -> configMap to conversion }
+        combine(configStore.effectiveConfigFlow, danmakuTextConversion) { configMap, conversion -> configMap to conversion }
             .mapLatest { (configMap, conversion) ->
                 createDanmakuCollection(danmakuLoader.fetchResultFlow, configMap, conversion).at(
                     progress = player.currentPositionMillis.map { it.milliseconds },
@@ -155,25 +151,17 @@ class EpisodeDanmakuLoader(
     }
 
     fun setEnabled(serviceId: DanmakuServiceId, enabled: Boolean) {
-        config.update { conf ->
-            conf.put(
-                serviceId,
-                conf.getConfigOrDefault(serviceId).copy(enabled = enabled),
-            )
-        }
+        configStore.setEnabled(serviceId, enabled)
     }
 
     fun setShiftMillis(serviceId: DanmakuServiceId, shiftMillis: Long) {
-        config.update { conf ->
-            conf.put(
-                serviceId,
-                conf.getConfigOrDefault(serviceId).copy(shiftMillis = shiftMillis),
-            )
-        }
+        configStore.setShiftMillis(serviceId, shiftMillis)
     }
 
-    private fun Map<DanmakuServiceId, DanmakuOriginConfig>.getConfigOrDefault(providerId: DanmakuServiceId) =
-        this[providerId] ?: DanmakuOriginConfig.Default
+    /** 设置或清除仅当前播放会话可见的预览偏移，不写入已保存配置。 */
+    fun previewShiftMillis(serviceId: DanmakuServiceId, shiftMillis: Long?) {
+        configStore.previewShiftMillis(serviceId, shiftMillis)
+    }
 
     private fun createDanmakuCollection(
         danmakuListFlow: Flow<List<DanmakuFetchResult>?>,
@@ -196,7 +184,10 @@ class EpisodeDanmakuLoader(
                             val newText = sanitizeDanmakuText(danmaku.text) ?: return@mapNotNull null
                             danmaku.copy(
                                 content = danmaku.content.copy(
-                                    playTimeMillis = danmaku.playTimeMillis + config.shiftMillis,
+                                    playTimeMillis = shiftDanmakuPlayTimeMillis(
+                                        danmaku.playTimeMillis,
+                                        config.shiftMillis,
+                                    ),
                                     text = newText,
                                 ),
                             )
@@ -255,7 +246,10 @@ class EpisodeDanmakuLoader(
                     danmaku.copy(
                         serviceId = result.matchInfo.serviceId,
                         content = danmaku.content.copy(
-                            playTimeMillis = danmaku.playTimeMillis + configResult.config.shiftMillis,
+                            playTimeMillis = shiftDanmakuPlayTimeMillis(
+                                danmaku.playTimeMillis,
+                                configResult.config.shiftMillis,
+                            ),
                             text = newText,
                         ),
                     )

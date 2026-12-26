@@ -71,6 +71,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewLightDark
@@ -695,6 +696,8 @@ private fun EpisodeScreenSidebar(
                             onSetDanmakuTextConversion = vm::setDanmakuTextConversionOverride,
                             onSetDanmakuTextConversionGlobal = vm::setDanmakuTextConversionGlobal,
                             onResetDanmakuTextConversionOverrides = vm::resetDanmakuTextConversionOverrides,
+                            onPreviewDanmakuSourceShift = vm::previewDanmakuSourceShiftMillis,
+                            onDanmakuShiftPreviewActiveChange = vm::updateDanmakuShiftPreviewActive,
                             onClickLogin = { navigator.navigateBangumiAuthorize() },
                             onClickTag = { navigator.navigateSubjectSearch(it.name) },
                             onManualMatchDanmaku = vm::startMatchingDanmakuForService,
@@ -856,6 +859,8 @@ private fun EpisodeScreenPhoneDetails(
                     onSetDanmakuTextConversion = vm::setDanmakuTextConversionOverride,
                     onSetDanmakuTextConversionGlobal = vm::setDanmakuTextConversionGlobal,
                     onResetDanmakuTextConversionOverrides = vm::resetDanmakuTextConversionOverrides,
+                    onPreviewDanmakuSourceShift = vm::previewDanmakuSourceShiftMillis,
+                    onDanmakuShiftPreviewActiveChange = vm::updateDanmakuShiftPreviewActive,
                     onClickLogin = { navigator.navigateBangumiAuthorize() },
                     onClickTag = { navigator.navigateSubjectSearch(it.name) },
                     onManualMatchDanmaku = vm::startMatchingDanmakuForService,
@@ -1176,6 +1181,7 @@ private fun EpisodeVideo(
             }
         },
         danmakuEnabled = page.danmakuEnabled,
+        controlsAlpha = if (vm.danmakuShiftPreviewActive) 0f else 1f,
         onToggleDanmaku = { vm.setDanmakuEnabled(!page.danmakuEnabled) },
         videoLoadingStateFlow = vm.videoStatisticsFlow.map { it.videoLoadingState },
         fullscreenState = fullscreenState,
@@ -1271,7 +1277,9 @@ private fun EpisodeVideo(
         },
         sideSheets = { sheetsController ->
             // rhsSheet 槽就是侧边栏可用的区域. 够高时三种模式都在侧边栏; 手机横屏装不下手动查找与 BT 的列表, 改开容器 (见 needsContainer).
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                Modifier.fillMaxSize().graphicsLayer { alpha = if (vm.danmakuShiftPreviewActive) 0f else 1f },
+            ) {
                 val sheetHeight = maxHeight
                 EpisodeVideoDefaults.SideSheets(
                     sheetsController,
@@ -1283,6 +1291,7 @@ private fun EpisodeVideo(
                             expanded = expanded,
                             state = vm.danmakuRegexFilterState,
                             danmakuServiceIds = sourceState.sourceItems.map { it.serviceId },
+                            previewingShift = vm.danmakuShiftPreviewActive,
                             sources = {
                                 DanmakuSourceSettings(
                                     sourceItems = sourceState.sourceItems,
@@ -1295,6 +1304,8 @@ private fun EpisodeVideo(
                                     onSetTextConversionGlobal = vm::setDanmakuTextConversionGlobal,
                                     onSetTextConversion = vm::setDanmakuTextConversionOverride,
                                     onResetTextConversionOverrides = vm::resetDanmakuTextConversionOverrides,
+                                    onPreviewDanmakuSourceShift = vm::previewDanmakuSourceShiftMillis,
+                                    onDanmakuShiftPreviewActiveChange = vm::updateDanmakuShiftPreviewActive,
                                 )
                             },
                             onDismissRequest = { goBack() },

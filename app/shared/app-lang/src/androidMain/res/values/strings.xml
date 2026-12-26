@@ -1598,6 +1598,8 @@
     <string name="subject_episode_danmaku_time_shift_title">%1$s danmaku timing adjustment</string>
     <string name="subject_episode_danmaku_time_shift_description">Adjust danmaku timing to match the current video. Positive values delay danmaku, negative values advance it.</string>
     <string name="subject_episode_danmaku_time_shift_current_offset">Current offset: %1$s</string>
+    <string name="subject_episode_danmaku_time_shift_input_label">Offset (seconds)</string>
+    <string name="subject_episode_danmaku_time_shift_input_error">Invalid value. Use up to 3 decimal places.</string>
     <string name="subject_episode_danmaku_time_shift_reset">Reset to 0</string>
     <string name="subject_episode_danmaku_time_shift_restore">Restore original</string>
     <string name="subject_episode_danmaku_list_empty">No danmaku data</string>
