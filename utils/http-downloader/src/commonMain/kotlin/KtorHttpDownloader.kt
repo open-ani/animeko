@@ -9,6 +9,9 @@
 
 package me.him188.ani.utils.httpdownloader
 
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.HttpResponse
@@ -885,7 +888,9 @@ open class KtorHttpDownloader(
         }
         logger.info { "Downloading segment index=${segmentInfo.index}, range=(${segmentInfo.rangeStart}-${segmentInfo.rangeEnd})" }
 
-        return httpGet(segmentInfo.url, finalOptions) { statement ->
+        // 服务器不支持 range 请求时分片是整个视频文件, 慢速网络下 5MB 的分片也可能下载很久:
+        // 总耗时超限会丢掉已收到的数据从头重试, 而每次重试都同样超限.
+        return httpGet(segmentInfo.url, finalOptions, unlimitedDuration = true) { statement ->
             // 必须使用流式的 execute { }: 无参数的 execute() 会把整个 response body 读进一个
             // ByteArray. 当服务器不支持 range 请求时 segment 没有大小上限, 一个几百 MB 的视频
             // 会直接撑爆堆内存.
@@ -1232,10 +1237,21 @@ open class KtorHttpDownloader(
         segmentFailures.update { remove(downloadId) }
     }
 
-    protected suspend inline fun <R> httpGet(url: String, options: DownloadOptions, block: (HttpStatement) -> R): R {
+    /**
+     * @param unlimitedDuration 请求不受 [HttpTimeout] 的总耗时限制. 连接与读取超时仍然生效, 不再有数据到达的请求照常失败.
+     */
+    protected suspend inline fun <R> httpGet(
+        url: String,
+        options: DownloadOptions,
+        unlimitedDuration: Boolean = false,
+        block: (HttpStatement) -> R,
+    ): R {
         return client.use {
             prepareGet(url) {
                 options.headers.forEach { (k, v) -> header(k, v) }
+                if (unlimitedDuration) {
+                    timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
+                }
             }.let { statement -> block(statement) }
         }
     }
