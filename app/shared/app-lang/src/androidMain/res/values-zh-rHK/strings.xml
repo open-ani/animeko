@@ -1065,6 +1065,7 @@
     <string name="cache_details_peers_none">沒有已連接的節點，找到節點前無法下載</string>
     <string name="cache_details_segments">已下載 %1$d / %2$d 個片段</string>
     <string name="cache_details_error">錯誤</string>
+    <string name="cache_details_error_unplayable">下載到的檔案無法播放</string>
     <string name="cache_details_external_subtitle">外掛字幕 %1$d</string>
     <string name="settings_account_not_logged_in">未登入</string>
     <string name="settings_account_edit_profile">編輯個人資料</string>

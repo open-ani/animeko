@@ -1327,10 +1327,10 @@ open class KtorHttpDownloader(
 
 private class M3u8Exception(val errorCode: DownloadErrorCode) : Exception()
 
-private class UnplayableOutputException(reason: String) : Exception("The downloaded file cannot be played: $reason")
+private class UnplayableOutputException(val reason: String) : Exception("The downloaded file cannot be played: $reason")
 
 private fun downloadErrorOf(e: Throwable, technicalMessage: String?): DownloadError = when (e) {
-    is UnplayableOutputException -> DownloadError(DownloadErrorCode.UNPLAYABLE_OUTPUT, e.message)
+    is UnplayableOutputException -> DownloadError(DownloadErrorCode.UNPLAYABLE_OUTPUT, e.reason)
     is M3u8Exception -> DownloadError(e.errorCode, technicalMessage)
     else -> DownloadError(DownloadErrorCode.UNEXPECTED_ERROR, technicalMessage)
 }

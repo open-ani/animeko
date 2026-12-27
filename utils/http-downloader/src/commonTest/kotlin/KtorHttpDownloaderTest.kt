@@ -1355,7 +1355,7 @@ class KtorHttpDownloaderTest {
         val state = assertNotNull(downloader.getState(downloadId))
         assertEquals(DownloadStatus.FAILED, state.status)
         assertEquals(DownloadErrorCode.UNPLAYABLE_OUTPUT, state.error?.code)
-        assertEquals("The downloaded file cannot be played: moov atom not found", state.error?.technicalMessage)
+        assertEquals("moov atom not found", state.error?.technicalMessage)
         assertEquals(listOf("unplayable.mp4"), verifiedFiles.map { it.name })
         assertFalse(fileSystem.exists(Path("$tempDir/unplayable.mp4")), "The unplayable file should be deleted.")
         assertFalse(fileSystem.exists(Path("$tempDir/segments_unplayable")), "The segments should be deleted.")
