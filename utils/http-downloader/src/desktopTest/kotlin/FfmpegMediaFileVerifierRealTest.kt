@@ -86,9 +86,10 @@ class FfmpegMediaFileVerifierRealTest {
     }
 
     @Test
-    fun `file in a directory with non-ASCII name is accepted`() {
+    fun `file in a directory with non-ASCII name is read to the end`() {
+        // 路径没能原样传给 FFmpeg 时它打不开文件, 文件照样被接受: 这里要的是真的读过.
         File(dir, "缓存 目录").mkdirs()
-        assertAccepted("缓存 目录/视频.mp4", fastStartMp4)
+        assertEquals(FfmpegReadResult.Readable, readThrough("缓存 目录/视频.mp4", fastStartMp4))
     }
 
     // ---- 损坏的 MP4 ----
