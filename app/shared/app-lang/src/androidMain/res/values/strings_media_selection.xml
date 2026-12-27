@@ -20,6 +20,8 @@
     <string name="settings_media_resolution_description">Unselected resolutions will still be displayed, but won\'t be automatically selected</string>
     <string name="settings_media_alliance">Subtitle Group</string>
     <string name="settings_media_alliance_description">Supports regular expressions, separated by commas. Higher priority is given to expressions listed first\n\nExample: 桜都, 喵萌, 北宇治\nWill prioritize 桜都 subtitle group resources, then 喵萌, and so on</string>
+    <string name="settings_media_excluded_alliance">Excluded Subtitle Groups</string>
+    <string name="settings_media_excluded_alliance_description">Resources from these subtitle groups are not selected automatically and are listed under excluded resources, where you can still pick them manually. Cached resources are not affected.\n\nSupports case-insensitive regular expressions, separated by commas.\nExample: 某字幕组, Raws</string>
     <string name="settings_media_advanced_settings">Advanced Settings</string>
     <string name="settings_media_advanced_settings_description">Fine-tune the data source auto-selection algorithm. Generally, you don\'t need to modify these settings</string>
     <string name="settings_media_source_web">Online (Recommended)</string>

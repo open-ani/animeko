@@ -1291,6 +1291,7 @@
     <string name="media_selector_item_unsupported_playback">Unsupported playback</string>
     <string name="media_selector_item_season_mismatch">Season mismatch</string>
     <string name="media_selector_item_subject_title_mismatch">Title mismatch</string>
+    <string name="media_selector_item_excluded_alliance">Subtitle group excluded</string>
     <string name="media_selector_item_episode_mismatch">Episode mismatch</string>
     <string name="media_selector_web_waiting_captcha">Waiting for captcha handling</string>
     <string name="media_selector_web_rate_limited">Rate limited · auto retry in %1$d s</string>

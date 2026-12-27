@@ -20,6 +20,8 @@
     <string name="settings_media_resolution_description">未选择的分辨率也会显示，但不会自动选择</string>
     <string name="settings_media_alliance">字幕组</string>
     <string name="settings_media_alliance_description">支持使用正则表达式，使用逗号分隔。越靠前的表达式的优先级越高\n\n示例: 桜都, 喵萌, 北宇治\n将优先采用桜都字幕组资源，否则采用喵萌，以此类推</string>
+    <string name="settings_media_excluded_alliance">排除的字幕组</string>
+    <string name="settings_media_excluded_alliance_description">这些字幕组的资源不会被自动选择，在选源列表中归入已排除的资源，仍可手动选择。已缓存的资源不受影响。\n\n支持正则表达式（不区分大小写），使用逗号分隔。\n示例: 某字幕组, Raws</string>
     <string name="settings_media_advanced_settings">高级设置</string>
     <string name="settings_media_advanced_settings_description">精调数据源自动选择算法。一般不需要修改这些设置</string>
     <string name="settings_media_source_web">在线 (推荐)</string>

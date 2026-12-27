@@ -17,6 +17,7 @@ import me.him188.ani.app.data.models.preference.HlsAdFilteringMode
 import me.him188.ani.app.data.models.preference.NsfwMode
 import me.him188.ani.app.data.models.preference.VideoEnhancementDefaultMode
 import me.him188.ani.app.data.models.preference.VideoResolverSettings
+import me.him188.ani.app.domain.media.selector.filter.ExcludedAllianceMatcher
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.SupportedLocales
@@ -44,6 +45,8 @@ import me.him188.ani.app.ui.lang.settings_media_cache_ttl_30min
 import me.him188.ani.app.ui.lang.settings_media_cache_ttl_5min
 import me.him188.ani.app.ui.lang.settings_media_cache_ttl_6h
 import me.him188.ani.app.ui.lang.settings_media_cache_ttl_none
+import me.him188.ani.app.ui.lang.settings_media_excluded_alliance
+import me.him188.ani.app.ui.lang.settings_media_excluded_alliance_description
 import me.him188.ani.app.ui.lang.settings_media_fast_select_web
 import me.him188.ani.app.ui.lang.settings_media_fast_select_web_description
 import me.him188.ani.app.ui.lang.settings_media_hide_no_subtitle
@@ -363,6 +366,18 @@ internal fun TvSettingsItems.watching(openAdvanced: () -> Unit) {
         ) { text ->
             val patterns = text.split(',', '，').map(String::trim).filter(String::isNotEmpty).takeIf { it.isNotEmpty() }
             onIntent(TvSettingsIntent.Preference { copy(alliancePatterns = patterns) })
+        })
+    }
+    val excludedAllianceTitle = stringResource(Lang.settings_media_excluded_alliance)
+    val excludedAllianceDescription = stringResource(Lang.settings_media_excluded_alliance_description)
+    val excludedAlliances = preference.excludedAlliancePatterns?.joinToString().orEmpty()
+    action("excluded-alliance", excludedAllianceTitle, excludedAlliances.ifEmpty { none }) {
+        open(TvSettingsDialog.Input(
+            "excluded-alliance", excludedAllianceTitle, excludedAlliances, excludedAllianceDescription,
+            validate = { text -> text.split(',', '，').all { it.isBlank() || ExcludedAllianceMatcher.isValidPattern(it.trim()) } },
+        ) { text ->
+            val patterns = text.split(',', '，').map(String::trim).filter(String::isNotEmpty).takeIf { it.isNotEmpty() }
+            onIntent(TvSettingsIntent.Preference { copy(excludedAlliancePatterns = patterns) })
         })
     }
     action(

@@ -74,6 +74,7 @@ import me.him188.ani.app.ui.lang.media_selector_bt_empty
 import me.him188.ani.app.ui.lang.media_selector_bt_reason_below_preference
 import me.him188.ani.app.ui.lang.media_selector_bt_reason_episode_mismatch
 import me.him188.ani.app.ui.lang.media_selector_bt_show_excluded
+import me.him188.ani.app.ui.lang.media_selector_item_excluded_alliance
 import me.him188.ani.app.ui.lang.media_selector_item_no_subtitle
 import me.him188.ani.app.ui.lang.media_selector_item_season_mismatch
 import me.him188.ani.app.ui.lang.media_selector_item_single_episode_resource
@@ -120,6 +121,7 @@ internal class BtLabelStrings(
     val cached: String,
     val collection: String,
     val noSubtitle: String,
+    val excludedAlliance: String,
     val episodeMismatch: String,
     val belowPreference: String,
     val singleEpisode: String,
@@ -133,6 +135,7 @@ internal class BtLabelStrings(
         is BtRowExclusion.Reason -> when (exclusion.reason) {
             is MediaExclusionReason.EpisodeMismatch -> episodeMismatch
             MediaExclusionReason.MediaWithoutSubtitle -> noSubtitle
+            MediaExclusionReason.ExcludedAlliance -> excludedAlliance
             is MediaExclusionReason.SingleEpisodeForCompleteSubject -> singleEpisode
             MediaExclusionReason.UnsupportedByPlatformPlayer -> unsupportedPlayback
             MediaExclusionReason.FromSequelSeason, MediaExclusionReason.FromSeriesSeason -> seasonMismatch
@@ -173,6 +176,7 @@ internal fun rememberBtLabelStrings(): BtLabelStrings {
         cached = stringResource(Lang.subject_episode_cached),
         collection = stringResource(Lang.media_selector_bt_collection),
         noSubtitle = stringResource(Lang.media_selector_item_no_subtitle),
+        excludedAlliance = stringResource(Lang.media_selector_item_excluded_alliance),
         episodeMismatch = stringResource(Lang.media_selector_bt_reason_episode_mismatch),
         belowPreference = stringResource(Lang.media_selector_bt_reason_below_preference),
         singleEpisode = stringResource(Lang.media_selector_item_single_episode_resource),

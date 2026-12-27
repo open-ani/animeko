@@ -37,6 +37,14 @@ constructor(
      * 若精确匹配失败, 则使用正则表达式匹配, 将会选择首个匹配
      */
     val alliancePatterns: List<String>? = null,
+    /**
+     * 排除的字幕组. 每项是一个正则表达式 (不区分大小写), 字幕组名称包含任一匹配即排除;
+     * 空白项忽略, 不是合法正则的项按字面匹配.
+     *
+     * 被排除的资源不参与自动选择, 在选源列表中归入已排除的资源 ([me.him188.ani.app.domain.media.selector.MediaExclusionReason.ExcludedAlliance]),
+     * 仍可手动选择. 本地缓存不受影响. 过滤只读取默认偏好.
+     */
+    val excludedAlliancePatterns: List<String>? = null,
 
     val resolution: String? = null,
     val fallbackResolutions: List<String>? = listOf(
@@ -115,6 +123,7 @@ constructor(
         return MediaPreference(
             alliance = other.alliance ?: alliance,
             alliancePatterns = other.alliancePatterns ?: alliancePatterns,
+            excludedAlliancePatterns = other.excludedAlliancePatterns ?: excludedAlliancePatterns,
             resolution = other.resolution ?: resolution,
             subtitleLanguageId = other.subtitleLanguageId ?: subtitleLanguageId,
             fallbackSubtitleLanguageIds = other.fallbackSubtitleLanguageIds ?: fallbackSubtitleLanguageIds,
