@@ -1062,6 +1062,7 @@
     <string name="cache_details_peers_none">No peers connected. The download cannot progress until peers are found.</string>
     <string name="cache_details_segments">%1$d / %2$d segments downloaded</string>
     <string name="cache_details_error">Error</string>
+    <string name="cache_details_error_unplayable">The downloaded file cannot be played</string>
     <string name="cache_details_external_subtitle">External Subtitle %1$d</string>
     <string name="settings_account_not_logged_in">Not Signed In</string>
     <string name="settings_account_edit_profile">Edit Profile</string>

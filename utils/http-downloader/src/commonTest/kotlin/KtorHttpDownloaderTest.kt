@@ -86,6 +86,14 @@ class KtorHttpDownloaderTest {
     private var forceFfmpegFailure = false
     private var partFileBytesWhenBodySent = -1L
 
+    // Files handed to the fake verifier, and the reason it rejects them with. `null` accepts.
+    private val verifiedFiles = mutableListOf<Path>()
+    private var unplayableReason: String? = null
+    private val fakeVerifier = MediaFileVerifier { file ->
+        verifiedFiles += file
+        unplayableReason?.let { MediaFileVerdict.Unplayable(it) } ?: MediaFileVerdict.Accepted
+    }
+
     // We use this to track how many times a given URL has been requested.
     // This allows us to simulate "fails first time, succeeds second time", etc.
     private val attempts = mutableMapOf<String, Int>().withDefault { 0 }
@@ -418,6 +426,7 @@ class KtorHttpDownloaderTest {
             baseSaveDir = Path(tempDir),
             parentScope = CoroutineScope(SupervisorJob() + testDispatcher),
             ioDispatcher = testDispatcher,
+            mediaFileVerifier = fakeVerifier,
         ) {
             override suspend fun executeFfmpeg(args: List<String>): FFmpegResult {
                 lastFfmpegArgs = args
@@ -864,6 +873,7 @@ class KtorHttpDownloaderTest {
             baseSaveDir = Path(tempDir),
             parentScope = CoroutineScope(SupervisorJob() + testDispatcher),
             ioDispatcher = testDispatcher,
+            mediaFileVerifier = fakeVerifier,
         ) {
             override suspend fun executeFfmpeg(args: List<String>): FFmpegResult = FFmpegResult(exitCode = 0)
 
@@ -1321,6 +1331,66 @@ class KtorHttpDownloaderTest {
 
         assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
         assertEquals(1024, fileSystem.metadata(Path("$tempDir/encoded-segment.mp4")).size)
+    }
+
+    // ----------------------------------------------------
+    // Output verification
+    // ----------------------------------------------------
+
+    @Test
+    fun `download - merged file is verified before the download completes`() = testScope.runTest {
+        val downloadId = DownloadId("verified")
+        downloader.downloadWithId(url = "https://example.com/sample.mkv", downloadId = downloadId)
+        downloader.joinDownload(downloadId)
+
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        assertEquals(listOf("verified.mkv"), verifiedFiles.map { it.name })
+    }
+
+    @Test
+    fun `download - unplayable output ends in FAILED state and is deleted`() = testScope.runTest {
+        unplayableReason = "moov atom not found"
+        val downloadId = DownloadId("unplayable")
+        downloader.downloadWithId(url = "https://example.com/sample.mp4", downloadId = downloadId)
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(DownloadErrorCode.UNPLAYABLE_OUTPUT, state.error?.code)
+        assertEquals("moov atom not found", state.error?.technicalMessage)
+        assertEquals(listOf("unplayable.mp4"), verifiedFiles.map { it.name })
+        assertFalse(fileSystem.exists(Path("$tempDir/unplayable.mp4")), "The unplayable file should be deleted.")
+        assertFalse(fileSystem.exists(Path("$tempDir/segments_unplayable")), "The segments should be deleted.")
+    }
+
+    @Test
+    fun `resume - unplayable download is not downloaded again`() = testScope.runTest {
+        unplayableReason = "moov atom not found"
+        val downloadId = DownloadId("unplayable-resume")
+        downloader.downloadWithId(url = "https://example.com/sample.mp4", downloadId = downloadId)
+        downloader.joinDownload(downloadId)
+        val requests = attempts.getValue("https://example.com/sample.mp4")
+
+        // The same file would pass now, but it must not be fetched again on its own.
+        unplayableReason = null
+        assertFalse(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(DownloadErrorCode.UNPLAYABLE_OUTPUT, state.error?.code)
+        assertEquals(requests, attempts.getValue("https://example.com/sample.mp4"))
+    }
+
+    @Test
+    fun `download - HLS output is not verified`() = testScope.runTest {
+        unplayableReason = "would be rejected"
+        val downloadId = DownloadId("hls-unverified")
+        downloader.downloadWithId(url = "https://example.com/master.m3u8", downloadId = downloadId)
+        downloader.joinDownload(downloadId)
+
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        assertEquals(emptyList(), verifiedFiles)
     }
 
     // ----------------------------------------------------

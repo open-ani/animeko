@@ -136,6 +136,14 @@ value class DownloadId(val value: String) {
 enum class DownloadErrorCode {
     NO_MEDIA_LIST,
     UNEXPECTED_ERROR,
+
+    /**
+     * 数据已经下载完, 但得到的文件无法播放, 文件已被删除.
+     *
+     * 这是终态, [HttpDownloader.resume] 不会重新下载: 同一个地址给出的仍是同样的内容,
+     * 而失败的任务在每次应用启动时都会被恢复.
+     */
+    UNPLAYABLE_OUTPUT,
 }
 
 @Serializable

@@ -1102,6 +1102,7 @@
     <string name="cache_details_peers_none">没有已连接的节点，找到节点前无法下载</string>
     <string name="cache_details_segments">已下载 %1$d / %2$d 个分片</string>
     <string name="cache_details_error">错误</string>
+    <string name="cache_details_error_unplayable">下载到的文件无法播放</string>
     <string name="cache_details_external_subtitle">外挂字幕 %1$d</string>
     <string name="settings_account_not_logged_in">未登录</string>
     <string name="settings_account_edit_profile">编辑个人资料</string>
