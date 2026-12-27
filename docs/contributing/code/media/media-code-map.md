@@ -68,6 +68,9 @@
   浏览方法的调用方是手动查找（`ManualBrowseState`）与浏览记忆回放（`ReplayBrowseMemoryUseCase`），
   见下文[选源界面](#选源界面)。
 - `SelectorMediaSource.matcher` 提供数据源专属的 `WebVideoMatcher`，供之后播放时提取 URL 使用。
+- 服务端下发的数据源名字（`MediaFetchRequest.sourceNames`）由 `domain/mediasource/SourceNameResolver.kt` 解释：
+  哪个页面是当前条目的、页面上哪一集是条目的哪一集。Selector 与 JSON API 两种数据源共用，
+  关键词链里对应 `SourceNameSearch`，见 [MediaSource](media-source.md#服务端下发的数据源名字)。
 
 ### JSON API 数据源查询/解析管线
 

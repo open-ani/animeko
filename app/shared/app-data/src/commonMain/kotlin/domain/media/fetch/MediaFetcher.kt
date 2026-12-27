@@ -153,6 +153,7 @@ fun MediaFetchRequest.Companion.create(
             subject.allNames,
             seriesInfo?.seriesSubjectNamesWithoutSelf.orEmpty(),
         ),
+        sourceNames = subject.sourceNames,
     )
 }
 
