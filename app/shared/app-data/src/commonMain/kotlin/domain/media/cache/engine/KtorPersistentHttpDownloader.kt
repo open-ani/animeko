@@ -23,11 +23,13 @@ import me.him188.ani.utils.httpdownloader.DownloadId
 import me.him188.ani.utils.httpdownloader.DownloadState
 import me.him188.ani.utils.httpdownloader.DownloadStatus
 import me.him188.ani.utils.httpdownloader.KtorHttpDownloader
+import me.him188.ani.utils.httpdownloader.discardTruncatedSegments
 import me.him188.ani.utils.httpdownloader.m3u.DefaultM3u8Parser
 import me.him188.ani.utils.httpdownloader.m3u.M3u8Parser
 import me.him188.ani.utils.ktor.ScopedHttpClient
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
+import me.him188.ani.utils.logging.warn
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 
@@ -69,22 +71,27 @@ class KtorPersistentHttpDownloader(
             val currentMap: MutableMap<DownloadId, DownloadEntry> = LinkedHashMap(savedList.size)
 
             savedList.forEach { st ->
-                currentMap[st.downloadId] = DownloadEntry(
-                    job = null,
-                    state = st.copy(
-                        status = when (val status = st.status) {
-                            // 恢复时必须将原本的下载中状态设置为 PAUSED, 否则无法 resume.
-                            DownloadStatus.INITIALIZING,
-                            DownloadStatus.DOWNLOADING,
-                            DownloadStatus.MERGING -> DownloadStatus.PAUSED
+                val restored = st.copy(
+                    status = when (val status = st.status) {
+                        // 恢复时必须将原本的下载中状态设置为 PAUSED, 否则无法 resume.
+                        DownloadStatus.INITIALIZING,
+                        DownloadStatus.DOWNLOADING,
+                        DownloadStatus.MERGING -> DownloadStatus.PAUSED
 
-                            DownloadStatus.PAUSED,
-                            DownloadStatus.COMPLETED,
-                            DownloadStatus.FAILED,
-                            DownloadStatus.CANCELED -> status
-                        },
-                    ),
+                        DownloadStatus.PAUSED,
+                        DownloadStatus.COMPLETED,
+                        DownloadStatus.FAILED,
+                        DownloadStatus.CANCELED -> status
+                    },
                 )
+                val verified = restored.discardTruncatedSegments()
+                if (verified !== restored) {
+                    logger.warn {
+                        "Download ${st.downloadId} (${st.status}) has truncated segments, " +
+                                "${verified.segments.count { !it.isDownloaded }}/${verified.segments.size} segments will be downloaded again"
+                    }
+                }
+                currentMap[st.downloadId] = DownloadEntry(job = null, state = verified)
             }
             _downloadStatesFlow.value = currentMap.toPersistentMap()
             logger.info { "Restored ${currentMap.size} downloads from DataStore" }

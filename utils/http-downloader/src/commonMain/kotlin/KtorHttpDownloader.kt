@@ -11,8 +11,11 @@ package me.him188.ani.utils.httpdownloader
 
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.HttpStatement
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.collections.immutable.mutate
@@ -44,6 +47,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlinx.io.buffered
 import kotlinx.io.files.FileSystem
 import kotlinx.io.files.Path
@@ -893,13 +897,70 @@ open class KtorHttpDownloader(
                     )
                 }
 
+                val expectedSize = expectedBodySize(segmentInfo, response)
                 val channel = response.bodyAsChannel()
                 val byteSize = copyChannelToFile(channel, segmentPath)
+                if (expectedSize != null && byteSize != expectedSize) {
+                    throw IncompleteSegmentException(
+                        "Segment index=${segmentInfo.index} is incomplete: " +
+                                "expected $expectedSize bytes, received $byteSize",
+                    )
+                }
                 byteSize.also {
                     logger.info { "Segment index=${segmentInfo.index} downloaded, size=$it" }
                 }
             }
         }
+    }
+
+    /**
+     * [response] 的响应体应有的字节数, 服务器没有给出时为 `null`. 响应与 [segment] 请求的范围不符时抛出 [IncompleteSegmentException].
+     *
+     * 读到 EOF 不代表响应体完整: 服务器提前结束 HTTP/2 流时, 读取端只会看到正常的 EOF.
+     * 分片是否完整只能靠这里得到的长度判断.
+     */
+    private fun expectedBodySize(segment: SegmentInfo, response: HttpResponse): Long? {
+        // 响应体经过内容编码时, Content-Length 是编码后的长度, 读到的可能是解码后的字节.
+        val declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            ?.takeIf { response.headers[HttpHeaders.ContentEncoding].isNullOrEmpty() }
+
+        val rangeStart = segment.rangeStart
+        val rangeEnd = segment.rangeEnd
+        if (rangeStart == null || rangeEnd == null) return declaredSize
+
+        val rangeSize = rangeEnd - rangeStart + 1
+        if (response.status == HttpStatusCode.PartialContent) {
+            val servedRange = response.headers[HttpHeaders.ContentRange]?.let { parseContentRange(it) }
+            if (servedRange != null && servedRange != rangeStart..rangeEnd) {
+                throw IncompleteSegmentException(
+                    "Segment index=${segment.index} requested bytes $rangeStart-$rangeEnd, " +
+                            "but the server sent ${servedRange.first}-${servedRange.last}",
+                )
+            }
+        } else if (rangeStart != 0L) {
+            // 服务器忽略了 Range, 响应体从文件开头算起.
+            throw IncompleteSegmentException(
+                "Segment index=${segment.index} requested bytes $rangeStart-$rangeEnd, " +
+                        "but the server responded ${response.status.value} instead of 206",
+            )
+        }
+        if (declaredSize != null && declaredSize != rangeSize) {
+            throw IncompleteSegmentException(
+                "Segment index=${segment.index} requested $rangeSize bytes, " +
+                        "but the server declared $declaredSize",
+            )
+        }
+        return rangeSize
+    }
+
+    /**
+     * 解析 `Content-Range: bytes 0-99/1234` 中的字节范围, 格式不符时为 `null`.
+     */
+    private fun parseContentRange(value: String): LongRange? {
+        val range = value.trim().removePrefix("bytes").trim().substringBefore('/')
+        val start = range.substringBefore('-').trim().toLongOrNull() ?: return null
+        val end = range.substringAfter('-', "").trim().toLongOrNull() ?: return null
+        return start..end
     }
 
     /**
@@ -1257,6 +1318,11 @@ open class KtorHttpDownloader(
 }
 
 private class M3u8Exception(val errorCode: DownloadErrorCode) : Exception()
+
+/**
+ * 分片的响应与请求的内容不符, 或响应体在传输完之前结束.
+ */
+private class IncompleteSegmentException(message: String) : IOException(message)
 
 private fun M3u8Playlist.MediaPlaylist.toSegments(resolveSegmentPath: (String) -> String): List<SegmentInfo> {
     return segments.mapIndexed { i, seg ->
