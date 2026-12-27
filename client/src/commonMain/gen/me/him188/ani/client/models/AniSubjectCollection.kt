@@ -23,6 +23,7 @@ import me.him188.ani.client.models.AniInfobox
 import me.him188.ani.client.models.AniSelfRatingInfo
 import me.him188.ani.client.models.AniSubjectAiringInfo
 import me.him188.ani.client.models.AniSubjectRelations
+import me.him188.ani.client.models.AniSubjectSourceNames
 import me.him188.ani.client.models.AniSubjectType
 import me.him188.ani.client.models.AniTag
 import me.him188.ani.client.models.AniTmdbSubjectArt
@@ -58,6 +59,7 @@ import kotlinx.serialization.encoding.*
  * @param collectionType
  * @param airingInfo
  * @param tmdbArt
+ * @param sourceNames
  * @param updatedAt 收藏更新的时间. 如果没有收藏, 则为 `null`.
  */
 @Serializable
@@ -120,6 +122,8 @@ data class AniSubjectCollection (
     @SerialName(value = "airingInfo") val airingInfo: AniSubjectAiringInfo? = null,
 
     @SerialName(value = "tmdbArt") val tmdbArt: AniTmdbSubjectArt? = null,
+
+    @SerialName(value = "sourceNames") val sourceNames: AniSubjectSourceNames? = null,
 
     /* 收藏更新的时间. 如果没有收藏, 则为 `null`. */
     @SerialName(value = "updatedAt") val updatedAt: kotlin.String? = null
