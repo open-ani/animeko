@@ -86,7 +86,7 @@ internal class DlnaMediampPlayer(
     parentCoroutineContext: CoroutineContext,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
-    private val resolveLocalAddress: suspend (remoteHost: String) -> String? = ::localAddressFor,
+    private val resolveLocalAddress: suspend (device: CastDevice) -> String? = ::localAddressFor,
     private val pollInterval: Duration = 1.seconds,
 ) : AbstractMediampPlayer(parentCoroutineContext, mainDispatcher, releaseDispatcher = ioDispatcher), CastMediampPlayer {
     override val device: CastDevice get() = renderer.device
@@ -129,7 +129,7 @@ internal class DlnaMediampPlayer(
     ): OpenResult = withContext(ioDispatcher) {
         val options = mediaOptions
         val title = options.title ?: data.filenameOrNull ?: device.name
-        val localAddress = resolveLocalAddress(device.host) ?: throw PlaybackException(
+        val localAddress = resolveLocalAddress(device) ?: throw PlaybackException(
             PlaybackErrorCode.IO,
             "Cannot determine the local address to reach ${device.host}",
             CastDeviceUnreachableException("No route to ${device.host}"),

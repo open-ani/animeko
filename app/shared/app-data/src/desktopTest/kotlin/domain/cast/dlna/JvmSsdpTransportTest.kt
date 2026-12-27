@@ -74,7 +74,10 @@ class JvmSsdpTransportTest {
                     }
                 }
 
-                assertEquals(response, received)
+                assertEquals(response, received.text)
+                // 应答是发到某一张局域网网卡的地址上的, 而不是回环地址
+                val lanAddresses = localIpv4Networks().map { it.address }
+                assertTrue(received.localAddress in lanAddresses, "${received.localAddress} should be one of $lanAddresses")
                 assertTrue(searches.isNotEmpty())
                 assertEquals(request, searches.first())
             } finally {

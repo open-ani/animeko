@@ -48,18 +48,24 @@ internal fun interface SsdpTransport {
      * @param knownHosts 已经找到的设备的地址, 每一轮查询一次. 这些地址每一轮都直接问,
      * 只靠逐个发送才找得到的设备因此不必等下一次问遍网段.
      */
-    fun search(requests: List<String>, resendInterval: Duration, knownHosts: () -> List<String>): Flow<String>
+    fun search(requests: List<String>, resendInterval: Duration, knownHosts: () -> List<String>): Flow<SsdpMessage>
 }
+
+/**
+ * 收到的一个 SSDP 报文.
+ *
+ * @param localAddress 报文到达的本机地址. 对方往这个地址发了包, 说明它连得上这个地址.
+ * 收发用的 socket 没有绑定到具体地址, 分辨不出报文到达哪一个时为 `null`.
+ */
+internal class SsdpMessage(
+    val text: String,
+    val localAddress: String?,
+)
 
 /**
  * 当前平台默认的 [SsdpTransport].
  */
 internal expect val PlatformSsdpTransport: SsdpTransport
-
-/**
- * 本机与 [remoteHost] 通信时使用的本地地址, 即设备回连本机时应该使用的地址. 无法确定时返回 `null`.
- */
-internal expect suspend fun localAddressFor(remoteHost: String): String?
 
 /**
  * 本机一张网卡所在的 IPv4 网段.
@@ -122,6 +128,7 @@ internal data class Ipv4Network(
  * 基于 ktor-network 的 [SsdpTransport], 不依赖 JVM.
  *
  * 只用一个绑定到通配地址的 socket: 组播报文从系统默认路由所在的网卡发出, 逐个发送的报文由系统按路由表选择网卡.
+ * 收到的报文因此不带 [SsdpMessage.localAddress].
  *
  * @param localNetworks 本机所在的网段, 每次逐个发送前查询一次 (网络可能已经切换).
  * @param port 设备接收搜索的端口.
@@ -136,7 +143,7 @@ internal class KtorNetworkSsdpTransport(
         requests: List<String>,
         resendInterval: Duration,
         knownHosts: () -> List<String>,
-    ): Flow<String> = channelFlow {
+    ): Flow<SsdpMessage> = channelFlow {
         val selector = SelectorManager(Dispatchers.IO_)
         try {
             val socket = aSocket(selector).udp().bind()
@@ -189,7 +196,7 @@ internal class KtorNetworkSsdpTransport(
                     } catch (_: ClosedReceiveChannelException) {
                         break
                     }
-                    send(datagram.packet.readByteArray().decodeToString())
+                    send(SsdpMessage(datagram.packet.readByteArray().decodeToString(), localAddress = null))
                 }
             } finally {
                 socket.close()
