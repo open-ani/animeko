@@ -165,6 +165,8 @@ import me.him188.ani.app.ui.mediaselect.common.MediaSelectorDialogContent
 import me.him188.ani.app.ui.mediaselect.common.MediaSelectorDialogLayout
 import me.him188.ani.app.ui.mediaselect.needsContainer
 import me.him188.ani.app.ui.richtext.RichTextDefaults
+import me.him188.ani.app.ui.subject.episode.cast.CastSheet
+import me.him188.ani.app.ui.subject.episode.cast.EpisodeCastState
 import me.him188.ani.app.ui.subject.episode.comments.EpisodeCommentColumn
 import me.him188.ani.app.ui.subject.episode.comments.EpisodeEditCommentSheet
 import me.him188.ani.app.ui.subject.episode.details.EpisodeDetails
@@ -271,7 +273,7 @@ private fun EpisodeScreenContent(
 
     val playerState by vm.player.state.collectAsStateWithLifecycle()
     val playbackAutomationSuppressed by vm.playbackAutomationSuppressed.collectAsStateWithLifecycle()
-    if (playerState.playWhenReady) {
+    if (playerState.playWhenReady && isScreenNeededForPlayback(vm.castState)) {
         ScreenOnEffect()
     }
 
@@ -1153,6 +1155,7 @@ private fun EpisodeVideo(
 
     EpisodeVideoImpl(
         vm.player,
+        castState = vm.castState,
         expanded = expanded,
         hasNextEpisode = vm.episodeSelectorState.hasNextEpisode,
         onClickNextEpisode = { vm.episodeSelectorState.selectNext() },
@@ -1347,6 +1350,15 @@ private fun EpisodeVideo(
                             vm.episodeSelectorState,
                             onDismissRequest = { goBack() },
                         )
+                    },
+                    castPage = {
+                        vm.castState?.let { castState ->
+                            EpisodeVideoSideSheets.CastSheet(
+                                castState,
+                                expanded = expanded,
+                                onDismissRequest = { goBack() },
+                            )
+                        }
                     },
                 )
                 FullscreenMediaSelectorContainer(vm, page, sheetsController, playerControllerState, sheetHeight)
@@ -1543,6 +1555,20 @@ private fun EpisodeCommentColumn(
 
 
 /**
+ * 播放期间是否需要保持亮屏.
+ *
+ * 在本机播放时需要. 投屏时画面在电视上, 让手机照常熄屏; 但视频由本机转发时仍保持亮屏,
+ * 因为熄屏后系统会限制应用的网络, 电视就取不到视频了.
+ */
+@Composable
+private fun isScreenNeededForPlayback(castState: EpisodeCastState?): Boolean {
+    if (castState == null) return true
+    val castingDevice by castState.device.collectAsStateWithLifecycle()
+    val isRelaying by castState.isRelaying.collectAsStateWithLifecycle(false)
+    return castingDevice == null || isRelaying
+}
+
+/**
  * 切后台自动暂停
  */
 @Composable
@@ -1563,7 +1589,8 @@ private fun AutoPauseEffect(
                 // 系统正常情况下进入小窗只派发 ON_PAUSE 而不派发 ON_STOP, 此处显式防御 OEM 差异与未来改动.
                 return@OnLifecycleEvent
             }
-            val state = viewModel.player.state.value
+            // 只管本机的播放: 投屏时电视上的播放不随应用切到后台而暂停
+            val state = viewModel.localPlayer.state.value
             if (shouldAutoEnterPictureInPicture(backgroundBehavior, state.playWhenReady)) {
                 // iOS 上 ON_STOP 与小窗启动存在竞态 (ON_STOP 可能先于小窗 delegate 回调),
                 // 而 iOS 仅在播放中自动进入小窗 —— 这里的暂停会把小窗扼杀在启动前.
@@ -1576,7 +1603,7 @@ private fun AutoPauseEffect(
                 autoPauseTasker.launch {
                     // #160, 切换全屏时视频会暂停半秒
                     // > 这其实是之前写切后台自动暂停导致的，检测了 lifecycle 事件，切全屏和切后台是一样的事件。延迟一下就可以了
-                    viewModel.player.pause() // 正在播放时, 切到后台自动暂停
+                    viewModel.localPlayer.pause() // 正在播放时, 切到后台自动暂停
                 }
             } else {
                 // 如果不是正在播放, 则不操作暂停, 当下次切回前台时, 也不要恢复播放
@@ -1584,7 +1611,7 @@ private fun AutoPauseEffect(
             }
         } else if (it == Lifecycle.Event.ON_START && pausedVideo) {
             autoPauseTasker.launch {
-                viewModel.player.play() // 切回前台自动恢复, 当且仅当之前是自动暂停的
+                viewModel.localPlayer.play() // 切回前台自动恢复, 当且仅当之前是自动暂停的
             }
             pausedVideo = false
         }
@@ -1606,8 +1633,9 @@ private fun PictureInPicturePolicyEffect(
     if (!pictureInPictureController.isSupported) return
 
     val backgroundBehavior = vm.videoScaffoldConfig.backgroundBehavior
-    val playerState by vm.player.state.collectAsStateWithLifecycle()
-    val mediaProperties by vm.player.mediaProperties.collectAsStateWithLifecycle(null)
+    // 小窗显示的是本机的视频画面, 投屏时本机没有在播放, 不自动进入
+    val playerState by vm.localPlayer.state.collectAsStateWithLifecycle()
+    val mediaProperties by vm.localPlayer.mediaProperties.collectAsStateWithLifecycle(null)
 
     LaunchedEffect(
         pictureInPictureController,

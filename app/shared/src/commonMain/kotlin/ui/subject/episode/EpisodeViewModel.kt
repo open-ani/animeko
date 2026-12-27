@@ -82,6 +82,9 @@ import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
 import me.him188.ani.app.data.repository.player.EpisodePlayHistoryRepository
 import me.him188.ani.app.data.repository.subject.SetSubjectCollectionTypeOrDeleteUseCase
 import me.him188.ani.app.data.repository.user.SettingsRepository
+import me.him188.ani.app.domain.cast.CastDeviceDiscovery
+import me.him188.ani.app.domain.cast.CastMediampPlayer
+import me.him188.ani.app.domain.cast.supportsCasting
 import me.him188.ani.app.domain.comment.PostCommentUseCase
 import me.him188.ani.app.domain.comment.GetCommentImageStatusUseCase
 import me.him188.ani.app.domain.comment.UploadCommentImageUseCase
@@ -133,6 +136,7 @@ import me.him188.ani.app.domain.player.extension.SwitchMediaOnPlayerErrorExtensi
 import me.him188.ani.app.domain.player.extension.SwitchNextEpisodeExtension
 import me.him188.ani.app.domain.player.extension.WatchTogetherPlayerExtension
 import me.him188.ani.app.navigation.CommentThreadTarget
+import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.ui.comment.UIComment
 import me.him188.ani.app.ui.comment.thread.CommentThreadHost
 import me.him188.ani.app.ui.comment.thread.CommentThreadKey
@@ -142,6 +146,8 @@ import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowManualBrowseListen
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowMediaSelectorListener
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowUserAction
 import me.him188.ani.app.ui.subject.episode.analytics.recordUserAction
+import me.him188.ani.app.ui.subject.episode.cast.EpisodeCastState
+import me.him188.ani.app.videoplayer.RoutedMediampPlayer
 import me.him188.ani.utils.analytics.Analytics
 import me.him188.ani.utils.analytics.AnalyticsEvent.Companion.EpisodeEnter
 import me.him188.ani.app.domain.settings.GetDanmakuRegexFilterListFlowUseCase
@@ -237,6 +243,7 @@ import me.him188.ani.utils.io.SystemPath
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.annotations.TestOnly
+import me.him188.ani.utils.platform.currentPlatform
 import org.koin.core.Koin
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -357,6 +364,7 @@ open class EpisodeViewModel(
     private val webSessionManager: WebSessionManager by inject()
     private val playbackAutomationGate: PlaybackAutomationGate by inject()
     private val manualBrowseMemoryRepository: ManualBrowseMemoryRepository by inject()
+    private val permissionManager: PermissionManager by inject()
     val playbackAutomationSuppressed get() = playbackAutomationGate.suppressed
 
     /** 平台交互状态对自动跳过的额外约束。 */
@@ -365,7 +373,10 @@ open class EpisodeViewModel(
 
     private val tasker = SingleTaskExecutor(backgroundScope.coroutineContext)
 
-    val player: MediampPlayer = playerStateFactory
+    /**
+     * 本机的播放器后端. 视频画面, 以及只与本机播放有关的行为 (切后台暂停, 画中画) 使用它.
+     */
+    val localPlayer: MediampPlayer = playerStateFactory
         .create(context, backgroundScope.coroutineContext)
         .apply {
             if (!isMpv()) return@apply
@@ -374,8 +385,13 @@ open class EpisodeViewModel(
             installMpvExtraSubtitles(backgroundScope)
         }
 
+    /**
+     * 播放页使用的播放器: 平时就是 [localPlayer], 投屏时状态与命令都路由到电视. 见 [RoutedMediampPlayer].
+     */
+    val player: MediampPlayer = RoutedMediampPlayer(localPlayer)
+
     val videoEnhancement = createVideoEnhancementController(
-        player,
+        localPlayer,
         settingsRepository.playerKernelConfig.flow,
         backgroundScope.coroutineContext,
     )
@@ -456,6 +472,29 @@ open class EpisodeViewModel(
     protected val currentPlayFlowEpisode: PlayFlowEpisode? get() = fetchPlayState.episodeSessionFlow.value.playFlowEpisode
 
     val mediaResolver: MediaResolver get() = fetchPlayState.playerSession.mediaResolver
+
+    /**
+     * 投屏的界面状态. 当前平台不支持投屏时为 `null`, 此时不显示投屏入口.
+     */
+    val castState: EpisodeCastState? = run {
+        val discovery = koin.getOrNull<CastDeviceDiscovery>()
+        if (discovery == null || !fetchPlayState.isCastSupported || !currentPlatform().supportsCasting()) {
+            return@run null
+        }
+        EpisodeCastState(
+            device = fetchPlayState.castDeviceFlow,
+            discoveredDevices = discovery.devices,
+            castPlayer = (player as RoutedMediampPlayer).remote
+                .map { it as? CastMediampPlayer }
+                .stateIn(backgroundScope, SharingStarted.Eagerly, null),
+            alwaysRelay = settingsRepository.videoScaffoldConfig.flow.map { it.castAlwaysRelay }.distinctUntilChanged(),
+            onCast = fetchPlayState::castTo,
+            onSetAlwaysRelay = { value ->
+                launchInBackground { settingsRepository.videoScaffoldConfig.update { copy(castAlwaysRelay = value) } }
+            },
+            permissionManager = permissionManager,
+        )
+    }
 
     /**
      * 选择器模式, 会话内保持; null = 尚未锁存, 宿主用 `vm.mediaSelectorMode ?: page.initialMediaSelectorMode`.

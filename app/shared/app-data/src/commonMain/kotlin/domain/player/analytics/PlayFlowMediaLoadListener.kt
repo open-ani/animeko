@@ -83,6 +83,7 @@ internal class PlayFlowMediaLoadListener(
         VideoLoadingState.ResolutionTimedOut -> "resolve_timeout"
         VideoLoadingState.NetworkError -> "network"
         VideoLoadingState.WebEngineUnavailable -> "web_engine_unavailable"
+        VideoLoadingState.CastDeviceUnreachable -> "cast_device_unreachable"
         VideoLoadingState.UnsupportedMedia -> "unsupported_media"
         VideoLoadingState.Cancelled -> "cancelled"
         is VideoLoadingState.UnknownError -> when (val cause = cause) {

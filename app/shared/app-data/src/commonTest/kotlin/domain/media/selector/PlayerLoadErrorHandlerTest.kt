@@ -21,23 +21,30 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.io.files.Path
+import me.him188.ani.app.domain.cast.CastDeviceUnreachableException
 import me.him188.ani.app.domain.media.DroppedFileMedia
 import me.him188.ani.app.domain.media.selector.testFramework.collectEvents
 import me.him188.ani.app.domain.media.selector.testFramework.runFetchMediaSelectorTestSuite
 import me.him188.ani.app.domain.media.selector.testFramework.runSimpleMediaSelectorTestSuite
 import me.him188.ani.app.domain.media.selector.testFramework.tier
 import me.him188.ani.app.domain.player.VideoLoadingState
+import me.him188.ani.app.domain.player.extension.PlayerErrorTrigger
 import me.him188.ani.app.domain.player.extension.PlayerLoadErrorHandler
 import me.him188.ani.app.domain.player.extension.PlayerLoadErrorHandling
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.datasources.api.source.MediaSourceKind.WEB
 import me.him188.ani.test.DisabledOnNative
 import me.him188.ani.utils.io.inSystem
+import org.openani.mediamp.MediaStatus
+import org.openani.mediamp.PlaybackErrorCode
+import org.openani.mediamp.PlaybackException
+import org.openani.mediamp.PlayerState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -440,6 +447,56 @@ class PlayerLoadErrorHandlerTest {
         assertTrue(PlayerLoadErrorHandler.canRecoverBySwitching(VideoLoadingState.NetworkError))
         assertTrue(PlayerLoadErrorHandler.canRecoverBySwitching(VideoLoadingState.UnsupportedMedia))
         assertTrue(PlayerLoadErrorHandler.canRecoverBySwitching(VideoLoadingState.UnknownError(IllegalStateException())))
+    }
+
+    @Test
+    fun `an unreachable cast device is not recoverable by switching media`() {
+        // 连不上投屏设备时换任何资源都同样连不上
+        assertFalse(PlayerLoadErrorHandler.canRecoverBySwitching(VideoLoadingState.CastDeviceUnreachable))
+    }
+
+    private fun errorState(error: PlaybackException) =
+        PlayerState(MediaStatus.Error(error), playWhenReady = false, isBuffering = false)
+
+    private val playingState = PlayerState(MediaStatus.Ready, playWhenReady = true, isBuffering = false)
+
+    @Test
+    fun `load failures and player errors trigger switching`() {
+        assertEquals(
+            PlayerErrorTrigger.LOAD_FAILED,
+            PlayerLoadErrorHandler.errorTrigger(VideoLoadingState.NoMatchingFile, PlayerState.Initial),
+        )
+        assertEquals(
+            PlayerErrorTrigger.PLAYER_ERROR,
+            PlayerLoadErrorHandler.errorTrigger(
+                VideoLoadingState.Succeed(engineKey = null),
+                errorState(PlaybackException(PlaybackErrorCode.DECODING, "decoder failed")),
+            ),
+        )
+        assertNull(PlayerLoadErrorHandler.errorTrigger(VideoLoadingState.Succeed(engineKey = null), playingState))
+        assertNull(PlayerLoadErrorHandler.errorTrigger(VideoLoadingState.ResolvingSource, PlayerState.Initial))
+    }
+
+    @Test
+    fun `a cast device going away never triggers switching`() {
+        val unreachable = PlaybackException(
+            PlaybackErrorCode.IO,
+            "Cast device is not responding",
+            CastDeviceUnreachableException("timed out"),
+        )
+        // 加载时就连不上设备
+        assertNull(PlayerLoadErrorHandler.errorTrigger(VideoLoadingState.CastDeviceUnreachable, PlayerState.Initial))
+        // 播放中设备掉线
+        assertNull(PlayerLoadErrorHandler.errorTrigger(VideoLoadingState.Succeed(engineKey = null), errorState(unreachable)))
+
+        // 设备可达但播放不了这个资源时照常换源
+        assertEquals(
+            PlayerErrorTrigger.PLAYER_ERROR,
+            PlayerLoadErrorHandler.errorTrigger(
+                VideoLoadingState.Succeed(engineKey = null),
+                errorState(PlaybackException(PlaybackErrorCode.UNSUPPORTED_FORMAT, "The device stopped playing")),
+            ),
+        )
     }
 
     context(scope: TestScope)
