@@ -78,7 +78,7 @@ internal class DlnaCastDeviceDiscovery(
     )
 
     private sealed interface Event {
-        class Response(val location: String) : Event
+        class Response(val location: String, val localAddress: String?) : Event
         class Described(val location: String, val device: CastDevice?) : Event
         data object Tick : Event
     }
@@ -93,8 +93,10 @@ internal class DlnaCastDeviceDiscovery(
             val requests = Ssdp.SEARCH_TARGETS.map { Ssdp.searchRequest(it) }
             while (true) {
                 try {
-                    transport.search(requests, SEARCH_INTERVAL, knownHosts::value).collect { text ->
-                        Ssdp.parseSearchResponse(text)?.let { events.send(Event.Response(it.location)) }
+                    transport.search(requests, SEARCH_INTERVAL, knownHosts::value).collect { message ->
+                        Ssdp.parseSearchResponse(message.text)?.let {
+                            events.send(Event.Response(it.location, message.localAddress))
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -126,7 +128,10 @@ internal class DlnaCastDeviceDiscovery(
                     if (location in describing) continue
                     if (failedAt[location]?.let { it.elapsedNow() < DESCRIBE_RETRY_INTERVAL } == true) continue
                     describing += location
-                    launch { events.send(Event.Described(location, describe(location))) }
+                    launch {
+                        val device = describe(location)?.copy(localAddress = event.localAddress)
+                        events.send(Event.Described(location, device))
+                    }
                 }
 
                 is Event.Described -> {
@@ -135,7 +140,10 @@ internal class DlnaCastDeviceDiscovery(
                     if (device == null) {
                         failedAt[event.location] = timeSource.markNow()
                     } else {
-                        logger.info { "Found cast device ${device.name} (${device.model}) at ${device.host}" }
+                        logger.info {
+                            "Found cast device ${device.name} (${device.model}) at ${device.host}, " +
+                                    "control ${device.avTransport.controlUrl}, answered at ${device.localAddress}"
+                        }
                         failedAt -= event.location
                         known[event.location] = Entry(device, timeSource.markNow())
                         knownHosts.value = known.values.map { it.device.host }.distinct()

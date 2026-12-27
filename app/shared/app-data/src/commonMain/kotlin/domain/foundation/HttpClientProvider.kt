@@ -13,6 +13,7 @@ import io.ktor.client.HttpClient
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -104,6 +105,7 @@ fun HttpClientProvider.get(
     cookieJar: WebSourceCookieJar? = null,
     identityRegistry: WebSourceIdentityRegistry? = null,
     maxRequestsPerHost: Int? = null,
+    engineDispatcher: CoroutineDispatcher? = null,
 ): ScopedHttpClient = get(
     buildSet {
         add(UserAgentFeature.withValue(userAgent))
@@ -117,6 +119,7 @@ fun HttpClientProvider.get(
         if (cookieJar != null) add(CookieJarFeature.withValue(cookieJar))
         if (identityRegistry != null) add(WebSourceIdentityFeature.withValue(identityRegistry))
         if (maxRequestsPerHost != null) add(MaxRequestsPerHostFeature.withValue(maxRequestsPerHost))
+        if (engineDispatcher != null) add(EngineDispatcherFeature.withValue(engineDispatcher))
     },
 )
 
@@ -132,7 +135,9 @@ fun HttpClientProvider.get(
 class DefaultHttpClientProvider(
     private val proxyProvider: ProxyProvider,
     private val backgroundScope: CoroutineScope,
-    featureHandlers: List<ScopedHttpClientFeatureHandler<*>> = listOf(UserAgentFeatureHandler, MaxRequestsPerHostFeatureHandler),
+    featureHandlers: List<ScopedHttpClientFeatureHandler<*>> = listOf(
+        UserAgentFeatureHandler, MaxRequestsPerHostFeatureHandler, EngineDispatcherFeatureHandler,
+    ),
 ) : HttpClientProvider() {
     // must have stable `equals`
     private data class Matrix(

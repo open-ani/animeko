@@ -20,7 +20,6 @@ import io.ktor.http.contentLength
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -38,7 +37,6 @@ import me.him188.ani.app.domain.media.hls.PlatformHlsProxyServerFactory
 import me.him188.ani.app.domain.media.hls.parseByteRange
 import me.him188.ani.app.domain.media.player.data.AniSystemFileMediaData
 import me.him188.ani.app.domain.media.player.data.filenameOrNull
-import me.him188.ani.utils.coroutines.IO_
 import me.him188.ani.utils.ktor.ScopedHttpClient
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
@@ -178,7 +176,7 @@ internal class CastMediaPublisher(
         val mimeType = mimeTypeOf(fileName)
         if (data is AniSystemFileMediaData) {
             // 本地文件直接按位置读: 不必让各个连接排队, 也不依赖只在部分平台上实现了的文件输入
-            val handler = withContext(Dispatchers.IO_) { FileHandler(data.delegate.file.toString(), mimeType) }
+            val handler = withContext(castIoDispatcher) { FileHandler(data.delegate.file.toString(), mimeType) }
             return startRelay(localAddress, fileName, mimeType, resource = handler, handler::handle)
         }
         val handler = SeekableInputHandler(data, mimeType)
@@ -336,13 +334,13 @@ internal class CastMediaPublisher(
 
         suspend fun handle(request: HlsProxyRequest, sink: HlsProxyResponseSink) {
             val size = mutex.withLock {
-                withContext(Dispatchers.IO_) { data.fileLength() ?: openedInputOrNull()?.size }
+                withContext(castIoDispatcher) { data.fileLength() ?: openedInputOrNull()?.size }
             } ?: return
             respondWithRange(request, sink, size, mimeType) { position, buffer, length ->
                 try {
                     mutex.withLock {
                         // 读取会阻塞到数据可用 (BT 要等对应的 piece 下载完)
-                        withContext(Dispatchers.IO_) {
+                        withContext(castIoDispatcher) {
                             val input = openedInputOrNull() ?: return@withContext -1
                             if (input.position != position) input.seekTo(position)
                             input.read(buffer, 0, length)
@@ -360,7 +358,7 @@ internal class CastMediaPublisher(
         /** 必须持有 [mutex]. 转发已经关闭时返回 `null`. */
         private suspend fun openedInputOrNull(): SeekableInput? {
             if (closed) return null
-            return input ?: data.createInput(Dispatchers.IO_).also { input = it }
+            return input ?: data.createInput(castIoDispatcher).also { input = it }
         }
 
         override fun close() {
@@ -382,7 +380,7 @@ internal class CastMediaPublisher(
         suspend fun handle(request: HlsProxyRequest, sink: HlsProxyResponseSink) {
             if (closed) return
             respondWithRange(request, sink, reader.size, mimeType) { position, buffer, length ->
-                withContext(Dispatchers.IO_) {
+                withContext(castIoDispatcher) {
                     try {
                         reader.read(position, buffer, 0, length)
                     } catch (e: Exception) {

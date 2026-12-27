@@ -76,6 +76,81 @@ class DlnaDeviceDescriptionTest {
     }
 
     @Test
+    fun `a URLBase that is not an http url is ignored`() {
+        for (urlBase in listOf("192.168.1.50:8200", "/base/", "")) {
+            val device = assertNotNull(
+                DlnaDeviceDescription.parse(description(urlBase = "<URLBase>$urlBase</URLBase>"), location),
+                urlBase,
+            )
+            assertEquals("http://192.168.1.50:49152/upnp/control/AVTransport1", device.avTransport.controlUrl, urlBase)
+        }
+    }
+
+    @Test
+    fun `control urls with a colon in the first segment are relative`() {
+        // 一类自称 Windows Media Player 的接收端是这样写的. 第一段带冒号的相对地址不是合法的 URI 引用
+        val services = """
+            <service>
+              <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+              <serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>
+              <SCPDURL>_urn:schemas-upnp-org:service:AVTransport_scpd.xml</SCPDURL>
+              <controlURL>_urn:schemas-upnp-org:service:AVTransport_control</controlURL>
+              <eventSubURL>_urn:schemas-upnp-org:service:AVTransport_event</eventSubURL>
+            </service>
+            <service>
+              <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
+              <controlURL>_urn:schemas-upnp-org:service:RenderingControl_control</controlURL>
+            </service>
+        """
+
+        val device = assertNotNull(
+            DlnaDeviceDescription.parse(description(services), "http://192.168.1.50:39620/description.xml"),
+        )
+
+        assertEquals(
+            "http://192.168.1.50:39620/_urn:schemas-upnp-org:service:AVTransport_control",
+            device.avTransport.controlUrl,
+        )
+        assertEquals(
+            "http://192.168.1.50:39620/_urn:schemas-upnp-org:service:RenderingControl_control",
+            device.renderingControl?.controlUrl,
+        )
+
+        // URLBase 没有以斜杠结尾
+        val withBase = assertNotNull(
+            DlnaDeviceDescription.parse(
+                description(services, urlBase = "<URLBase>http://192.168.1.50:39620</URLBase>"),
+                "http://192.168.1.50:39620/upnp/description.xml",
+            ),
+        )
+        assertEquals(
+            "http://192.168.1.50:39620/_urn:schemas-upnp-org:service:AVTransport_control",
+            withBase.avTransport.controlUrl,
+        )
+    }
+
+    @Test
+    fun `relative urls are resolved against the base`() {
+        val base = "http://192.168.1.50:49152/upnp/description.xml?v=2"
+        fun resolve(url: String) = DlnaDeviceDescription.resolveUrl(base, url)
+
+        assertEquals("http://192.168.1.50:49152/upnp/control", resolve("control"))
+        assertEquals("http://192.168.1.50:49152/upnp/control", resolve("./control"))
+        assertEquals("http://192.168.1.50:49152/control", resolve("../control"))
+        assertEquals("http://192.168.1.50:49152/control", resolve("../../control"))
+        assertEquals("http://192.168.1.50:49152/control", resolve("/control"))
+        assertEquals("http://192.168.1.50:49152/a/b?c=../d", resolve("/a/x/../b?c=../d"))
+        assertEquals(
+            "http://192.168.1.50:49152/upnp/udhisapi.dll?control=uuid:1+urn:AVT",
+            resolve("udhisapi.dll?control=uuid:1+urn:AVT"),
+        )
+        assertEquals("http://192.168.1.50:49152/upnp/description.xml?control=avt", resolve("?control=avt"))
+        assertEquals("HTTP://192.168.1.60/avt", resolve("HTTP://192.168.1.60/avt"))
+        assertEquals("http://192.168.1.50/control", DlnaDeviceDescription.resolveUrl("http://192.168.1.50", "control"))
+        assertEquals("http://192.168.1.50/control", DlnaDeviceDescription.resolveUrl("http://192.168.1.50/", "/control"))
+    }
+
+    @Test
     fun `absolute control urls are kept`() {
         val device = assertNotNull(
             DlnaDeviceDescription.parse(

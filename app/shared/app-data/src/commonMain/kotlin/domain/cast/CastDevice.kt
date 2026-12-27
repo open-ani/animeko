@@ -16,6 +16,7 @@ package me.him188.ani.app.domain.cast
  * @param name 设备自己上报的名称, 例如 "客厅的小米电视".
  * @param model 厂商与型号, 用来区分同名设备. 设备没有上报时为 `null`.
  * @param host 设备的局域网地址.
+ * @param localAddress 设备应答搜索时发往的本机地址, 由本机转发媒体时让设备从这个地址取. 搜索途径分辨不出时为 `null`.
  */
 data class CastDevice(
     val id: String,
@@ -24,6 +25,7 @@ data class CastDevice(
     val host: String,
     val avTransport: DlnaService,
     val renderingControl: DlnaService?,
+    val localAddress: String? = null,
 )
 
 /**

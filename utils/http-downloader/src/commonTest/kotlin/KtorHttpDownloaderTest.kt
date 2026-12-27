@@ -18,11 +18,13 @@ import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.core.readAvailable
 import io.ktor.utils.io.writeByteArray
 import io.ktor.utils.io.writer
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1394,6 +1396,66 @@ class KtorHttpDownloaderTest {
     // ----------------------------------------------------
     // Multiple downloads
     // ----------------------------------------------------
+
+    @Test
+    fun `downloads share a request limit until the response body is released`() = testScope.runTest {
+        val releaseProbes = CompletableDeferred<Unit>()
+        var probes = 0
+        var bodies = 0
+        val client = HttpClient(MockEngine) {
+            engine {
+                dispatcher = testDispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] == "bytes=0-0") {
+                        probes++
+                        releaseProbes.await()
+                        respond(
+                            byteArrayOf(0), HttpStatusCode.PartialContent,
+                            headersOf(HttpHeaders.ContentRange, "bytes 0-0/${4 * SEGMENT_SIZE}"),
+                        )
+                    } else {
+                        bodies++
+                        respond(ByteChannel(), HttpStatusCode.PartialContent) // 响应头已返回, 正文一直未到
+                    }
+                }
+            }
+        }
+        val batch = KtorHttpDownloader(
+            client = client.asScopedHttpClient(),
+            fileSystem = fileSystem,
+            baseSaveDir = Path(tempDir),
+            parentScope = backgroundScope,
+            ioDispatcher = testDispatcher,
+            maxConcurrentRequests = 12,
+        )
+        try {
+            repeat(40) { index ->
+                launch { batch.download("https://example.com/$index.mp4") }
+            }
+            testScheduler.runCurrent()
+            assertEquals(12, probes)
+            releaseProbes.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(40, probes)
+            assertEquals(12, bodies)
+
+            // 取消正在读取和排队中的分片后, 所有许可都能复用. 单个文件仍然有自己的并发限制.
+            val paused = batch.pauseAll()
+            testScheduler.runCurrent()
+            assertEquals(40, paused.size)
+            bodies = 0
+            assertTrue(batch.resume(paused.first()))
+            testScheduler.runCurrent()
+            assertEquals(3, bodies)
+            paused.drop(1).forEach { assertTrue(batch.resume(it)) }
+            testScheduler.runCurrent()
+            assertEquals(12, bodies)
+        } finally {
+            releaseProbes.complete(Unit)
+            batch.closeSuspend()
+            client.close()
+        }
+    }
 
     @Test
     fun `multiple downloads - should complete concurrently`() = testScope.runTest {
