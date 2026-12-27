@@ -97,6 +97,13 @@ class PersonCommentRepository(
     ) {
         aniCommentService.vote(target, commentId, vote)
     }
+
+    /**
+     * 删除自己发的评论 (根评论或楼中楼回复). 只有 [PersonComment.canDelete] 的评论可以删除.
+     */
+    suspend fun deleteComment(target: PersonCommentTarget, commentId: String) {
+        aniCommentService.deleteComment(target, commentId)
+    }
 }
 
 /**

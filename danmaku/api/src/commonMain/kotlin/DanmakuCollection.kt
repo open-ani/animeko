@@ -62,7 +62,11 @@ sealed class DanmakuEvent {
      * @param list 顺序为由距离当前时间近到远.
      * @param playTimeMillis 当前播放器的时间
      */
-    data class Repopulate(val list: List<DanmakuInfo>, val playTimeMillis: Long) : DanmakuEvent()
+    data class Repopulate(
+        val list: List<DanmakuInfo>,
+        val playTimeMillis: Long,
+        val replaceExisting: Boolean = false,
+    ) : DanmakuEvent()
 }
 
 fun emptyDanmakuCollection(): DanmakuCollection {
@@ -133,6 +137,8 @@ class TimeBasedDanmakuSession private constructor(
         danmakuRegexFilterList: Flow<List<String>>,
     ): DanmakuSession {
         val repopulations = MutableStateFlow(0L)
+        // 同一会话的在屏弹幕可跨订阅保留，只记录成功送入事件流的档位。
+        val lastDisplayRevision = MutableStateFlow<Int?>(null)
         return object : DanmakuSession {
             override val events: Flow<DanmakuEvent> = channelFlow {
                 val state = DanmakuSessionFlowState(
@@ -142,10 +148,10 @@ class TimeBasedDanmakuSession private constructor(
                     repopulateMaxCount = Int.MAX_VALUE,
                 )
                 val algorithm = DanmakuSessionAlgorithm(state)
-                val timeline = PlayingDanmakuTimeline()
+                val timeline = PlayingDanmakuTimeline(lastDisplayRevision.value)
                 val filterChannel = danmakuRegexFilterList.produceIn(this)
                 val danmakuChannel = listFlow.produceIn(this)
-                var current = DanmakuTimeline(emptyList())
+                var current: DanmakuTimeline? = null
                 var filters = emptyList<String>()
                 var appliedRepopulation = repopulations.value
 
@@ -158,8 +164,12 @@ class TimeBasedDanmakuSession private constructor(
                     this@channelFlow.channel.close()
                 }
 
-                val sendItem: (DanmakuEvent) -> Boolean = {
-                    trySend(it).isSuccess
+                val sendItem: (DanmakuEvent) -> Boolean = { event ->
+                    val sent = trySend(event).isSuccess
+                    if (sent && event is DanmakuEvent.Repopulate) {
+                        current?.let { lastDisplayRevision.value = it.displayRevision }
+                    }
+                    sent
                 }
 
                 while (true) {
@@ -170,7 +180,7 @@ class TimeBasedDanmakuSession private constructor(
                     if (newFilters != null) filters = newFilters
                     if (incoming != null) current = incoming
                     if (filterChanged || incoming != null) {
-                        timeline.update(current.copy(items = filterList(current.items, filters)), state)
+                        current?.let { timeline.update(it.copy(items = filterList(it.items, filters)), state) }
                     }
                     val repopulation = repopulations.value
                     if (filterChanged || appliedRepopulation != repopulation) {
@@ -269,9 +279,12 @@ internal class DanmakuSessionFlowState(
     /**
      * @see DanmakuSession.requestRepopulate
      */
-    fun requestRepopulate() {
+    fun requestRepopulate(replaceExisting: Boolean = false) {
+        if (replaceExisting) this.replaceExisting = true
         lastTime = Duration.INFINITE
     }
+
+    var replaceExisting = false
 
     fun updateList(newList: List<DanmakuInfo>) {
         list = newList
@@ -310,7 +323,7 @@ internal class DanmakuSessionAlgorithm(
         val list = state.list
 
         try {
-            if (state.lastTime == Duration.INFINITE // 第一帧
+            if (state.replaceExisting || state.lastTime == Duration.INFINITE // 第一帧
                 || (curTime - state.lastTime).absoluteValue >= state.repopulateThreshold().coerceAtLeast(3.seconds)
             ) {
                 // 移动太远, 重新装填屏幕弹幕
@@ -348,7 +361,7 @@ internal class DanmakuSessionAlgorithm(
 
                 // 发送所有在 repopulateDistance 时间内的弹幕
                 val curTimeMillis = curTime.inWholeMilliseconds
-                sendEvent(
+                val sent = sendEvent(
                     DanmakuEvent.Repopulate(
                         buildList seq@{
                             var emitted = 0
@@ -365,8 +378,10 @@ internal class DanmakuSessionAlgorithm(
                             }
                         },
                         curTimeMillis,
+                        replaceExisting = state.replaceExisting,
                     ),
                 )
+                if (sent) state.replaceExisting = false
                 return
             }
         } finally { // 总是更新

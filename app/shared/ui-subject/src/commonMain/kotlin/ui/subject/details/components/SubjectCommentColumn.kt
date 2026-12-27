@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.compose.collectAsLazyPagingItemsWithLifecycle
 import me.him188.ani.app.domain.foundation.LoadError
 import me.him188.ani.app.ui.comment.CommentColumn
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentItem
 import me.him188.ani.app.ui.comment.CommentMenuHandlers
 import me.him188.ani.app.ui.comment.CommentOverlayCleanupEffect
@@ -49,6 +50,8 @@ import me.him188.ani.utils.platform.annotations.TestOnly
  * @param onOpenOriginal 在来源平台打开原始评论, 只对 [UICommentSource.BANGUMI] 来源的评论生效.
  * @param reportState 举报状态. `null` 时隐藏举报入口. 弹层与结果提示由页面级的
  *   [me.him188.ani.app.ui.comment.CommentReportHost] 渲染, 调用方需在 sheet 外层挂一个.
+ * @param deleteState 删除自己的评论. `null` 时隐藏删除入口 (条目评价). 确认框与结果提示由页面级的
+ *   [me.him188.ani.app.ui.comment.CommentDeleteHost] 渲染, 调用方需在 sheet 外层挂一个.
  * @param onClickReply 点击评论回复, 只对可回复 ([UIComment.canReply]) 的 [UICommentSource.ANI] 评论生效. `null` 表示不支持回复 (条目评价).
  * @param onToggleReaction 贴纸回应, 只对 [UICommentSource.ANI] 评论生效. `null` 时隐藏贴纸入口.
  * @param onExpandReplies 点击评论的回复块, 用来打开评论的 thread. `null` 时回落到 [onClickReply].
@@ -60,6 +63,7 @@ fun SubjectDetailsDefaults.SubjectCommentColumn(
     onClickImage: (String) -> Unit,
     modifier: Modifier = Modifier,
     reportState: CommentReportState? = null,
+    deleteState: CommentDeleteState? = null,
     onOpenOriginal: ((UIComment) -> Unit)? = null,
     onClickReply: ((UIComment) -> Unit)? = null,
     onToggleReaction: ((UIComment, String) -> Unit)? = null,
@@ -105,9 +109,12 @@ fun SubjectDetailsDefaults.SubjectCommentColumn(
                     onOpenOriginal = if (commentWithOverlay.source == UICommentSource.BANGUMI) {
                         onOpenOriginal
                     } else null,
-                    // 只支持举报 Animeko 自有评论
-                    onReport = if (commentWithOverlay.source == UICommentSource.ANI) {
+                    // 只支持举报 Animeko 自有评论; 自己的评论可删除, 不显示举报
+                    onReport = if (commentWithOverlay.source == UICommentSource.ANI && !commentWithOverlay.canDelete) {
                         reportState?.let { report -> { report.show(it) } }
+                    } else null,
+                    onDelete = if (commentWithOverlay.canDelete) {
+                        deleteState?.let { delete -> { delete.show(it) } }
                     } else null,
                 ),
             )

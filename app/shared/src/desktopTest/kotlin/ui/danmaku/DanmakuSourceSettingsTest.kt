@@ -37,11 +37,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.preference.DarkMode
 import me.him188.ani.app.ui.episode.danmaku.DanmakuSourceItem
 import me.him188.ani.app.ui.episode.danmaku.DanmakuTextConversionSettingsDialog
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
+import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.subject_episode_danmaku_match_fuzzy
+import me.him188.ani.app.ui.lang.subject_episode_danmaku_match_none
+import me.him188.ani.app.ui.lang.subject_episode_danmaku_match_semi_fuzzy
+import me.him188.ani.app.ui.lang.subject_episode_video_settings_font_size
+import me.him188.ani.app.ui.lang.subject_episode_video_settings_manage_regex_filter
 import me.him188.ani.app.ui.subject.episode.details.DanmakuListContent
 import me.him188.ani.app.ui.subject.episode.details.DanmakuListState
 import me.him188.ani.app.ui.subject.episode.video.components.DanmakuSettingsSheet
@@ -52,6 +59,7 @@ import me.him188.ani.danmaku.api.DanmakuServiceId
 import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
 import me.him188.ani.danmaku.ui.DanmakuConfig
 import me.him188.ani.danmaku.ui.DanmakuTextConversion
+import org.jetbrains.compose.resources.stringResource
 import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -194,8 +202,10 @@ class DanmakuSourceSettingsTest {
 
     @Test
     fun `fuzzy source uses an explicit text status`() = runAniComposeUiTest {
+        lateinit var fuzzy: String
         setContent {
             ProvideCompositionLocalsForPreview {
+                fuzzy = stringResource(Lang.subject_episode_danmaku_match_fuzzy)
                 DanmakuSourceSettings(
                     sources().map { it.copy(matchMethod = DanmakuMatchMethod.Fuzzy("Subject", "Episode")) },
                     false, { _, _ -> }, {}, { _, _ -> },
@@ -204,7 +214,7 @@ class DanmakuSourceSettingsTest {
             }
         }
         onNodeWithTag("danmaku-source-${dandan.value}")
-            .assertTextContains("Fuzzy match", substring = true)
+            .assertTextContains(fuzzy, substring = true)
             .performClick()
         onNodeWithTag("danmaku-source-rematch").assertIsDisplayed()
     }
@@ -212,8 +222,12 @@ class DanmakuSourceSettingsTest {
     @Test
     fun `unmatched and semi fuzzy sources retain distinct statuses`() = runAniComposeUiTest {
         var method by mutableStateOf<DanmakuMatchMethod>(DanmakuMatchMethod.NoMatch)
+        lateinit var noMatch: String
+        lateinit var semiFuzzy: String
         setContent {
             ProvideCompositionLocalsForPreview {
+                noMatch = stringResource(Lang.subject_episode_danmaku_match_none)
+                semiFuzzy = stringResource(Lang.subject_episode_danmaku_match_semi_fuzzy)
                 DanmakuSourceSettings(
                     sources().map { it.copy(matchMethod = method) },
                     false, { _, _ -> }, {}, { _, _ -> },
@@ -221,9 +235,9 @@ class DanmakuSourceSettingsTest {
                 )
             }
         }
-        onNodeWithTag("danmaku-source-${dandan.value}").assertTextContains("No match", substring = true)
+        onNodeWithTag("danmaku-source-${dandan.value}").assertTextContains(noMatch, substring = true)
         runOnIdle { method = DanmakuMatchMethod.ExactSubjectFuzzyEpisode("Subject", "Episode") }
-        onNodeWithTag("danmaku-source-${dandan.value}").assertTextContains("Semi-fuzzy match", substring = true)
+        onNodeWithTag("danmaku-source-${dandan.value}").assertTextContains(semiFuzzy, substring = true)
     }
 
     @Test
@@ -251,8 +265,12 @@ class DanmakuSourceSettingsTest {
 
     @Test
     fun `dark panel keeps display settings reachable below sources`() = runAniComposeUiTest {
+        lateinit var fontSize: String
+        lateinit var manageRegex: String
         setContent {
             ProvideCompositionLocalsForPreview(darkMode = DarkMode.DARK) {
+                fontSize = stringResource(Lang.subject_episode_video_settings_font_size)
+                manageRegex = stringResource(Lang.subject_episode_video_settings_manage_regex_filter)
                 Surface(
                     Modifier.width(400.dp).height(720.dp).testTag("settings-panel"),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -267,9 +285,13 @@ class DanmakuSourceSettingsTest {
         onNodeWithTag("danmaku-source-${ani.value}").assertIsDisplayed()
         onNodeWithTag("danmaku-source-${dandan.value}").assertIsDisplayed()
         val sourcesBounds = onNodeWithTag("danmaku-source-settings").fetchSemanticsNode().boundsInRoot
-        val fontSizeBounds = onNodeWithText("Danmaku size").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(sourcesBounds.bottom <= fontSizeBounds.top)
-        onNodeWithText("Manage regex danmaku filters").performScrollTo().assertIsDisplayed()
+        val fontSizeBounds = onNodeWithText(fontSize).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        for (quality in DanmakuQualityFilter.entries) {
+            val bounds = onNodeWithTag("danmaku-quality-${quality.name}")
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(sourcesBounds.bottom <= bounds.top && bounds.bottom <= fontSizeBounds.top)
+        }
+        onNodeWithText(manageRegex).performScrollTo().assertIsDisplayed()
     }
 
     @Test

@@ -63,7 +63,7 @@ import me.him188.ani.app.navigation.IosBrowserNavigator
 import me.him188.ani.app.navigation.LocalNavigator
 import me.him188.ani.app.platform.AniHostingUIViewController
 import me.him188.ani.app.platform.AppStartupTasks
-import me.him188.ani.app.platform.GrantedPermissionManager
+import me.him188.ani.app.platform.IosPermissionManager
 import me.him188.ani.app.platform.IosContext
 import me.him188.ani.app.platform.IosContextFiles
 import me.him188.ani.app.platform.LocalContext
@@ -338,9 +338,7 @@ fun getIosModules(
 ) = module {
     single<TorrentEngineAccess> { AlwaysUseTorrentEngineAccess }
 
-    single<PermissionManager> {
-        GrantedPermissionManager
-    }
+    single<PermissionManager> { IosPermissionManager }
     single<BrowserNavigator> { IosBrowserNavigator() }
     // iOS 暂无 CaptchaBrowser 实现: isInteractiveSupported = false, UI 显示降级提示
     single<CaptchaBrowserFactory> { UnsupportedCaptchaBrowserFactory }

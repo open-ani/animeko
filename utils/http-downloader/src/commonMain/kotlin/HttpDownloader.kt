@@ -136,6 +136,14 @@ value class DownloadId(val value: String) {
 enum class DownloadErrorCode {
     NO_MEDIA_LIST,
     UNEXPECTED_ERROR,
+
+    /**
+     * 数据已经下载完, 但得到的文件无法播放, 文件已被删除.
+     *
+     * 这是终态, [HttpDownloader.resume] 不会重新下载: 同一个地址给出的仍是同样的内容,
+     * 而失败的任务在每次应用启动时都会被恢复.
+     */
+    UNPLAYABLE_OUTPUT,
 }
 
 @Serializable
@@ -248,6 +256,46 @@ data class SegmentInfo(
     val rangeStart: Long? = null,
     val rangeEnd: Long? = null,
 )
+
+/**
+ * 按字节范围下载的分片应有的字节数, 不按范围下载的分片为 `null`.
+ */
+val SegmentInfo.rangeSize: Long?
+    get() {
+        val start = rangeStart ?: return null
+        val end = rangeEnd ?: return null
+        return end - start + 1
+    }
+
+/**
+ * 把记为已下载、但长度与请求的范围不符的分片退回未下载, 没有这样的分片时返回 `this`.
+ *
+ * 不校验分片长度的已发布版本会把响应体被提前截断的分片记为下载完成, 并照常合并, 合并出的文件内容错位, 无法播放.
+ * 任务已经合并时分片文件已被删除, 所有分片都退回未下载; 状态退回 [DownloadStatus.PAUSED], 由 [HttpDownloader.resume] 重新下载.
+ */
+fun DownloadState.discardTruncatedSegments(): DownloadState {
+    fun SegmentInfo.isTruncated(): Boolean {
+        val expected = rangeSize ?: return false
+        return isDownloaded && byteSize != expected
+    }
+    if (segments.none { it.isTruncated() }) return this
+
+    val redownloadAll = status == DownloadStatus.COMPLETED
+    var discardedBytes = 0L
+    val restoredSegments = segments.map { segment ->
+        if (segment.isDownloaded && (redownloadAll || segment.isTruncated())) {
+            discardedBytes += segment.byteSize.coerceAtLeast(0)
+            segment.copy(isDownloaded = false, byteSize = segment.rangeSize ?: -1)
+        } else {
+            segment
+        }
+    }
+    return copy(
+        segments = restoredSegments,
+        downloadedBytes = (downloadedBytes - discardedBytes).coerceAtLeast(0),
+        status = if (redownloadAll) DownloadStatus.PAUSED else status,
+    )
+}
 
 @Serializable
 data class SegmentEncryptionInfo(

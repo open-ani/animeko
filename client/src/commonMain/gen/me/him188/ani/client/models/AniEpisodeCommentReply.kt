@@ -34,6 +34,7 @@ import kotlinx.serialization.encoding.*
  * @param createdAtMillis
  * @param reactions
  * @param likeCount
+ * @param canDelete
  * @param author
  * @param parentId
  * @param replyToAuthor
@@ -56,6 +57,8 @@ data class AniEpisodeCommentReply (
     @SerialName(value = "reactions") @Required val reactions: kotlin.collections.List<AniEpisodeCommentReaction>,
 
     @SerialName(value = "likeCount") @Required val likeCount: kotlin.Int,
+
+    @SerialName(value = "canDelete") @Required val canDelete: kotlin.Boolean,
 
     @SerialName(value = "author") val author: AniEpisodeCommentAuthor? = null,
 

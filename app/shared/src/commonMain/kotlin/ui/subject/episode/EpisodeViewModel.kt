@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.him188.ani.app.data.models.comment.CommentReportTargetType
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
 import me.him188.ani.app.data.models.episode.EpisodeInfo
 import me.him188.ani.app.data.models.episode.displayName
@@ -82,6 +83,9 @@ import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
 import me.him188.ani.app.data.repository.player.EpisodePlayHistoryRepository
 import me.him188.ani.app.data.repository.subject.SetSubjectCollectionTypeOrDeleteUseCase
 import me.him188.ani.app.data.repository.user.SettingsRepository
+import me.him188.ani.app.domain.cast.CastDeviceDiscovery
+import me.him188.ani.app.domain.cast.CastMediampPlayer
+import me.him188.ani.app.domain.cast.supportsCasting
 import me.him188.ani.app.domain.comment.PostCommentUseCase
 import me.him188.ani.app.domain.comment.GetCommentImageStatusUseCase
 import me.him188.ani.app.domain.comment.UploadCommentImageUseCase
@@ -133,14 +137,18 @@ import me.him188.ani.app.domain.player.extension.SwitchMediaOnPlayerErrorExtensi
 import me.him188.ani.app.domain.player.extension.SwitchNextEpisodeExtension
 import me.him188.ani.app.domain.player.extension.WatchTogetherPlayerExtension
 import me.him188.ani.app.navigation.CommentThreadTarget
+import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.ui.comment.UIComment
 import me.him188.ani.app.ui.comment.thread.CommentThreadHost
 import me.him188.ani.app.ui.comment.thread.CommentThreadKey
 import me.him188.ani.app.ui.comment.thread.episodeCommentThreadState
+import me.him188.ani.app.ui.comment.thread.onCommentDeleted
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowManualBrowseListener
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowMediaSelectorListener
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowUserAction
 import me.him188.ani.app.ui.subject.episode.analytics.recordUserAction
+import me.him188.ani.app.ui.subject.episode.cast.EpisodeCastState
+import me.him188.ani.app.videoplayer.RoutedMediampPlayer
 import me.him188.ani.utils.analytics.Analytics
 import me.him188.ani.utils.analytics.AnalyticsEvent.Companion.EpisodeEnter
 import me.him188.ani.app.domain.settings.GetDanmakuRegexFilterListFlowUseCase
@@ -149,7 +157,9 @@ import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
 import me.him188.ani.app.navigation.EpisodeNavigationGuardRegistry
 import me.him188.ani.app.platform.Context
+import me.him188.ani.app.tools.MonoTasker
 import me.him188.ani.app.ui.comment.BangumiCommentSticker
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentMapperContext
 import me.him188.ani.app.ui.comment.CommentMapperContext.parseToUIComment
@@ -235,6 +245,7 @@ import me.him188.ani.utils.io.SystemPath
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.annotations.TestOnly
+import me.him188.ani.utils.platform.currentPlatform
 import org.koin.core.Koin
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -355,6 +366,7 @@ open class EpisodeViewModel(
     private val webSessionManager: WebSessionManager by inject()
     private val playbackAutomationGate: PlaybackAutomationGate by inject()
     private val manualBrowseMemoryRepository: ManualBrowseMemoryRepository by inject()
+    private val permissionManager: PermissionManager by inject()
     val playbackAutomationSuppressed get() = playbackAutomationGate.suppressed
 
     /** 平台交互状态对自动跳过的额外约束。 */
@@ -363,7 +375,10 @@ open class EpisodeViewModel(
 
     private val tasker = SingleTaskExecutor(backgroundScope.coroutineContext)
 
-    val player: MediampPlayer = playerStateFactory
+    /**
+     * 本机的播放器后端. 视频画面, 以及只与本机播放有关的行为 (切后台暂停, 画中画) 使用它.
+     */
+    val localPlayer: MediampPlayer = playerStateFactory
         .create(context, backgroundScope.coroutineContext)
         .apply {
             if (!isMpv()) return@apply
@@ -372,8 +387,13 @@ open class EpisodeViewModel(
             installMpvExtraSubtitles(backgroundScope)
         }
 
+    /**
+     * 播放页使用的播放器: 平时就是 [localPlayer], 投屏时状态与命令都路由到电视. 见 [RoutedMediampPlayer].
+     */
+    val player: MediampPlayer = RoutedMediampPlayer(localPlayer)
+
     val videoEnhancement = createVideoEnhancementController(
-        player,
+        localPlayer,
         settingsRepository.playerKernelConfig.flow,
         backgroundScope.coroutineContext,
     )
@@ -454,6 +474,29 @@ open class EpisodeViewModel(
     protected val currentPlayFlowEpisode: PlayFlowEpisode? get() = fetchPlayState.episodeSessionFlow.value.playFlowEpisode
 
     val mediaResolver: MediaResolver get() = fetchPlayState.playerSession.mediaResolver
+
+    /**
+     * 投屏的界面状态. 当前平台不支持投屏时为 `null`, 此时不显示投屏入口.
+     */
+    val castState: EpisodeCastState? = run {
+        val discovery = koin.getOrNull<CastDeviceDiscovery>()
+        if (discovery == null || !fetchPlayState.isCastSupported || !currentPlatform().supportsCasting()) {
+            return@run null
+        }
+        EpisodeCastState(
+            device = fetchPlayState.castDeviceFlow,
+            discoveredDevices = discovery.devices,
+            castPlayer = (player as RoutedMediampPlayer).remote
+                .map { it as? CastMediampPlayer }
+                .stateIn(backgroundScope, SharingStarted.Eagerly, null),
+            alwaysRelay = settingsRepository.videoScaffoldConfig.flow.map { it.castAlwaysRelay }.distinctUntilChanged(),
+            onCast = fetchPlayState::castTo,
+            onSetAlwaysRelay = { value ->
+                launchInBackground { settingsRepository.videoScaffoldConfig.update { copy(castAlwaysRelay = value) } }
+            },
+            permissionManager = permissionManager,
+        )
+    }
 
     /**
      * 选择器模式, 会话内保持; null = 尚未锁存, 宿主用 `vm.mediaSelectorMode ?: page.initialMediaSelectorMode`.
@@ -793,6 +836,18 @@ open class EpisodeViewModel(
         )
     }
 
+    val danmakuQualityFilterFlow = settingsRepository.danmakuFilterConfig.flow
+        .map { it.qualityFilter }
+        .distinctUntilChanged()
+
+    private val danmakuFilterWrites = MonoTasker(backgroundScope)
+
+    fun setDanmakuQualityFilter(filter: DanmakuQualityFilter) {
+        danmakuFilterWrites.launchNext {
+            settingsRepository.danmakuFilterConfig.update { copy(qualityFilter = filter) }
+        }
+    }
+
     fun setDanmakuTextConversionOverride(serviceId: DanmakuServiceId, target: DanmakuTextConversion?) {
         launchInBackground {
             settingsRepository.danmakuTextConversionOverrides.update {
@@ -834,6 +889,7 @@ open class EpisodeViewModel(
         danmakuRepository = danmakuRepository,
         getDanmakuRegexFilterListFlowUseCase = getDanmakuRegexFilterListFlowUseCase,
         danmakuTextConversion = danmakuTextConversionFlow,
+        qualityFilter = danmakuQualityFilterFlow,
         backgroundScope = backgroundScope,
         sharingStarted = SharingStarted.WhileSubscribed(5_000),
     )
@@ -866,6 +922,7 @@ open class EpisodeViewModel(
                         withContext(Dispatchers.Main) {
                             player.currentPositionMillis.value
                         },
+                        replaceExisting = event.replaceExisting,
                     )
                 }
             }
@@ -875,31 +932,14 @@ open class EpisodeViewModel(
         replay = 1,
     ) // This is lazy. If user puts app into background, queries will abort.
 
-    val allDanmakuListFlow = combine(
-        episodeDanmakuLoader.allDanmakuFlow,
-        danmakuRepository.selfId,
-    ) { danmakuList, selfId ->
-        danmakuList.map {
-            DanmakuPresentation(it, isSelf = selfId == it.senderId)
-        }
-    }.shareInBackground(
+    val danmakuListState = DanmakuListStateProducer(
+        displayFlow = episodeDanmakuLoader.displayFlow,
+        selfId = danmakuRepository.selfId,
+    ).stateFlow.stateIn(
+        backgroundScope,
         started = SharingStarted.WhileSubscribed(5000),
-        replay = 1,
+        initialValue = DanmakuListState.Loading,
     )
-
-    val danmakuListStateProducer = DanmakuListStateProducer(
-        danmakuFlow = allDanmakuListFlow,
-        fetchResultsFlow = episodeDanmakuLoader.fetchResults,
-        textConversion = danmakuTextConversionFlow,
-    )
-
-    val danmakuListState = danmakuListStateProducer.stateFlow
-        .stateIn(
-            backgroundScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = DanmakuListState.Loading,
-        )
-
 
     private val commentStateRestarter = FlowRestarter()
     private val commentLoadFailureChannel = Channel<Throwable>(Channel.BUFFERED)
@@ -999,6 +1039,26 @@ open class EpisodeViewModel(
             backgroundScope = backgroundScope,
         )
     }
+
+    /**
+     * 删除自己的评论. 删除成功后不重新加载列表, 只把这条评论从列表或打开着的 thread 里去掉.
+     */
+    @OptIn(UnsafeEpisodeSessionApi::class)
+    val commentDeleteState: CommentDeleteState = CommentDeleteState(
+        onDelete = { request ->
+            episodeCommentRepository.deleteComment(
+                // 用评论所属集而非当前播放集: 自动连播/页内切集后两者可能不一致
+                episodeId = request.comment.episodeId ?: episodeIdFlow.first().toLong(),
+                commentId = request.comment.sourceCommentId,
+            )
+            commentThreadHost.onCommentDeleted(
+                request,
+                listState = episodeCommentState,
+                refreshList = { commentStateRestarter.restart() },
+            )
+        },
+        backgroundScope = backgroundScope,
+    )
 
     /**
      * 从评论列表打开 [comment] 的 thread, 列表里已有的这条评论作为快照先显示.

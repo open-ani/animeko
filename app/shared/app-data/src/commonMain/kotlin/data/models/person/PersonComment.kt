@@ -50,6 +50,8 @@ data class PersonComment(
     val likeCount: Int = 0,
     /** 当前登录用户对这条评论的投票, 未投票或未登录时为 `null`. */
     val selfVote: CommentVoteValue? = null,
+    /** 当前登录用户能否删除这条评论 (只有作者本人可以), 由服务端给出. */
+    val canDelete: Boolean = false,
     /** 楼中楼回复直接回复的另一条回复的稳定 id; 回复的是根评论, 或本身是根评论时为 `null`. */
     val parentStableId: String? = null,
     /** [parentStableId] 的作者, 用于显示 "回复 @某人". [parentStableId] 有值而它为 `null` 时, 父评论已被删除. */

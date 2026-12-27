@@ -51,6 +51,9 @@ class HlsFixtureOrigin : AutoCloseable {
 
     val chunkedPaths: MutableSet<String> = ConcurrentHashMap.newKeySet()
     val failPaths: MutableMap<String, Int> = ConcurrentHashMap()
+
+    /** 请求必须带有的头 (名称小写 -> 值), 缺少或不符时回 403. 用于模拟校验 Referer 的源站. */
+    val requiredHeaders: MutableMap<String, String> = ConcurrentHashMap()
     val extraBodies: MutableMap<String, ByteArray> = ConcurrentHashMap()
 
     private val recorded = ConcurrentLinkedQueue<RecordedRequest>()
@@ -93,6 +96,10 @@ class HlsFixtureOrigin : AutoCloseable {
             }
             failPaths[path]?.let { status ->
                 exchange.sendResponseHeaders(status, -1)
+                return
+            }
+            if (requiredHeaders.any { (name, value) -> headers[name] != value }) {
+                exchange.sendResponseHeaders(403, -1)
                 return
             }
             val body = resource(path)

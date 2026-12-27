@@ -205,6 +205,26 @@ open class AniEpisodeCommentService(
             throw RepositoryException.wrapOrThrowCancellation(e)
         }
     }
+
+    /**
+     * 删除自己发的评论 (根评论或楼中楼回复). [commentId] 是 Ani 评论的 `sourceCommentId`.
+     * 只有 [EpisodeComment.canDelete] 的评论可以删除.
+     */
+    open suspend fun deleteEpisodeComment(
+        episodeId: Long,
+        commentId: String,
+    ) = withContext(ioDispatcher) {
+        try {
+            episodesApi.invoke {
+                deleteEpisodeComment(
+                    episodeId = episodeId,
+                    commentId = commentId,
+                ).body()
+            }
+        } catch (e: Exception) {
+            throw RepositoryException.wrapOrThrowCancellation(e)
+        }
+    }
 }
 
 /**
@@ -251,6 +271,7 @@ fun AniEpisodeComment.toEpisodeComment(): EpisodeComment {
         replyCount = replyCount,
         likeCount = likeCount,
         selfVote = selfVote?.toCommentVoteValue(),
+        canDelete = canDelete,
     )
 }
 
@@ -274,6 +295,7 @@ internal fun AniEpisodeCommentReply.toEpisodeComment(
         canReply = source == EpisodeCommentSource.ANI,
         likeCount = likeCount,
         selfVote = selfVote?.toCommentVoteValue(),
+        canDelete = canDelete,
         parentStableId = parentId,
         replyTo = replyToAuthor?.toUserInfo(),
     )

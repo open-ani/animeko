@@ -34,6 +34,7 @@ import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.cache_details_download_state
 import me.him188.ani.app.ui.lang.cache_details_engine_not_running
 import me.him188.ani.app.ui.lang.cache_details_error
+import me.him188.ani.app.ui.lang.cache_details_error_unplayable
 import me.him188.ani.app.ui.lang.cache_details_http_state_canceled
 import me.him188.ani.app.ui.lang.cache_details_http_state_initializing
 import me.him188.ani.app.ui.lang.cache_details_http_state_merging
@@ -58,6 +59,7 @@ import me.him188.ani.app.ui.lang.cache_details_torrent_timed_out
 import me.him188.ani.app.ui.lang.cache_details_transfer
 import me.him188.ani.app.ui.lang.cache_details_transfer_summary
 import me.him188.ani.datasources.api.topic.FileSize
+import me.him188.ani.utils.httpdownloader.DownloadErrorCode
 import me.him188.ani.utils.httpdownloader.DownloadStatus
 import org.jetbrains.compose.resources.stringResource
 
@@ -151,7 +153,17 @@ internal fun LazyGridScope.downloaderDetailsItems(details: DownloaderDetails, un
             if (error != null) {
                 item {
                     ListItem(
-                        headlineContent = { Text(stringResource(Lang.cache_details_error)) },
+                        headlineContent = {
+                            Text(
+                                stringResource(
+                                    when (error.code) {
+                                        DownloadErrorCode.UNPLAYABLE_OUTPUT -> Lang.cache_details_error_unplayable
+                                        DownloadErrorCode.NO_MEDIA_LIST,
+                                        DownloadErrorCode.UNEXPECTED_ERROR -> Lang.cache_details_error
+                                    },
+                                ),
+                            )
+                        },
                         leadingContent = { Icon(Icons.Rounded.ErrorOutline, contentDescription = null) },
                         supportingContent = {
                             SelectionContainer {
