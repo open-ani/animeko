@@ -10,6 +10,14 @@ Ani 目前支持缓存许多类型。主要可以分为三类：
 
 BT 资源由 BT 引擎处理（Anitorrent），HTTP 和 HLS 资源由下载器 `HttpDownloader` 处理。
 
+## BT 文件的完成状态
+
+完成的文件作为本地文件直接播放，记为完成的剧集在重启后也不再经过 BT 引擎（`LocalFileMediaCache`），
+缺少的数据不会再被补上。因此完成状态不能早于数据完整：与文件有关的 piece 全部通过校验，文件才算完成。
+合集里文件的首尾 piece 通常与相邻文件共用，统计已下载字节数时只计入属于本文件的部分；
+按整个 piece 的大小统计时，还缺一个 piece 字节数就可能已经达到文件长度。
+进度是浮点数，只在字节数达到文件长度时取 `1`。
+
 ## BT 缓存的持久化
 
 `TorrentMediaCacheEngine` 用两张表记录 BT 缓存：`torrent_cache` 以 `mediaId` 为主键保存种子数据与下载目录，
