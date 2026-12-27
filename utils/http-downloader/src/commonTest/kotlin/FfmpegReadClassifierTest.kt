@@ -15,7 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 /**
- * 日志取自 FFmpeg 8.0.1 对相应文件的实际输出.
+ * 除注明的以外, 日志取自 FFmpeg 8.0.1 对相应文件的实际输出, 只改了路径.
  */
 class FfmpegReadClassifierTest {
     @Test
@@ -105,6 +105,7 @@ class FfmpegReadClassifierTest {
     @Test
     fun `mp4 missing bytes in the middle is broken`() {
         // 缺口之后的数据全部错位, 各个流的 parser 为每个数据包报错, 直到末尾的数据包读不完整.
+        // parser 的两行取自实际输出, 其余几行的数字是另写的.
         val result = classify(
             INVALID_DATA_EXIT_CODE,
             "[16] [h264 @ 0x846a0c000] Invalid NAL unit size (-117361343 > 3146).",
@@ -137,6 +138,7 @@ class FfmpegReadClassifierTest {
 
     @Test
     fun `io error while reading mp4 is inconclusive`() {
+        // 没有实际复现过, 按 fftools 报告读取错误的格式写的.
         val result = classify(
             -5,
             "[16] [in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x846d58000] Error during demuxing: Input/output error",
@@ -169,6 +171,7 @@ class FfmpegReadClassifierTest {
 
     @Test
     fun `output failure is inconclusive`() {
+        // 取自输出所在目录不存在时的输出, 路径换成了 Windows 的空设备.
         val cannotOpen = classify(
             -2,
             "[8] [out#0/matroska @ 0x846d58140] Error opening output NUL: No such file or directory",
@@ -195,7 +198,7 @@ class FfmpegReadClassifierTest {
     @Test
     fun `failure without log is inconclusive`() {
         assertEquals(FfmpegReadResult.Inconclusive, classify(1))
-        // iOS 的 FFmpegKit 在命令失败时追加的多行调试信息.
+        // iOS 的 FFmpegKit 在命令失败时追加的多行调试信息, 按它的源码写的.
         assertEquals(
             FfmpegReadResult.Inconclusive,
             classifyFfmpegRead(
