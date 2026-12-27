@@ -79,6 +79,7 @@ import me.him188.ani.app.domain.foundation.WebSourceIdentityFeatureHandler
 import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider
 import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider.HoldingInstanceMatrix
 import me.him188.ani.app.domain.foundation.DefaultVersionExpiryService
+import me.him188.ani.app.domain.foundation.EngineDispatcherFeatureHandler
 import me.him188.ani.app.domain.foundation.DistributionChannelFeatureHandler
 import me.him188.ani.app.domain.foundation.GlobalHttpEventBus
 import me.him188.ani.app.domain.foundation.GlobalHttpEvents
@@ -113,6 +114,7 @@ import me.him188.ani.app.domain.mediasource.web.captcha.WebSourceIdentityRegistr
 import me.him188.ani.app.domain.media.cache.PikPakWebM3uCacheMigration
 import me.him188.ani.app.domain.media.cache.engine.HttpMediaCacheEngine
 import me.him188.ani.app.domain.media.cache.engine.KtorPersistentHttpDownloader
+import me.him188.ani.app.domain.media.cache.engine.getMediaDownloadClient
 import me.him188.ani.app.domain.media.cache.engine.AlwaysUseTorrentEngineAccess
 import me.him188.ani.app.domain.media.cache.engine.MediaCacheEngineKey
 import me.him188.ani.app.domain.media.cache.engine.TorrentMediaCacheEngine
@@ -220,6 +222,7 @@ private fun KoinApplication.otherModules(
                 CookieJarFeatureHandler, // web 数据源统一 cookie jar (构造时注入)
                 WebSourceIdentityFeatureHandler, // web 数据源 per-host UA 对齐
                 MaxRequestsPerHostFeatureHandler,
+                EngineDispatcherFeatureHandler,
             ),
         )
     }
@@ -441,7 +444,7 @@ private fun KoinApplication.otherModules(
         single<HttpDownloader> {
             KtorPersistentHttpDownloader(
                 dao = database.httpCacheDownloadStateDao(),
-                get<HttpClientProvider>().get(),
+                client = get<HttpClientProvider>().getMediaDownloadClient(),
                 fileSystem = SystemFileSystem,
                 baseSaveDir = get<MediaSaveDirProvider>().saveDir
                     .let { Path(it).resolve(HttpMediaCacheEngine.MEDIA_CACHE_DIR) },

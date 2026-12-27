@@ -1356,6 +1356,7 @@ class KtorHttpDownloaderTest {
             baseSaveDir = Path(tempDir),
             parentScope = backgroundScope,
             ioDispatcher = testDispatcher,
+            maxConcurrentRequests = 12,
         )
         try {
             repeat(40) { index ->

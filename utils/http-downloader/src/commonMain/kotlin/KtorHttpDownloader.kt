@@ -106,13 +106,13 @@ open class KtorHttpDownloader(
     private val m3u8Parser: M3u8Parser = DefaultM3u8Parser,
     parentScope: CoroutineScope,
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
+    maxConcurrentRequests: Int = 64,
 ) : HttpDownloader {
 
     protected val scope = parentScope.childScope()
 
-    // 同一下载器的所有任务共用额度. 按每个文件默认 3 个并发分片计算, 12 个许可可供 4 个文件同时使用.
-    // OkHttp 读取响应体会阻塞 IO 线程, 只限制每个文件的并发无法约束批量恢复下载时的总占用.
-    private val requestSlots = Semaphore(12)
+    // 同一下载器的所有任务共用额度. 单文件的分片并发限制无法约束批量恢复时的连接数和阻塞读取数.
+    private val requestSlots = Semaphore(maxConcurrentRequests)
 
     private val _progressFlow = MutableSharedFlow<DownloadProgress>(
         replay = 1,

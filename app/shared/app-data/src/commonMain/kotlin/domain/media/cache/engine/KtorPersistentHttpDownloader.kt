@@ -18,6 +18,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.FileSystem
 import kotlinx.io.files.Path
 import me.him188.ani.app.data.persistent.database.dao.HttpCacheDownloadStateDao
+import me.him188.ani.app.domain.foundation.HttpClientProvider
+import me.him188.ani.app.domain.foundation.get
 import me.him188.ani.utils.coroutines.IO_
 import me.him188.ani.utils.httpdownloader.DownloadId
 import me.him188.ani.utils.httpdownloader.DownloadState
@@ -30,8 +32,19 @@ import me.him188.ani.utils.ktor.ScopedHttpClient
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.logging.warn
+import me.him188.ani.utils.platform.currentPlatform
+import me.him188.ani.utils.platform.isDesktop
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
+
+// 桌面端允许 40 个文件各下载 3 个分片. 移动端限制同时占用的线程与连接数.
+private val maxCacheRequests = if (currentPlatform().isDesktop()) 128 else 64
+
+// Ktor 的 OkHttp 引擎在自己的调度器上阻塞读取响应体. 即使每个请求都在等待数据,
+// 引擎也有额外的并发额度用于处理取消和收尾. 写文件的协程与网络读取分开调度.
+private val cacheNetworkDispatcher = Dispatchers.IO_.limitedParallelism(maxCacheRequests + 8)
+
+fun HttpClientProvider.getMediaDownloadClient(): ScopedHttpClient = get(engineDispatcher = cacheNetworkDispatcher)
 
 /**
  * A persistent version of [me.him188.ani.utils.httpdownloader.KtorHttpDownloader] that automatically:
@@ -55,6 +68,7 @@ class KtorPersistentHttpDownloader(
     m3u8Parser = m3u8Parser,
     parentScope = scope,
     ioDispatcher = ioDispatcher,
+    maxConcurrentRequests = maxCacheRequests,
 ) {
     override suspend fun init() {
         super.init()
