@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider
@@ -32,6 +33,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -300,6 +303,34 @@ class CastMediaPublisherTest {
             val invalid = request(media.uri, range = "bytes=300000-")
             assertEquals(416, invalid.status)
             assertEquals("bytes */200000", invalid.headers["content-range"])
+        }
+    }
+
+    @Test
+    fun `file relay serves multiple chunks while default IO is busy`() = withFile("mp4") { data, bytes ->
+        publish(data).use { media ->
+            coroutineScope {
+                // 模拟 OkHttp 在默认 IO 上阻塞读取响应体. 只在本机的一次 Range 请求期间占用这些线程.
+                val parallelism = Integer.getInteger(
+                    "kotlinx.coroutines.io.parallelism", maxOf(64, Runtime.getRuntime().availableProcessors()),
+                )
+                val started = CountDownLatch(parallelism)
+                val release = CountDownLatch(1)
+                repeat(parallelism) {
+                    launch(Dispatchers.IO) {
+                        started.countDown()
+                        assertTrue(release.await(10, TimeUnit.SECONDS), "relay waited for default IO")
+                    }
+                }
+                try {
+                    assertTrue(started.await(5, TimeUnit.SECONDS))
+                    val part = request(media.uri, range = "bytes=10000-169999")
+                    assertEquals(206, part.status)
+                    assertContentEquals(bytes.copyOfRange(10_000, 170_000), part.body)
+                } finally {
+                    release.countDown()
+                }
+            }
         }
     }
 

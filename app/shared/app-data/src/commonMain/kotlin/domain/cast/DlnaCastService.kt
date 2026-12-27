@@ -11,12 +11,18 @@ package me.him188.ani.app.domain.cast
 
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import me.him188.ani.app.domain.cast.dlna.DlnaMediampPlayer
 import me.him188.ani.app.domain.cast.dlna.DlnaRendererClient
 import me.him188.ani.app.domain.foundation.HttpClientProvider
 import me.him188.ani.app.domain.media.hls.HlsPlaybackPreparer
+import me.him188.ani.utils.coroutines.IO_
 import me.him188.ani.utils.ktor.createDefaultHttpClient
 import me.him188.ani.utils.ktor.engineDirectConnection
+
+// Dispatchers.IO 的视图和默认 IO 共享线程, 各自计算并发额度. 即使后台网络读取占满默认 IO,
+// 局域网控制请求和本机媒体读取也能继续. 所有投屏会话和转发连接共用这一份额度.
+internal val castIoDispatcher = Dispatchers.IO_.limitedParallelism(8)
 
 /**
  * DLNA 投屏的装配: 提供设备搜索 [discovery] 与投屏播放器 [playerFactory].
@@ -37,6 +43,7 @@ class DlnaCastService(
     private val lanClient: HttpClient by lazy {
         createDefaultHttpClient(bare = true) {
             engineDirectConnection()
+            engine { dispatcher = castIoDispatcher }
             expectSuccess = false
         }
     }
@@ -46,6 +53,11 @@ class DlnaCastService(
     val discovery: CastDeviceDiscovery = DlnaCastDeviceDiscovery({ lanClient }, scope)
 
     val playerFactory: CastPlayerFactory = CastPlayerFactory { device, parentCoroutineContext ->
-        DlnaMediampPlayer(DlnaRendererClient(lanClient, device), publisher, parentCoroutineContext)
+        DlnaMediampPlayer(
+            DlnaRendererClient(lanClient, device),
+            publisher,
+            parentCoroutineContext,
+            ioDispatcher = castIoDispatcher,
+        )
     }
 }
