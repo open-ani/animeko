@@ -34,11 +34,8 @@ import kotlin.coroutines.cancellation.CancellationException
 
 internal actual val PlatformSsdpTransport: SsdpTransport = KtorNetworkSsdpTransport(::localIpv4Networks)
 
-/**
- * 本机各张网卡所在的 IPv4 网段, 不含回环与点对点链路 (蜂窝网络, VPN).
- */
 @OptIn(ExperimentalForeignApi::class)
-internal fun localIpv4Networks(): List<Ipv4Network> = memScoped {
+internal actual fun localIpv4Networks(): List<Ipv4Network> = memScoped {
     val head = alloc<CPointerVar<ifaddrs>>()
     if (getifaddrs(head.ptr) != 0) return emptyList()
     try {
@@ -68,7 +65,7 @@ internal fun localIpv4Networks(): List<Ipv4Network> = memScoped {
     }
 }
 
-internal actual suspend fun localAddressFor(remoteHost: String): String? {
+internal actual suspend fun routedLocalAddress(remoteHost: String): String? {
     val selector = SelectorManager(Dispatchers.IO_)
     return try {
         // UDP 的 connect 不发包, 只让系统按路由表选出本地地址

@@ -96,7 +96,7 @@ class SsdpSweepTest {
 
                     val response = transport
                         .search(listOf(Ssdp.searchRequest(Ssdp.MEDIA_RENDERER)), 1.seconds) { emptyList() }
-                        .mapNotNull { Ssdp.parseSearchResponse(it) }
+                        .mapNotNull { Ssdp.parseSearchResponse(it.text) }
                         .first()
 
                     assertEquals("http://127.0.0.1:49152/description.xml", response.location)
