@@ -40,6 +40,7 @@ import kotlinx.serialization.encoding.*
  * @param canReply
  * @param source
  * @param likeCount
+ * @param canDelete
  * @param author
  * @param selfVote
  */
@@ -68,6 +69,8 @@ data class AniEpisodeComment (
     @SerialName(value = "source") @Required val source: AniEpisodeCommentSource,
 
     @SerialName(value = "likeCount") @Required val likeCount: kotlin.Int,
+
+    @SerialName(value = "canDelete") @Required val canDelete: kotlin.Boolean,
 
     @SerialName(value = "author") val author: AniEpisodeCommentAuthor? = null,
 

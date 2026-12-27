@@ -226,6 +226,24 @@ open class AniPersonCommentService(
         }
     }
 
+    /**
+     * 删除自己发的评论 (根评论或楼中楼回复). [commentId] 是 Ani 评论的 `sourceCommentId`.
+     * 只有 [PersonComment.canDelete] 的评论可以删除.
+     */
+    open suspend fun deleteComment(target: PersonCommentTarget, commentId: String) {
+        call {
+            when (target) {
+                is PersonCommentTarget.Person -> personsApi {
+                    deletePersonComment(target.personId.toLong(), commentId).body()
+                }
+
+                is PersonCommentTarget.Character -> charactersApi {
+                    deleteCharacterComment(target.characterId.toLong(), commentId).body()
+                }
+            }
+        }
+    }
+
     private suspend inline fun <R> call(crossinline block: suspend () -> R): R = withContext(ioDispatcher) {
         try {
             block()
@@ -258,6 +276,7 @@ fun AniPersonComment.toPersonComment(): PersonComment {
         replyCount = replyCount,
         likeCount = likeCount,
         selfVote = selfVote?.toCommentVoteValue(),
+        canDelete = canDelete,
     )
 }
 
@@ -276,6 +295,7 @@ internal fun AniPersonCommentReply.toPersonComment(source: PersonCommentSource):
         canReply = source == PersonCommentSource.ANI,
         likeCount = likeCount,
         selfVote = selfVote?.toCommentVoteValue(),
+        canDelete = canDelete,
         parentStableId = parentId,
         replyTo = replyToAuthor?.toUserInfo(),
     )

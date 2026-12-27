@@ -156,6 +156,40 @@ open class CharactersAniApi : ApiClient {
 
 
     /**
+     * Delete own Ani character comment
+     * 删除自己发的 Ani 角色评论. 根评论与楼中楼回复都可以删除, 删除后不可恢复. 删除根评论后, 它下面的全部回复一并不再显示. &#x60;commentId&#x60; 是响应里的 &#x60;sourceCommentId&#x60; (裸 UUID), 不是带 &#x60;ani:&#x60; 前缀的 &#x60;id&#x60;. 只能删除响应里 &#x60;canDelete&#x3D;true&#x60; 的评论: 不是作者本人时 403; 评论不存在、已删除或不属于该人物/角色时 404.
+     * @param characterId
+     * @param commentId
+     * @return kotlin.Any
+     */
+    @Suppress("UNCHECKED_CAST")
+    open suspend fun deleteCharacterComment(characterId: kotlin.Long, commentId: kotlin.String): HttpResponse<kotlin.Any> {
+
+        val localVariableAuthNames = listOf<String>("auth-jwt")
+
+        val localVariableBody =
+            io.ktor.client.utils.EmptyContent
+
+        val localVariableQuery = mutableMapOf<String, List<String>>()
+        val localVariableHeaders = mutableMapOf<String, String>()
+
+        val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.DELETE,
+            "/v2/characters/{characterId}/comments/{commentId}".replace("{" + "characterId" + "}", "$characterId").replace("{" + "commentId" + "}", "$commentId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+        )
+
+        return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+        ).wrap()
+    }
+
+
+    /**
      * Get character comment
      * 获取一条根评论, 供评论详情 (thread) 页使用. 响应的 &#x60;briefReplies&#x60; 为空, 回复用 &#x60;.../replies&#x60; 分页获取. &#x60;commentId&#x60; 接受列表响应里的稳定 &#x60;id&#x60; (&#x60;ani:&lt;uuid&gt;&#x60; / &#x60;bangumi:&lt;id&gt;&#x60;), 也接受裸 UUID (视为 Ani 评论). 评论不存在、已删除、不属于该人物/角色, 或者是楼中楼回复时 404. Bangumi 评论来自与列表相同的缓存; 上游故障且没有可用的旧结果时 503, 不像列表那样降级. 登录时带 &#x60;selfVote&#x60; 与贴纸回应的 &#x60;selected&#x60;.
      * @param characterId

@@ -9,25 +9,28 @@
 
 package me.him188.ani.danmaku.dandanplay
 
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import me.him188.ani.danmaku.api.DanmakuInfo
@@ -54,6 +57,9 @@ import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.thisLogger
 import me.him188.ani.utils.logging.warn
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.seconds
 
 class DandanplayDanmakuProvider(
     dandanplayAppId: String,
@@ -75,16 +81,32 @@ class DandanplayDanmakuProvider(
 
     fun fetchAutomaticUpdates(
         request: DanmakuFetchRequest,
-        filteredCache: suspend () -> List<DanmakuFetchResult>? = { null },
+        cachedResults: suspend () -> List<DanmakuFetchResult>? = { null },
         fileMatchRequests: Flow<DanmakuFetchRequest> = flowOf(request),
+        onServerEpisode: (Long) -> Unit = {},
     ): Flow<List<DanmakuFetchResult>> = channelFlow {
         val source = poolSource?.takeIf { it.enabled }
+        val offline = if (source == null) launch {
+            runCatchingCancellable { cachedResults() }.getOrNull()?.let { send(it) }
+        } else null
         val exact = DanmakuMatchMethod.ExactId(request.subjectId, request.episodeId)
-        val serverMatch = MutableStateFlow<EpisodeMatch?>(null)
+        val serverMatch = MutableStateFlow(DandanplayMapping())
         val primaryPool = async {
-            runCatchingCancellable {
-                source?.byEpisode(request.episodeId) { serverMatch.value = EpisodeMatch(it, exact) }
+            val pool = runCatchingCancellable {
+                source?.byEpisode(request.episodeId) { id ->
+                    if (serverMatch.value.id != id) {
+                        onServerEpisode(id)
+                        serverMatch.value = DandanplayMapping(id)
+                    }
+                }
             }.getOrNull()
+            // READY 由过滤池直接接管，避免同时唤醒直连或确认尚未核对的临时匹配。
+            if (pool is DandanplayPoolResult.Ready) {
+                if (pool.episodeId != serverMatch.value.id) onServerEpisode(pool.episodeId)
+            } else {
+                serverMatch.value = serverMatch.value.copy(settled = true)
+            }
+            pool
         }
         val titleMatcher = DanmakuMatchers.mostRelevant(
             request.subjectPrimaryName,
@@ -123,21 +145,28 @@ class DandanplayDanmakuProvider(
                     }
                     try {
                         if (source == null) {
-                            send(fetchDirect(match.await()))
+                            val episode = match.await()
+                            val results = fetchDirect(episode)
+                            if (episode != null) offline?.cancelAndJoin()
+                            send(results)
                         } else {
-                            dandanplayPoolUpdates(filteredCache, fetchPool = {
-                                when (val pool = primaryPool.await()) {
-                                    is DandanplayPoolResult.Ready -> pool.toResults(exact)
-                                    DandanplayPoolResult.Unmatched -> match.await()?.let { source.fetchMatchedPool(it) }
-                                    null -> null
-                                }
-                            }, awaitDirectDeadline = { directDeadline.join() }, fetchDirect = {
-                                fetchDirect(serverMatch.value ?: match.await())
-                            }).collect { send(it) }
+                            dandanplayPoolUpdates(
+                                cachedResults = cachedResults,
+                                fetchPool = {
+                                    when (val pool = primaryPool.await()) {
+                                        is DandanplayPoolResult.Ready -> pool.toResults(exact)
+                                        DandanplayPoolResult.Unmatched -> match.await()?.let { source.fetchMatchedPool(it) }
+                                        null -> null
+                                    }
+                                },
+                                awaitDirectDeadline = { directDeadline.join() },
+                                serverEpisode = serverMatch,
+                                directUpdates = directUpdates(match, serverMatch, exact),
+                            ).collect { send(it) }
                         }
                         // 按集或标题确定的匹配与所选文件无关。
                         if (!firstFile.isCompleted || primaryPool.await() is DandanplayPoolResult.Ready ||
-                            serverMatch.value != null
+                            serverMatch.value.id != null
                         ) {
                             observeFiles.cancel()
                             changes.close()
@@ -145,6 +174,7 @@ class DandanplayDanmakuProvider(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        offline?.join()
                         if (!firstFile.isCompleted) throw e
                         logger.warn(e) { "Could not fetch danmaku for the selected file" }
                         send(listOf(DanmakuFetchResult.noMatch(providerId, mainServiceId)))
@@ -162,6 +192,55 @@ class DandanplayDanmakuProvider(
 
     private data class EpisodeMatch(val id: Long, val method: DanmakuMatchMethod)
 
+    /** 直连可以先用本地匹配。服务端确认另一集时，取消旧请求并替换临时弹幕。 */
+    private fun directUpdates(
+        local: Deferred<EpisodeMatch?>,
+        server: StateFlow<DandanplayMapping>,
+        exact: DanmakuMatchMethod,
+    ): Flow<List<DanmakuFetchResult>> = channelFlow {
+        val firstMapping = async { server.first { it.id != null || it.settled } }
+        val matches = flow {
+            if (server.value.id == null && !server.value.settled) {
+                select {
+                    firstMapping.onJoin {}
+                    local.onJoin {}
+                }
+            }
+            if (server.value.id == null && !server.value.settled && local.isCompleted) {
+                // 本地匹配失败时，仍可用随后到达的服务端映射。
+                runCatchingCancellable { local.await() }.getOrNull()?.let { emit(it) }
+            }
+            var mapping = firstMapping.await()
+            while (true) {
+                emit(mapping.id?.let { EpisodeMatch(it, exact) } ?: local.await())
+                if (mapping.settled) break
+                mapping = server.first { it.settled || it.id != mapping.id }
+            }
+        }
+        var hasProvisionalComments = false
+        matches.distinctUntilChangedBy { it?.id }.collectLatest { match ->
+            if (hasProvisionalComments) {
+                // 先撤下错集弹幕，正确剧集的直连也可能耗时或失败。
+                send(listOf(DanmakuFetchResult.noMatch(providerId, mainServiceId)))
+            }
+            hasProvisionalComments = false
+            val result = runCatchingCancellable { fetchDirect(match) }
+            val current = server.value
+            if (result.isSuccess && !current.settled && (current.id == null || current.id == match?.id)) {
+                val comments = result.getOrThrow()
+                send(comments.map {
+                    DanmakuFetchResult(
+                        it.providerId, it.matchInfo, it.list,
+                        directDandanplayEpisodeId = it.directDandanplayEpisodeId, isProvisional = true,
+                    )
+                })
+                hasProvisionalComments = comments.any { it.list.isNotEmpty() }
+            }
+            val confirmed = server.first { it.settled || (it.id != null && it.id != match?.id) }
+            if (confirmed.id == null || confirmed.id == match?.id) send(result.getOrThrow())
+        }
+    }
+
     private suspend fun DandanplayPoolSource.fetchMatchedPool(match: EpisodeMatch): List<DanmakuFetchResult>? =
         (byDandanplayEpisode(match.id) as? DandanplayPoolResult.Ready)?.toResults(match.method)
 
@@ -172,11 +251,15 @@ class DandanplayDanmakuProvider(
         items: List<DanmakuInfo>,
         method: DanmakuMatchMethod,
         filteredEpisodeId: Long? = null,
+        directEpisodeId: Long? = null,
     ): List<DanmakuFetchResult> {
         val groups = items.groupBy { it.serviceId }.toMutableMap()
         groups.getOrPut(DanmakuServiceId.Dandanplay) { emptyList() }
         return groups.map { (service, list) ->
-            DanmakuFetchResult(providerId, DanmakuMatchInfo(service, list.size, method), list, filteredEpisodeId)
+            DanmakuFetchResult(
+                providerId, DanmakuMatchInfo(service, list.size, method), list, filteredEpisodeId,
+                directDandanplayEpisodeId = directEpisodeId,
+            )
         }
     }
 
@@ -530,7 +613,9 @@ class DandanplayDanmakuProvider(
         if (match == null) return listOf(DanmakuFetchResult.noMatch(providerId, mainServiceId))
         val comments = dandanplayClient.getDanmakuList(match.id)
         logger.info { "${DanmakuServiceId.Dandanplay} Fetched danmaku list: ${comments.size}" }
-        return categorizeByService(comments.mapNotNull { it.toDanmakuOrNull()?.withDirectOrigin() }, match.method)
+        return categorizeByService(
+            comments.mapNotNull { it.toDanmakuOrNull()?.withDirectOrigin() }, match.method, directEpisodeId = match.id,
+        )
     }
 
     override suspend fun fetchSubjectList(name: String): List<DanmakuSubject> = withContext(defaultDispatcher) {
@@ -571,9 +656,9 @@ class DandanplayDanmakuProvider(
             emit(fetchDirect(match))
         } else {
             emitAll(dandanplayPoolUpdates(
-                filteredCache = { getFilteredCacheById(episodeId) },
+                cachedResults = { getFilteredCacheById(episodeId) },
                 fetchPool = { source.fetchMatchedPool(match) },
-                fetchDirect = { fetchDirect(match) },
+                directUpdates = flow { emit(fetchDirect(match)) },
             ))
         }
     }.flowOn(defaultDispatcher)

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.DropdownMenu
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.comment_block_user
 import me.him188.ani.app.ui.lang.comment_copy_content
+import me.him188.ani.app.ui.lang.comment_delete
 import me.him188.ani.app.ui.lang.comment_open_in_bangumi
 import me.him188.ani.app.ui.lang.comment_report
 import org.jetbrains.compose.resources.stringResource
@@ -39,6 +41,7 @@ object CommentContextMenuTestTags {
     const val OpenOriginal = "CommentContextMenu:openOriginal"
     const val BlockAuthor = "CommentContextMenu:block"
     const val Report = "CommentContextMenu:report"
+    const val Delete = "CommentContextMenu:delete"
 }
 
 /**
@@ -50,6 +53,7 @@ object CommentContextMenuTestTags {
  * @param onOpenOriginal 在来源平台 (Bangumi) 打开. `null` 时隐藏, 仅 Bangumi 源评论应显示.
  * @param onBlockAuthor 拉黑评论作者 (本地屏蔽). `null` 时隐藏.
  * @param onReport 举报评论. `null` 时隐藏, 以 error 色展示.
+ * @param onDelete 删除评论. `null` 时隐藏, 以 error 色展示. 只应对当前用户可删除的评论传入.
  */
 @Composable
 fun CommentContextMenu(
@@ -60,6 +64,7 @@ fun CommentContextMenu(
     onOpenOriginal: (() -> Unit)? = null,
     onBlockAuthor: (() -> Unit)? = null,
     onReport: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     offset: DpOffset = DpOffset.Zero,
 ) {
     DropdownMenu(
@@ -89,7 +94,7 @@ fun CommentContextMenu(
                 },
             )
         }
-        if (onBlockAuthor != null || onReport != null) {
+        if (onBlockAuthor != null || onReport != null || onDelete != null) {
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
         }
         if (onBlockAuthor != null) {
@@ -115,6 +120,21 @@ fun CommentContextMenu(
                 onClick = {
                     onDismissRequest()
                     onReport()
+                },
+            )
+        }
+        if (onDelete != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(Lang.comment_delete)) },
+                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                modifier = Modifier.testTag(CommentContextMenuTestTags.Delete),
+                colors = MenuDefaults.itemColors(
+                    textColor = MaterialTheme.colorScheme.error,
+                    leadingIconColor = MaterialTheme.colorScheme.error,
+                ),
+                onClick = {
+                    onDismissRequest()
+                    onDelete()
                 },
             )
         }

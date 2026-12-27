@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import me.him188.ani.app.domain.cast.isCastDeviceUnreachable
 import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.MediaFetchSelectBundle
 import me.him188.ani.app.domain.media.DroppedFileMedia
@@ -46,6 +47,7 @@ import me.him188.ani.utils.logging.logger
 import org.koin.core.Koin
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.PlayerState
+import org.openani.mediamp.errorOrNull
 
 /**
  * 当播放失败时, 自动切换到下一个可选择的 media.
@@ -135,13 +137,7 @@ class SwitchMediaOnPlayerErrorExtension(
                 videoLoadingStateFlow, // 解析链接出错 (未匹配到链接)
                 playerStateFlow, // 解析成功, 但播放器出错 (无法链接到链接, 例如链接错误)
             ) { videoLoadingState, playerState ->
-                when {
-                    videoLoadingState is VideoLoadingState.Failed &&
-                            PlayerLoadErrorHandler.canRecoverBySwitching(videoLoadingState) -> PlayerErrorTrigger.LOAD_FAILED
-
-                    playerState.mediaStatus is MediaStatus.Error -> PlayerErrorTrigger.PLAYER_ERROR
-                    else -> null
-                }
+                PlayerLoadErrorHandler.errorTrigger(videoLoadingState, playerState)
             }.distinctUntilChanged()
                 .collectLatest { trigger ->
                     if (trigger != null) {
@@ -284,10 +280,24 @@ internal class PlayerLoadErrorHandler(
          * 换到另一个 media 是否有可能解决这次失败.
          *
          * 网页引擎不可用是环境问题而不是资源问题, 换源只会让每个网页资源以同样的方式失败一遍,
-         * 并且把真正的原因藏在一串"自动切换"之后. 此时保留报错让用户看到.
+         * 并且把真正的原因藏在一串"自动切换"之后. 此时保留报错让用户看到. 投屏设备不可达同理.
          */
         fun canRecoverBySwitching(state: VideoLoadingState.Failed): Boolean =
-            state !is VideoLoadingState.WebEngineUnavailable
+            state !is VideoLoadingState.WebEngineUnavailable && state !is VideoLoadingState.CastDeviceUnreachable
+
+        /**
+         * 当前的加载状态与播放器状态是否构成一次应当换源的失败, 是则返回失败的类型.
+         *
+         * 投屏设备在播放中掉线表现为播放器报错, 但它和加载时连不上设备一样不是资源的问题, 不换源.
+         */
+        fun errorTrigger(videoLoadingState: VideoLoadingState, playerState: PlayerState): PlayerErrorTrigger? = when {
+            videoLoadingState is VideoLoadingState.Failed && canRecoverBySwitching(videoLoadingState) ->
+                PlayerErrorTrigger.LOAD_FAILED
+
+            playerState.errorOrNull?.isCastDeviceUnreachable == true -> null
+            playerState.mediaStatus is MediaStatus.Error -> PlayerErrorTrigger.PLAYER_ERROR
+            else -> null
+        }
     }
 
     @VisibleForTesting

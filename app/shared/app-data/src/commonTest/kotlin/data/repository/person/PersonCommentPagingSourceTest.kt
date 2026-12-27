@@ -44,7 +44,7 @@ class PersonCommentPagingSourceTest {
                     items = listOf(
                         comment(
                             "ani:a", 100,
-                            replies = listOf(reply("ani:a1", 110)),
+                            replies = listOf(reply("ani:a1", 110, canDelete = true)),
                             reactions = listOf(AniEpisodeCommentReaction(value = "bgm1", count = 2, selected = true)),
                             likeCount = 3,
                             selfVote = AniCommentVoteValue.LIKE,
@@ -73,6 +73,9 @@ class PersonCommentPagingSourceTest {
         // 楼中楼继承根评论的来源, Ani 来源的回复在 thread 里可以被回复
         assertEquals(PersonCommentSource.ANI, ani.replies.single().source)
         assertEquals(true, ani.replies.single().canReply)
+        // 能否删除按每条评论由服务端给出, 根评论与它的回复互不影响
+        assertEquals(false, ani.canDelete)
+        assertEquals(true, ani.replies.single().canDelete)
         assertEquals("u", ani.author?.id)
 
         val bangumi = page.data[1]
@@ -205,10 +208,11 @@ class PersonCommentPagingSourceTest {
         reactions = reactions,
         source = if (bangumi) AniPersonCommentSource.BANGUMI else AniPersonCommentSource.ANIMEKO,
         likeCount = likeCount,
+        canDelete = false,
         selfVote = selfVote,
     )
 
-    private fun reply(id: String, createdAtMillis: Long) = AniPersonCommentReply(
+    private fun reply(id: String, createdAtMillis: Long, canDelete: Boolean = false) = AniPersonCommentReply(
         id = id,
         sourceCommentId = id.substringAfter(':'),
         contentBbcode = "reply $id",
@@ -216,6 +220,7 @@ class PersonCommentPagingSourceTest {
         author = AniEpisodeCommentAuthor(id = "u2", nickname = "nick2", avatarUrl = null),
         reactions = emptyList(),
         likeCount = 0,
+        canDelete = canDelete,
     )
 
     private fun refresh(loadSize: Int) = PagingSource.LoadParams.Refresh<String>(

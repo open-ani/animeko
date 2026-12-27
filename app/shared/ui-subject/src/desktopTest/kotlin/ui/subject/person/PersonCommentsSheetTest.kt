@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -23,6 +24,11 @@ import me.him188.ani.app.domain.comment.CommentContext
 import me.him188.ani.app.domain.comment.CommentImageStatusResult
 import me.him188.ani.app.domain.comment.CommentImageUploadResult
 import me.him188.ani.app.domain.comment.CommentSendResult
+import me.him188.ani.app.ui.comment.CommentContextMenuTestTags
+import me.him188.ani.app.ui.comment.CommentDeleteDialogTestTags
+import me.him188.ani.app.ui.comment.CommentDeleteHost
+import me.him188.ani.app.ui.comment.CommentDeleteRequest
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
 import me.him188.ani.app.ui.comment.CommentItemTestTags
 import me.him188.ani.app.ui.comment.CommentReportState
@@ -32,6 +38,7 @@ import me.him188.ani.app.ui.comment.UIRichText
 import me.him188.ani.app.ui.comment.createTestCommentState
 import me.him188.ani.app.ui.comment.createTestCommentThreadState
 import me.him188.ani.app.ui.comment.thread.CommentThreadHost
+import me.him188.ani.app.ui.comment.thread.onCommentDeleted
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.stateOf
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
@@ -42,17 +49,31 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * 人物评论 sheet 的交互: "写评论" 与点击 Ani 评论回复都把编辑器指向正确的目标; Bangumi 评论只读.
+ * 人物评论 sheet 的交互: "写评论" 与点击 Ani 评论回复都把编辑器指向正确的目标; Bangumi 评论只读; 自己的评论可以删除.
  */
 @OptIn(TestOnly::class)
 class PersonCommentsSheetTest {
     private val target = PersonCommentTarget.Person(42)
 
+    private val deleted = mutableListOf<CommentDeleteRequest>()
+
     private fun createState(scope: CoroutineScope, comments: List<UIComment>): PeopleCommentsState {
+        val commentState = createTestCommentState(scope, comments)
+        val threadHost = CommentThreadHost { key, snapshot ->
+            createTestCommentThreadState(scope, key = key, root = snapshot, replies = emptyList(), snapshot = snapshot)
+        }
         return PeopleCommentsState(
             target = target,
-            commentState = createTestCommentState(scope, comments),
+            commentState = commentState,
             reportState = CommentReportState(onSubmitReport = { _, _, _ -> }, backgroundScope = scope),
+            // 与 view model 的接线一致: 服务端删除成功后更新列表与打开着的 thread
+            deleteState = CommentDeleteState(
+                onDelete = { request ->
+                    deleted += request
+                    threadHost.onCommentDeleted(request, listState = commentState, refreshList = {})
+                },
+                backgroundScope = scope,
+            ),
             editorState = CommentEditorState(
                 showExpandEditCommentButton = false,
                 initialEditExpanded = false,
@@ -65,9 +86,7 @@ class PersonCommentsSheetTest {
                 backgroundScope = scope,
             ),
             originalCommentsUrl = "https://bgm.tv/person/42",
-            threadHost = CommentThreadHost { key, snapshot ->
-                createTestCommentThreadState(scope, key = key, root = snapshot, replies = emptyList(), snapshot = snapshot)
-            },
+            threadHost = threadHost,
             onRefresh = {},
         )
     }
@@ -79,6 +98,8 @@ class PersonCommentsSheetTest {
                 val scope = rememberCoroutineScope()
                 state = remember { createState(scope, comments) }
                 PersonCommentsSheetContent(state, onClickImage = {})
+                // 确认框由页面级宿主渲染, 不在 sheet 内容里
+                CommentDeleteHost(state.deleteState)
             }
         }
         return { state }
@@ -117,7 +138,55 @@ class PersonCommentsSheetTest {
         assertNull(state().editorState.currentSendTarget)
     }
 
-    private fun aniComment() = UIComment(
+    @Test
+    fun `own comment offers delete instead of report and leaves the list once deleted`() = runAniComposeUiTest {
+        setSheet(listOf(aniComment(canDelete = true), bangumiComment()))
+
+        // 只有 Ani 评论有操作行, 所以 "更多" 按钮只有一个
+        onNodeWithTag(CommentItemTestTags.MoreButton).performClick()
+        waitForIdle()
+        onAllNodesWithTag(CommentContextMenuTestTags.Report).assertCountEquals(0)
+        onNodeWithTag(CommentContextMenuTestTags.Delete).performClick()
+        waitForIdle()
+        // 确认之前不删除
+        assertEquals(emptyList(), deleted)
+        onNodeWithTag(CommentDeleteDialogTestTags.Confirm).performClick()
+
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText(ANI_CONTENT, substring = true).fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(listOf("ani-uuid" to null), deleted.map { it.comment.sourceCommentId to it.rootStableId })
+        onNodeWithText(BANGUMI_CONTENT, substring = true).assertExists()
+        onAllNodesWithTag(CommentDeleteDialogTestTags.Dialog).assertCountEquals(0)
+    }
+
+    @Test
+    fun `cancelling the confirmation keeps the comment`() = runAniComposeUiTest {
+        setSheet(listOf(aniComment(canDelete = true)))
+
+        onNodeWithTag(CommentItemTestTags.MoreButton).performClick()
+        waitForIdle()
+        onNodeWithTag(CommentContextMenuTestTags.Delete).performClick()
+        waitForIdle()
+        onNodeWithTag(CommentDeleteDialogTestTags.Cancel).performClick()
+        waitForIdle()
+
+        assertEquals(emptyList(), deleted)
+        onAllNodesWithTag(CommentDeleteDialogTestTags.Dialog).assertCountEquals(0)
+        onNodeWithText(ANI_CONTENT, substring = true).assertExists()
+    }
+
+    @Test
+    fun `comments of other users offer report but not delete`() = runAniComposeUiTest {
+        setSheet(listOf(aniComment()))
+
+        onNodeWithTag(CommentItemTestTags.MoreButton).performClick()
+        waitForIdle()
+        onNodeWithTag(CommentContextMenuTestTags.Report).assertExists()
+        onAllNodesWithTag(CommentContextMenuTestTags.Delete).assertCountEquals(0)
+    }
+
+    private fun aniComment(canDelete: Boolean = false) = UIComment(
         id = 1,
         stableId = "ani:ani-uuid",
         author = UserInfo(id = "user-1", username = null, nickname = "Ani 用户"),
@@ -131,6 +200,7 @@ class PersonCommentsSheetTest {
         sourceCommentId = "ani-uuid",
         canReply = true,
         rawContent = ANI_CONTENT,
+        canDelete = canDelete,
     )
 
     private fun bangumiComment() = UIComment(

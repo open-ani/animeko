@@ -612,6 +612,7 @@ internal fun PersonCommentsSheetContent(
                     onClickUrl = onClickUrl,
                     onClickImage = onClickImage,
                     reportState = comments.reportState,
+                    deleteState = comments.deleteState,
                     onOpenOriginal = { browserNavigator.openUri(comments.originalCommentsUrl) },
                     onClickReply = { comment ->
                         comments.startReply(comment.sourceCommentId)
@@ -636,6 +637,7 @@ internal fun PersonCommentsSheetContent(
                 modifier = Modifier.fillMaxWidth(),
                 onBack = { comments.threadHost.close() },
                 reportState = comments.reportState,
+                deleteState = comments.deleteState,
                 onOpenOriginal = { browserNavigator.openUri(comments.originalCommentsUrl) },
             )
         },

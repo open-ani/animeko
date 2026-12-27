@@ -38,6 +38,7 @@ import me.him188.ani.app.torrent.api.files.FilePriority
 import me.him188.ani.app.torrent.api.files.TorrentFileEntry
 import me.him188.ani.app.torrent.api.files.TorrentFileHandle
 import me.him188.ani.app.torrent.api.files.TorrentFilePieceMatcher
+import me.him188.ani.app.torrent.api.files.fileDownloadProgress
 import me.him188.ani.app.torrent.api.pieces.MutablePieceList
 import me.him188.ani.app.torrent.api.pieces.Piece
 import me.him188.ani.app.torrent.api.pieces.PieceList
@@ -74,8 +75,6 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmField
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-
-private val PROGRESS_RANGE = 0f..1f
 
 class AnitorrentDownloadSession(
     private val handle: TorrentHandle,
@@ -236,11 +235,7 @@ class AnitorrentDownloadSession(
         override val fileStats: Flow<TorrentFileEntry.Stats> = downloadedBytes.map { downloaded ->
             TorrentFileEntry.Stats(
                 downloadedBytes = downloaded.coerceAtMost(length),
-                downloadProgress = if (length == 0L) {
-                    0f
-                } else {
-                    (downloaded.toFloat() / length).coerceIn(PROGRESS_RANGE)
-                },
+                downloadProgress = if (length == 0L) 0f else fileDownloadProgress(downloaded, length),
             )
         }
 
@@ -387,7 +382,7 @@ class AnitorrentDownloadSession(
                     relativePath = path,
                     isDebug = false,
                     parentCoroutineContext = Dispatchers.IO_,
-                    initialDownloadedBytes = calculateTotalFinishedSize(list).coerceAtMost(size),
+                    initialDownloadedBytes = calculateFinishedBytesInFile(list, currentOffset, size),
                 ).also {
                     currentOffset += size
                 }
@@ -481,7 +476,7 @@ class AnitorrentDownloadSession(
 
             entry.downloadedBytes.compareAndSet(
                 downloadedBytes,
-                calculateTotalFinishedSize(entry.pieces).coerceAtMost(entry.length),
+                calculateFinishedBytesInFile(entry.pieces, entry.offset, entry.length),
             ) // lazy set, if already finished, don't update
         }
     }
@@ -658,8 +653,21 @@ val TorrentDescriptor.fileSequence
         }
     }
 
-private fun calculateTotalFinishedSize(pieces: PieceList) = with(pieces) {
-    pieces.sumOf { if (it.state == PieceState.FINISHED) it.size else 0 }
+/**
+ * [pieces] 中已完成的 piece 落在文件内的字节数. 文件占种子数据的 `fileOffset until fileOffset + fileLength`.
+ *
+ * 首尾两个 piece 可能与相邻文件共用, 只计入属于本文件的部分.
+ * 文件非空时每个 piece 都至少有一个字节属于本文件, 所以结果等于 [fileLength] 当且仅当所有 piece 都已完成.
+ */
+private fun calculateFinishedBytesInFile(pieces: PieceList, fileOffset: Long, fileLength: Long): Long = with(pieces) {
+    val fileEndOffset = fileOffset + fileLength
+    pieces.sumOf {
+        if (it.state == PieceState.FINISHED) {
+            (minOf(it.dataEndOffset, fileEndOffset) - maxOf(it.dataStartOffset, fileOffset)).coerceAtLeast(0)
+        } else {
+            0
+        }
+    }
 }
 
 private fun TorrentHandleState.isMetadataReady(): Boolean {

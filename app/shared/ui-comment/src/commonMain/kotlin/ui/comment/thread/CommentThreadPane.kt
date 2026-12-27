@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import me.him188.ani.app.domain.foundation.LoadError
 import me.him188.ani.app.ui.comment.CommentColumn
+import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentItem
 import me.him188.ani.app.ui.comment.CommentMenuHandlers
 import me.him188.ani.app.ui.comment.CommentOverlayCleanupEffect
@@ -144,6 +145,7 @@ object CommentThreadDefaults {
  * @param onBack 表头返回箭头. `null` 时不显示表头 (独立路由用自己的顶栏).
  * @param onReply 打开编辑器回复 [UIComment] (根评论或某条回复).
  * @param reportState 举报. `null` 时隐藏举报入口; 举报弹层由宿主的 [me.him188.ani.app.ui.comment.CommentReportHost] 渲染.
+ * @param deleteState 删除自己的评论. `null` 时隐藏删除入口; 确认框由宿主的 [me.him188.ani.app.ui.comment.CommentDeleteHost] 渲染.
  * @param onOpenOriginal 在 Bangumi 打开, 只对 Bangumi 来源的评论显示.
  */
 @Composable
@@ -155,6 +157,7 @@ fun CommentThreadPane(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     reportState: CommentReportState? = null,
+    deleteState: CommentDeleteState? = null,
     onOpenOriginal: ((UIComment) -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     gridState: LazyGridState = rememberLazyGridState(),
@@ -214,6 +217,7 @@ fun CommentThreadPane(
                             } else null,
                             state = state,
                             reportState = reportState,
+                            deleteState = deleteState,
                             onOpenOriginal = onOpenOriginal,
                         )
                     },
@@ -253,7 +257,13 @@ fun CommentThreadPane(
                         onToggleReaction = if (replyWithOverlay.source == UICommentSource.ANI) {
                             { c, value -> state.commentState.submitReaction(c, value) }
                         } else null,
-                        menu = commentMenu(replyWithOverlay, reportState, onOpenOriginal),
+                        menu = commentMenu(
+                            replyWithOverlay,
+                            reportState,
+                            deleteState,
+                            onOpenOriginal,
+                            rootStableId = state.key.rootStableId,
+                        ),
                     )
                 }
             }
@@ -306,6 +316,7 @@ private fun ThreadHeader(
     onClickRoot: ((UIComment) -> Unit)?,
     state: CommentThreadState,
     reportState: CommentReportState?,
+    deleteState: CommentDeleteState?,
     onOpenOriginal: ((UIComment) -> Unit)?,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -324,7 +335,7 @@ private fun ThreadHeader(
                 onToggleReaction = if (root.source == UICommentSource.ANI) {
                     { c, value -> state.commentState.submitReaction(c, value) }
                 } else null,
-                menu = commentMenu(root, reportState, onOpenOriginal),
+                menu = commentMenu(root, reportState, deleteState, onOpenOriginal, rootStableId = null),
             )
         } else {
             Spacer(Modifier.height(8.dp))
@@ -344,16 +355,23 @@ private fun ThreadHeader(
 }
 
 /**
- * 菜单: Bangumi 评论可在 Bangumi 打开; 只有 Ani 评论可举报.
+ * 菜单: Bangumi 评论可在 Bangumi 打开; 只有 Ani 评论可举报; 自己的评论可删除, 不显示举报.
+ *
+ * @param rootStableId [comment] 是回复时所在楼的根评论的稳定 id, 根评论传 `null`
  */
 private fun commentMenu(
     comment: UIComment,
     reportState: CommentReportState?,
+    deleteState: CommentDeleteState?,
     onOpenOriginal: ((UIComment) -> Unit)?,
+    rootStableId: String?,
 ): CommentMenuHandlers = CommentMenuHandlers(
     onOpenOriginal = if (comment.source == UICommentSource.BANGUMI) onOpenOriginal else null,
-    onReport = if (comment.source == UICommentSource.ANI) {
+    onReport = if (comment.source == UICommentSource.ANI && !comment.canDelete) {
         reportState?.let { report -> { report.show(it) } }
+    } else null,
+    onDelete = if (comment.canDelete) {
+        deleteState?.let { delete -> { delete.show(it, rootStableId) } }
     } else null,
 )
 

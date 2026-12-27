@@ -156,6 +156,40 @@ open class EpisodesAniApi : ApiClient {
 
 
     /**
+     * Delete own Ani episode comment
+     * 删除自己发的 Ani 剧集评论 (根评论或楼中楼回复), 删除后不可恢复. 删除根评论后, 它下面的全部回复一并不再显示. &#x60;commentId&#x60; 是响应里的 &#x60;sourceCommentId&#x60; (裸 UUID), 不是带 &#x60;ani:&#x60; 前缀的 &#x60;id&#x60;. 只能删除响应里 &#x60;canDelete&#x3D;true&#x60; 的评论: 不是作者本人时 403; 评论不存在、已删除或不属于该剧集时 404.
+     * @param episodeId
+     * @param commentId
+     * @return kotlin.Any
+     */
+    @Suppress("UNCHECKED_CAST")
+    open suspend fun deleteEpisodeComment(episodeId: kotlin.Long, commentId: kotlin.String): HttpResponse<kotlin.Any> {
+
+        val localVariableAuthNames = listOf<String>("auth-jwt")
+
+        val localVariableBody =
+            io.ktor.client.utils.EmptyContent
+
+        val localVariableQuery = mutableMapOf<String, List<String>>()
+        val localVariableHeaders = mutableMapOf<String, String>()
+
+        val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.DELETE,
+            "/v2/episodes/{episodeId}/comments/{commentId}".replace("{" + "episodeId" + "}", "$episodeId").replace("{" + "commentId" + "}", "$commentId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+        )
+
+        return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+        ).wrap()
+    }
+
+
+    /**
      * Get computed Auto-Skip rules for episode
      * Get computed Auto-Skip rules for episode
      * @param episodeId

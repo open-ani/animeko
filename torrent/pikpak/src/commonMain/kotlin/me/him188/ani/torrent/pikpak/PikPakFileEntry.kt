@@ -39,6 +39,7 @@ import me.him188.ani.app.torrent.api.files.FilePriority
 import me.him188.ani.app.torrent.api.files.TorrentFileEntry
 import me.him188.ani.app.torrent.api.files.TorrentFileHandle
 import me.him188.ani.app.torrent.api.files.TorrentRemoteFile
+import me.him188.ani.app.torrent.api.files.fileDownloadProgress
 import me.him188.ani.app.torrent.api.pieces.MutablePieceList
 import me.him188.ani.app.torrent.api.pieces.PieceList
 import me.him188.ani.app.torrent.api.pieces.PieceState
@@ -151,8 +152,7 @@ internal class PikPakFileEntry(
             emit(
                 TorrentFileEntry.Stats(
                     downloadedBytes = downloaded,
-                    downloadProgress = if (length <= 0L) 1f
-                    else (downloaded.toFloat() / length).coerceIn(0f, 1f),
+                    downloadProgress = if (length <= 0L) 1f else fileDownloadProgress(downloaded, length),
                 ),
             )
             delay(1.seconds)

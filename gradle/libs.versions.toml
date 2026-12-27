@@ -68,7 +68,7 @@ log4j-core = "2.20.0"
 ktor = "3.1.1" # https://github.com/ktorio/ktor/releases
 koin = "3.5.6" # https://github.com/InsertKoinIO/koin/releases
 slf4j = "2.0.16"
-jsoup = "1.18.1" # https://github.com/jhy/jsoup/releases
+jsoup = "1.21.2" # https://github.com/jhy/jsoup/releases
 snakeyaml = "2.2"
 sketch = "4.6.0" # https://github.com/panpf/sketch/releases
 zoomimage = "1.6.0" # https://github.com/panpf/zoomimage/releases. 需与 sketch 版本匹配
@@ -97,7 +97,8 @@ sokkuri = "0.2.1" # 简繁转换 (OpenCC 的 KMP 移植, group: com.generalk1ng.
 libass-android = "0.5.0-beta01"
 compose-native-tray = "2.1.1"
 kmpalette = "4.0.0-beta02"
-haze = "1.7.2"
+# 1.7.3 supports the Compose 1.12+ Skiko graphics API used by iOS and desktop.
+haze = "1.7.3"
 aboutlibraries = "15.0.4" # https://github.com/mikepenz/AboutLibraries/releases
 
 [plugins]

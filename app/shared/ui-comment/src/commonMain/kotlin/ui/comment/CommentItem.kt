@@ -125,6 +125,10 @@ class CommentMenuHandlers(
      * 举报评论.
      */
     val onReport: ((UIComment) -> Unit)? = null,
+    /**
+     * 删除评论. 只应对 [UIComment.canDelete] 的评论传入非 `null` 值.
+     */
+    val onDelete: ((UIComment) -> Unit)? = null,
 )
 
 /**
@@ -364,6 +368,7 @@ fun CommentItem(
                                 onOpenOriginal = menu.onOpenOriginal?.let { handler -> { handler(comment) } },
                                 onBlockAuthor = menu.onBlockAuthor?.let { handler -> { handler(comment) } },
                                 onReport = menu.onReport?.let { handler -> { handler(comment) } },
+                                onDelete = menu.onDelete?.let { handler -> { handler(comment) } },
                             )
                         }
                     }
@@ -385,6 +390,7 @@ fun CommentItem(
                     onOpenOriginal = menu.onOpenOriginal?.let { handler -> { handler(comment) } },
                     onBlockAuthor = menu.onBlockAuthor?.let { handler -> { handler(comment) } },
                     onReport = menu.onReport?.let { handler -> { handler(comment) } },
+                    onDelete = menu.onDelete?.let { handler -> { handler(comment) } },
                     offset = DpOffset(0.dp, (-24).dp),
                 )
             }

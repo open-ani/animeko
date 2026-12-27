@@ -21,27 +21,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.network.danmaku.DanmakuRejectedException
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
+import me.him188.ani.app.ui.subject.episode.DetachedDanmakuEditorSheet
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuInfo
 import me.him188.ani.danmaku.api.DanmakuLocation
 import me.him188.ani.danmaku.api.DanmakuServiceId
 import me.him188.ani.danmaku.api.canSendDanmaku
 import me.him188.ani.danmaku.api.danmakuCodePointCount
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class DanmakuEditorTest {
     @Test
@@ -106,6 +109,85 @@ class DanmakuEditorTest {
         onNodeWithText("hello").assertExists()
         onNodeWithTag("error").assertExists()
         runOnIdle { assertEquals("hello", state.text) }
+    }
+
+    @Test
+    fun `phone sheet keeps draft and playback paused until retry succeeds`() = runAniComposeUiTest {
+        val attempts = mutableListOf<DanmakuContent>()
+        var dismissed = 0
+        var failures = 0
+        var visible by mutableStateOf(true)
+        val state = DanmakuEditorState(
+            onPost = { info ->
+                attempts += info
+                if (attempts.size == 1) throw DanmakuRejectedException()
+                DanmakuInfo("id", DanmakuServiceId.Animeko, "self", info)
+            },
+            onPostSuccess = {},
+            onPostFailure = { failures++ },
+        )
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                if (visible) {
+                    DetachedDanmakuEditorSheet(
+                        state,
+                        currentPositionMillis = { 1200L },
+                        onDismiss = {
+                            dismissed++
+                            visible = false
+                        },
+                    )
+                }
+            }
+        }
+        onNode(hasSetTextAction()).performTextReplacement("draft")
+        onNodeWithTag("danmaku-send").performClick()
+        onNodeWithText("draft").assertExists()
+        runOnIdle {
+            assertEquals(1, failures)
+            assertEquals(0, dismissed)
+            assertFalse(state.isSending.value)
+        }
+
+        onNode(hasSetTextAction()).performImeAction()
+        onNodeWithTag("danmaku-send").assertDoesNotExist()
+        runOnIdle {
+            assertEquals(2, attempts.size)
+            assertEquals("draft", attempts.first().text)
+            assertEquals(1200L, attempts.first().playTimeMillis)
+            assertEquals(attempts.first(), attempts.last())
+            assertEquals(1, dismissed)
+            assertEquals("", state.text)
+        }
+    }
+
+    @Test
+    fun `phone sheet keeps the next draft when a pending send succeeds`() = runAniComposeUiTest {
+        val response = CompletableDeferred<DanmakuInfo>()
+        var calls = 0
+        var dismissed = false
+        val state = DanmakuEditorState(
+            onPost = {
+                calls++
+                response.await()
+            },
+            onPostSuccess = {},
+        )
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                DetachedDanmakuEditorSheet(state, currentPositionMillis = { 0L }, onDismiss = { dismissed = true })
+            }
+        }
+        onNode(hasSetTextAction()).performTextReplacement("first")
+        onNodeWithTag("danmaku-send").performClick()
+        waitUntil { state.isSending.value }
+        onNode(hasSetTextAction()).performTextReplacement("next")
+        onNode(hasSetTextAction()).performImeAction()
+        runOnIdle { assertEquals(1, calls) }
+        response.complete(DanmakuInfo("id", DanmakuServiceId.Animeko, "self", content("first")))
+        waitUntil { !state.isSending.value }
+        onNodeWithText("next").assertExists()
+        runOnIdle { assertFalse(dismissed) }
     }
 
     @Test

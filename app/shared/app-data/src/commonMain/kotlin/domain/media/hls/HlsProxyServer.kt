@@ -10,7 +10,8 @@
 package me.him188.ani.app.domain.media.hls
 
 /**
- * HLS 本地代理用的极简 HTTP 服务: 只监听 127.0.0.1, 每个连接只处理一个 GET 请求, 响应后关闭连接.
+ * HLS 本地代理用的极简 HTTP 服务: 每个连接只处理一个请求, 响应后关闭连接.
+ * 默认只监听 127.0.0.1; 投屏时监听局域网地址, 由电视来取播放列表和分片.
  *
  * 协议处理 (路由, 响应头, 正文) 都在平台无关的 [HlsProxyRequestHandler] 里, 这里只负责 socket.
  */
@@ -25,15 +26,27 @@ internal interface HlsProxyServer : AutoCloseable {
 
 internal fun interface HlsProxyServerFactory {
     /**
-     * 在 127.0.0.1 的任意空闲端口上创建服务. 创建后端口即已监听, 但要到 [HlsProxyServer.start] 才开始处理连接.
+     * 在 [bindHost] 的任意空闲端口上创建服务. 创建后端口即已监听, 但要到 [HlsProxyServer.start] 才开始处理连接.
+     *
+     * @param bindHost 监听的本机地址. [HlsProxyEndpoint.LOOPBACK_HOST] 只接受本机的连接, `0.0.0.0` 接受所有网卡上的连接.
      */
-    suspend fun create(): HlsProxyServer
+    suspend fun create(bindHost: String): HlsProxyServer
 }
 
 /**
+ * 创建只接受本机连接的服务.
+ */
+internal suspend fun HlsProxyServerFactory.create(): HlsProxyServer = create(HlsProxyEndpoint.LOOPBACK_HOST)
+
+/**
+ * @param method 请求方法, 大写
  * @param headers 请求头, 名称已转为小写
  */
-internal class HlsProxyRequest(val path: String, val headers: Map<String, String>)
+internal class HlsProxyRequest(
+    val path: String,
+    val headers: Map<String, String>,
+    val method: String = "GET",
+)
 
 /**
  * 原样写到连接上, 包括状态行和响应头.
@@ -73,7 +86,8 @@ internal inline fun parseHlsProxyRequest(requestLine: String?, readHeaderLine: (
         .substringBefore(" ", missingDelimiterValue = "")
         .substringBefore("?")
         .ifEmpty { "/playlist.m3u8" }
-    return HlsProxyRequest(path, headers)
+    val method = requestLine.substringBefore(" ").uppercase().ifEmpty { "GET" }
+    return HlsProxyRequest(path, headers, method)
 }
 
 /**

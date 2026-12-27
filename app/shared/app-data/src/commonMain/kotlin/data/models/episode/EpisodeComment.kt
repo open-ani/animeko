@@ -46,6 +46,10 @@ data class EpisodeComment(
      */
     val selfVote: CommentVoteValue? = null,
     /**
+     * 当前登录用户能否删除这条评论 (只有作者本人可以), 由服务端给出.
+     */
+    val canDelete: Boolean = false,
+    /**
      * 楼中楼回复直接回复的另一条回复的稳定 id; 回复的是根评论, 或本身是根评论时为 `null`.
      */
     val parentStableId: String? = null,
