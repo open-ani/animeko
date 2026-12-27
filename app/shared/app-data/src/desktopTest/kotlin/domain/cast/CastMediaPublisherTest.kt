@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider
@@ -32,6 +33,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -304,10 +307,41 @@ class CastMediaPublisherTest {
     }
 
     @Test
+    fun `file relay serves multiple chunks while default IO is busy`() = withFile("mp4") { data, bytes ->
+        publish(data).use { media ->
+            coroutineScope {
+                // 模拟 OkHttp 在默认 IO 上阻塞读取响应体. 只在本机的一次 Range 请求期间占用这些线程.
+                val parallelism = Integer.getInteger(
+                    "kotlinx.coroutines.io.parallelism", maxOf(64, Runtime.getRuntime().availableProcessors()),
+                )
+                val started = CountDownLatch(parallelism)
+                val release = CountDownLatch(1)
+                repeat(parallelism) {
+                    launch(Dispatchers.IO) {
+                        started.countDown()
+                        assertTrue(release.await(10, TimeUnit.SECONDS), "relay waited for default IO")
+                    }
+                }
+                try {
+                    assertTrue(started.await(5, TimeUnit.SECONDS))
+                    val part = request(media.uri, range = "bytes=10000-169999")
+                    assertEquals(206, part.status)
+                    assertContentEquals(bytes.copyOfRange(10_000, 170_000), part.body)
+                } finally {
+                    release.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `concurrent connections each read their own range`() = withFile("mp4") { data, bytes ->
         publish(data).use { media ->
             // 设备常同时开几个连接: 顺序读正文的同时去读文件末尾的索引
-            val ranges = listOf(0 until 150_000, 100_000 until 200_000, 190_000 until 200_000, 50_000 until 120_000)
+            val ranges = List(16) { index ->
+                val start = index * bytes.size / 16
+                start until minOf(start + 150_000, bytes.size)
+            }
             val results = coroutineScope {
                 ranges.map { range ->
                     async(Dispatchers.IO) { request(media.uri, range = "bytes=${range.first}-${range.last}") }

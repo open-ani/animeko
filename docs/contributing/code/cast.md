@@ -73,6 +73,10 @@ HLS 转发时打开时间戳对齐: 电视上基于 FFmpeg 的播放器不按 `E
 BT 的各连接因此共用一个输入, 每读一块先定位到本连接的位置, 用互斥锁保证读取不交错.
 本地文件不走这个输入, 由 `PositionedFileReader` 直接按位置读文件: 各连接不必排队, 而且 mediamp 的文件输入在 iOS 上没有实现.
 
+DLNA 播放器、局域网控制请求和转发本地文件、BT 时的读取共用 `castIoDispatcher`.
+在 JVM 上, 这个 `Dispatchers.IO.limitedParallelism(16)` 视图和默认 IO 共享线程, 并发额度独立计算.
+即使默认 IO 的所有名额都被占用, 电视仍能读取下一块数据, 播放器也能发送暂停等指令.
+
 ## 设备状态
 
 `DlnaMediampPlayer` 每秒查询一次设备的传输状态与位置, 没有订阅 UPnP 事件. 事件要设备回连本机的回调地址,
