@@ -30,9 +30,12 @@ import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlinx.io.readByteArray
 import me.him188.ani.app.data.persistent.database.dao.HttpCacheDownloadStateDao
+import me.him188.ani.utils.httpdownloader.DownloadErrorCode
 import me.him188.ani.utils.httpdownloader.DownloadId
 import me.him188.ani.utils.httpdownloader.DownloadState
 import me.him188.ani.utils.httpdownloader.DownloadStatus
+import me.him188.ani.utils.httpdownloader.MediaFileVerdict
+import me.him188.ani.utils.httpdownloader.MediaFileVerifier
 import me.him188.ani.utils.httpdownloader.MediaType
 import me.him188.ani.utils.httpdownloader.SegmentInfo
 import me.him188.ani.utils.io.deleteRecursively
@@ -42,6 +45,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -99,7 +103,42 @@ class KtorPersistentHttpDownloaderTest {
         assertEquals(emptyList(), rangeRequests.value)
     }
 
-    private fun TestScope.createDownloader(dao: HttpCacheDownloadStateDao): KtorPersistentHttpDownloader {
+    @Test
+    fun `unplayable download stays failed after restore`() = runTest {
+        val pending = completedState(secondSegmentReceived = SEGMENT_SIZE).let { state ->
+            state.copy(
+                status = DownloadStatus.PAUSED,
+                segments = state.segments.map { it.copy(isDownloaded = false) },
+                downloadedBytes = 0,
+            )
+        }
+        val dao = InMemoryDownloadStateDao(pending)
+        val downloader = createDownloader(dao) { MediaFileVerdict.Unplayable("moov atom not found") }
+        downloader.init()
+        assertTrue(downloader.resume(DOWNLOAD_ID))
+        downloader.joinDownload(DOWNLOAD_ID)
+        advanceUntilIdle()
+        val requests = rangeRequests.value
+        assertEquals(2, requests.size)
+
+        // 应用重启后从同一份记录恢复. 恢复缓存时每个任务都会被 resume.
+        val restarted = createDownloader(dao)
+        restarted.init()
+
+        val restored = assertNotNull(restarted.getState(DOWNLOAD_ID))
+        assertEquals(DownloadStatus.FAILED, restored.status)
+        assertEquals(DownloadErrorCode.UNPLAYABLE_OUTPUT, restored.error?.code)
+        assertEquals(false, restarted.resume(DOWNLOAD_ID))
+        advanceUntilIdle()
+        assertEquals(requests, rangeRequests.value)
+        assertFalse(SystemFileSystem.exists(saveDir.resolve(pending.relativeOutputPath)))
+    }
+
+    private fun TestScope.createDownloader(
+        dao: HttpCacheDownloadStateDao,
+        // 测试用的文件内容不是视频.
+        mediaFileVerifier: MediaFileVerifier = MediaFileVerifier.AcceptAll,
+    ): KtorPersistentHttpDownloader {
         val client = HttpClient(
             MockEngine { request ->
                 val rangeHeader = assertNotNull(request.headers[HttpHeaders.Range])
@@ -124,6 +163,7 @@ class KtorPersistentHttpDownloaderTest {
             baseSaveDir = saveDir,
             ioDispatcher = StandardTestDispatcher(testScheduler),
             scope = backgroundScope,
+            mediaFileVerifier = mediaFileVerifier,
         )
     }
 

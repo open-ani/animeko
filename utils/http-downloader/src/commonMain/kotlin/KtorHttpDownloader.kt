@@ -86,7 +86,6 @@ import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.logging.trace
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.Uuid
-import org.openani.mediamp.ffmpeg.FFmpegKit
 import org.openani.mediamp.ffmpeg.FFmpegResult
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -105,6 +104,7 @@ open class KtorHttpDownloader(
     private val m3u8Parser: M3u8Parser = DefaultM3u8Parser,
     parentScope: CoroutineScope,
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
+    private val mediaFileVerifier: MediaFileVerifier = FfmpegMediaFileVerifier(fileSystem, ioDispatcher),
 ) : HttpDownloader {
 
     protected val scope = parentScope.childScope()
@@ -136,10 +136,6 @@ open class KtorHttpDownloader(
 
     override val downloadStatesFlow: Flow<List<DownloadState>> =
         _downloadStatesFlow.map { it.values.map { entry -> entry.state } }
-
-    private val ffmpegKit by lazy { FFmpegKit() }
-    private var ffmpegLogHandlerSet = false
-    private val ffmpegLogHandlerLock = Mutex()
 
     override suspend fun init() {
         // No initialization needed, but place for potential future logic
@@ -251,13 +247,11 @@ open class KtorHttpDownloader(
                 updateState(downloadId) {
                     it.copy(
                         status = FAILED,
-                        error = DownloadError(
-                            code = if (e is M3u8Exception) e.errorCode else DownloadErrorCode.UNEXPECTED_ERROR,
-                            technicalMessage = e.toString(),
-                        ),
+                        error = downloadErrorOf(e, technicalMessage = e.toString()),
                         timestamp = clock.now().toEpochMilliseconds(),
                     )
                 }
+                if (e is UnplayableOutputException) deleteArtifactsOf(downloadId)
                 clearSegmentFailure(downloadId)
                 emitProgress(downloadId)
             }
@@ -284,6 +278,10 @@ open class KtorHttpDownloader(
             if (st.status != COMPLETED) {
                 logger.info { "Cannot resume $downloadId because status=${st.status}" }
             }
+            return false
+        }
+        if (st.status == FAILED && st.error?.code == DownloadErrorCode.UNPLAYABLE_OUTPUT) {
+            logger.info { "Cannot resume $downloadId because its output cannot be played" }
             return false
         }
 
@@ -338,9 +336,10 @@ open class KtorHttpDownloader(
                 updateState(downloadId) {
                     it.copy(
                         status = FAILED,
-                        error = DownloadError(DownloadErrorCode.UNEXPECTED_ERROR, technicalMessage = t.message),
+                        error = downloadErrorOf(t, technicalMessage = t.message),
                     )
                 }
+                if (t is UnplayableOutputException) deleteArtifactsOf(downloadId)
                 emitProgress(downloadId)
             }
         }
@@ -1057,9 +1056,13 @@ open class KtorHttpDownloader(
         val finalOutput = baseSaveDir.resolve(finalOutputRelativePath)
 
         when (st.mediaType) {
+            // 输出是 FFmpeg 读取各分片后重新封装的, 合并时已经读过一遍.
             MediaType.M3U8 -> mergeM3u8Segments(st, cacheDir, finalOutput)
             MediaType.MP4,
-            MediaType.MKV -> concatenateSegments(st, finalOutput)
+            MediaType.MKV -> {
+                concatenateSegments(st, finalOutput)
+                requirePlayable(finalOutput)
+            }
         }
 
         if (finalOutputRelativePath != st.relativeOutputPath) {
@@ -1080,6 +1083,18 @@ open class KtorHttpDownloader(
         logger.info { "Segments merged into $finalOutput, removed cache dir=$cacheDir for $downloadId" }
     }
 
+    /**
+     * 状态为完成的下载必须能播放. 分片各自完整不代表拼出的是一个视频:
+     * 服务器可能以成功状态返回错误页面, 或在没有给出长度时提前结束响应.
+     *
+     * @throws UnplayableOutputException [output] 无法播放
+     */
+    private suspend fun requirePlayable(output: Path) {
+        logger.info { "Verifying that $output can be played" }
+        val verdict = mediaFileVerifier.verify(output)
+        if (verdict is MediaFileVerdict.Unplayable) throw UnplayableOutputException(verdict.reason)
+    }
+
     protected fun concatenateSegments(st: DownloadState, finalOutput: Path) {
         fileSystem.sink(finalOutput).buffered().use { out ->
             st.segments.sortedBy { it.index }.forEach { seg ->
@@ -1092,7 +1107,6 @@ open class KtorHttpDownloader(
 
     // mark open for tests, don't override
     open suspend fun mergeM3u8Segments(st: DownloadState, cacheDir: Path, finalOutput: Path) {
-        setFFmpegKitLogHandler()
         val localPlaylistFile = createLocalHlsPlaylist(st, cacheDir).inSystem
         val ffmpegArgs = listOf(
             "-y", "-nostdin",
@@ -1134,7 +1148,7 @@ open class KtorHttpDownloader(
     }
 
     protected open suspend fun executeFfmpeg(args: List<String>): FFmpegResult {
-        return ffmpegKit.execute(args)
+        return FfmpegRunner.execute(args)
     }
 
     private fun String.quoteForLog(): String =
@@ -1149,33 +1163,27 @@ open class KtorHttpDownloader(
         return relativeOutputPath.replaceAfterLast('.', "mp4", missingDelimiterValue = "$relativeOutputPath.mp4")
     }
 
-    private suspend fun setFFmpegKitLogHandler() {
-        if (ffmpegLogHandlerSet) return
-        ffmpegLogHandlerLock.withLock {
-            if (ffmpegLogHandlerSet) return
-            FFmpegKit.setLogHandler { msg ->
-                // See -loglevel argument in https://ffmpeg.org/ffmpeg.html
-                if (msg.isError) {
-                    logger.error { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else if (msg.level >= 48) {
-                    logger.trace { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else if (msg.level >= 40) {
-                    logger.debug { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else if (msg.level >= 32) {
-                    logger.info { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else if (msg.level >= 24) {
-                    logger.warn { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else {
-                    logger.error { "[FFmpeg:${msg.level}] ${msg.line}" }
-                }
-            }
-        }
-    }
-
     protected suspend fun emitProgress(downloadId: DownloadId) {
         val st = getState(downloadId) ?: return
         val progress = createProgress(st)
         _progressFlow.emit(progress)
+    }
+
+    /**
+     * 删除无法播放的输出与它的分片. 任务已经记为失败之后才调用:
+     * 在这之前被取消的任务还留着分片, 恢复时能重新合并并得到同样的结论.
+     */
+    private suspend fun deleteArtifactsOf(downloadId: DownloadId) {
+        val state = getState(downloadId) ?: return
+        logger.info { "Deleting the unplayable output of $downloadId" }
+        try {
+            deleteDownloadArtifacts(state)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 留下的文件在用户删除这个下载时再清理.
+            logger.warn(e) { "Failed to delete the unplayable output of $downloadId" }
+        }
     }
 
     private suspend fun deleteDownloadArtifacts(state: DownloadState) = withContext(ioDispatcher) {
@@ -1318,6 +1326,14 @@ open class KtorHttpDownloader(
 }
 
 private class M3u8Exception(val errorCode: DownloadErrorCode) : Exception()
+
+private class UnplayableOutputException(reason: String) : Exception("The downloaded file cannot be played: $reason")
+
+private fun downloadErrorOf(e: Throwable, technicalMessage: String?): DownloadError = when (e) {
+    is UnplayableOutputException -> DownloadError(DownloadErrorCode.UNPLAYABLE_OUTPUT, e.message)
+    is M3u8Exception -> DownloadError(e.errorCode, technicalMessage)
+    else -> DownloadError(DownloadErrorCode.UNEXPECTED_ERROR, technicalMessage)
+}
 
 /**
  * 分片的响应与请求的内容不符, 或响应体在传输完之前结束.
