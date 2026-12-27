@@ -603,7 +603,7 @@ class DlnaInteropTest {
                         .mapNotNull { devices -> devices.firstOrNull { it.name.contains(deviceName, ignoreCase = true) } }
                         .first()
                 } ?: fail("No DLNA device named like \"$deviceName\" answered the search")
-                val localAddress = assertNotNull(localAddressFor(device.host), "no route to ${device.host}")
+                val localAddress = assertNotNull(localAddressFor(device), "no route to ${device.host}")
                 val remote = DlnaRendererClient(lanClient, device)
 
                 FileOrigin(mediaDirectory, localAddress).use { origin ->

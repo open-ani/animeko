@@ -58,8 +58,11 @@ DLNA 的代价是能力有限: 设备只按原速播放一个地址. 所以投�
 
 转发复用 HLS 代理的 HTTP 服务 (`HlsProxyServer`), 两处与本机播放时不同:
 
-- 监听所有网卡而不是回环地址, 地址里用本机在电视所在网络上的 IP. 这个 IP 由系统按到电视的路由选出 (`localAddressFor`),
-  有多张网卡或开着 VPN 时也指向正确的那一张.
+- 监听所有网卡而不是回环地址, 地址里用电视连得上的那个本机 IP (`localAddressFor`).
+  首选电视应答搜索时发往的那个地址: 它往那里发过包, 只有这一个是有实据的. JVM 上每张网卡各开一个 socket,
+  分得清应答到了哪一个; iOS 只用一个通配 socket, 分不清, 退而按网段与路由推断.
+  不能只问系统 "发往电视的报文用哪个源地址": 代理或 VPN 接管默认路由之后, 对另一个网段上的电视,
+  答案是虚拟网卡的地址, 电视连不上. 电视与本机不在一个网段并不罕见: 酒店和公寓的投屏盒子, 以及划了 VLAN 的家庭网络.
 - 路径以一个随机令牌开头, 只响应这一个路径的 GET 与 HEAD. 局域网内的其他设备扫描端口也拿不到内容.
 
 HLS 转发时打开时间戳对齐: 电视上基于 FFmpeg 的播放器不按 `EXT-X-DISCONTINUITY` 重新映射时间戳, 移除广告后留下的断点会让它卡住或进度错乱.
@@ -69,6 +72,10 @@ HLS 转发时打开时间戳对齐: 电视上基于 FFmpeg 的播放器不按 `E
 电视会并发几个连接 (顺序读正文的同时去读文件末尾的索引), 而 `SeekableInputMediaData` 同时只允许打开一个输入.
 BT 的各连接因此共用一个输入, 每读一块先定位到本连接的位置, 用互斥锁保证读取不交错.
 本地文件不走这个输入, 由 `PositionedFileReader` 直接按位置读文件: 各连接不必排队, 而且 mediamp 的文件输入在 iOS 上没有实现.
+
+DLNA 播放器、局域网控制请求和转发本地文件、BT 时的读取共用 `castIoDispatcher`.
+在 JVM 上, 这个 `Dispatchers.IO.limitedParallelism(16)` 视图和默认 IO 共享线程, 并发额度独立计算.
+即使默认 IO 的所有名额都被占用, 电视仍能读取下一块数据, 播放器也能发送暂停等指令.
 
 ## 设备状态
 
@@ -177,5 +184,6 @@ iOS 的 `Info.plist` 还声明了 `NSAllowsLocalNetworking`. 设备的描述文�
   取自 Macast 与 gmrender-resurrect 在这个测试里的实际表现.
 - `CastMediaPublisherTest`: 直连与转发的判定, 以及转发服务的 Range、HEAD 与并发. `IosCastRelayTest` 在 iOS 上验证转发本地文件.
 - `SsdpSweepTest`、`JvmSsdpTransportTest`: 关掉组播, 只靠逐个发送找到设备.
+- `LocalAddressTest`: 转发地址里本机 IP 的选择.
 - `EpisodeCastRoutingTest`: 切换路由时的接续位置、解析结果的复用与失败上报.
 - `RoutedMediampPlayerTest`、`EpisodeVideoCastTest`: 路由本身与界面.

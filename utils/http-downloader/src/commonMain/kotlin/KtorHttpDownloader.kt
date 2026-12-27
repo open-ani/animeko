@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import kotlinx.io.buffered
@@ -108,9 +109,13 @@ open class KtorHttpDownloader(
     private val m3u8Parser: M3u8Parser = DefaultM3u8Parser,
     parentScope: CoroutineScope,
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
+    maxConcurrentRequests: Int = 64,
 ) : HttpDownloader {
 
     protected val scope = parentScope.childScope()
+
+    // 同一下载器的所有任务共用额度. 单文件的分片并发限制无法约束批量恢复时的连接数和阻塞读取数.
+    private val requestSlots = Semaphore(maxConcurrentRequests)
 
     private val _progressFlow = MutableSharedFlow<DownloadProgress>(
         replay = 1,
@@ -847,10 +852,8 @@ open class KtorHttpDownloader(
             headers = options.headers + ("Range" to "bytes=0-0"),
         )
         return try {
-            client.use {
-                prepareGet(url) {
-                    rangeOptions.headers.forEach { (k, v) -> header(k, v) }
-                }.execute { response ->
+            httpGet(url, rangeOptions) { statement ->
+                statement.execute { response ->
                     when (response.status.value) {
                         206 -> {
                             val contentRange =
@@ -868,6 +871,8 @@ open class KtorHttpDownloader(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Throwable) {
             null
         }
@@ -1238,21 +1243,26 @@ open class KtorHttpDownloader(
     }
 
     /**
-     * @param unlimitedDuration 请求不受 [HttpTimeout] 的总耗时限制. 连接与读取超时仍然生效, 不再有数据到达的请求照常失败.
+     * 持有许可直到响应体消费完或请求取消. 分片重试的退避等待在许可之外.
+     *
+     * @param unlimitedDuration 请求不受 [HttpTimeout] 的总耗时限制. 连接与读取超时仍然生效, 停止收到数据的请求照常失败.
      */
-    protected suspend inline fun <R> httpGet(
+    protected suspend fun <R> httpGet(
         url: String,
         options: DownloadOptions,
         unlimitedDuration: Boolean = false,
-        block: (HttpStatement) -> R,
+        block: suspend (HttpStatement) -> R,
     ): R {
-        return client.use {
-            prepareGet(url) {
-                options.headers.forEach { (k, v) -> header(k, v) }
-                if (unlimitedDuration) {
-                    timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
+        return requestSlots.withPermit {
+            client.use {
+                val statement = prepareGet(url) {
+                    options.headers.forEach { (k, v) -> header(k, v) }
+                    if (unlimitedDuration) {
+                        timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
+                    }
                 }
-            }.let { statement -> block(statement) }
+                block(statement)
+            }
         }
     }
 

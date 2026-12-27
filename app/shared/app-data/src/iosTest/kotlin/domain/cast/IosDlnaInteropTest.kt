@@ -103,7 +103,7 @@ class IosDlnaInteropTest {
                         .first()
                 } ?: fail("No DLNA device named like \"$deviceName\" answered. Networks: ${localIpv4Networks()}")
                 println("device: $device")
-                val localAddress = assertNotNull(localAddressFor(device.host), "no route to ${device.host}")
+                val localAddress = assertNotNull(localAddressFor(device), "no route to ${device.host}")
                 assertTrue(
                     localIpv4Networks().any { it == Ipv4Network(localAddress, it.prefixLength) },
                     "$localAddress should be an address of this machine",
