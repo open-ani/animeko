@@ -760,7 +760,15 @@
     <string name="settings_media_torrent_peer_filter_description">在下載或上傳緩存的番劇時不與黑名單或命中過濾規則的客戶端連接</string>
     <string name="settings_media_torrent_extra_trackers">額外 Tracker</string>
     <string name="settings_media_torrent_extra_trackers_description">在 BT 下載開始前額外添加的 tracker 伺服器，幫助發現更多用戶</string>
-    <string name="settings_media_torrent_extra_trackers_dialog_description">每行一個 tracker 地址，例如 udp://tracker.example.com:6969/announce。將在 BT 下載開始前與內置 tracker 一起添加。修改僅對之後開始的下載生效。</string>
+    <string name="settings_media_torrent_extra_trackers_dialog_description">每行一個 tracker 地址，例如 udp://tracker.example.com:6969/announce。將在 BT 下載開始前與內置 tracker 一起添加。新增的 tracker 也會新增到進行中的下載。</string>
+    <string name="settings_media_torrent_tracker_subscriptions">Tracker 訂閱</string>
+    <string name="settings_media_torrent_tracker_subscriptions_description">每天從這些網址取得公共 tracker 清單，與內建及額外 tracker 一起使用</string>
+    <string name="settings_media_torrent_tracker_subscriptions_dialog_description">每行一個清單網址，例如 https://example.com/trackers.txt。支援每行一個或以逗號分隔的清單。每天重新取得一次；取得失敗時繼續使用上次取得的 tracker。</string>
+    <string name="settings_media_torrent_tracker_subscriptions_status">%1$d 個 tracker，%2$s 更新</string>
+    <string name="settings_media_torrent_tracker_subscriptions_status_not_fetched">尚未取得</string>
+    <string name="settings_media_torrent_tracker_subscriptions_status_error">上次更新失敗：%1$s</string>
+    <string name="settings_media_torrent_tracker_subscriptions_status_empty_list">清單中沒有 tracker</string>
+    <string name="settings_media_torrent_tracker_subscriptions_refresh">立即更新</string>
 
     <!-- AutoCacheGroup -->
     <string name="settings_media_auto_cache_title">自動快取</string>

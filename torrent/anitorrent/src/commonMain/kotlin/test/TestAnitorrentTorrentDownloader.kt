@@ -65,7 +65,12 @@ class TestTorrentAddInfo : TorrentAddInfo {
 open class TestTorrentManagerSession(
     private val dispatchEvent: (id: HandleId, block: (AnitorrentDownloadSession) -> Unit) -> Unit
 ) : TorrentManagerSession<TestTorrentHandle, TestTorrentAddInfo> {
-    override fun createTorrentHandle(): TestTorrentHandle = TestTorrentHandle(dispatchEvent)
+    /**
+     * [createTorrentHandle] 创建过的 handle, 按创建顺序.
+     */
+    val handles: MutableList<TestTorrentHandle> = mutableListOf()
+
+    override fun createTorrentHandle(): TestTorrentHandle = TestTorrentHandle(dispatchEvent).also { handles += it }
     override fun createTorrentAddInfo(): TestTorrentAddInfo = TestTorrentAddInfo()
 
     override fun resume() {
@@ -200,7 +205,13 @@ open class TestTorrentHandle(
         pieceDeadlines.fill(null)
     }
 
+    /**
+     * [addTracker] 添加过的 tracker, 按添加顺序.
+     */
+    val trackers: MutableList<String> = mutableListOf()
+
     override fun addTracker(tracker: String, tier: Short, failLimit: Short) {
+        trackers += tracker
     }
 
     override fun getMagnetUri(): String? = null
@@ -252,6 +263,11 @@ open class TestAnitorrentTorrentDownloader(
     }
 
     fun firstSession(): AnitorrentDownloadSession = super.openSessions.value.entries.first().value
+
+    /**
+     * 已创建的 handle, 按创建顺序.
+     */
+    val handles: List<TestTorrentHandle> get() = native.handles
 
     fun dispatchToFirstSession(block: (AnitorrentDownloadSession) -> Unit) {
         return dispatchToSession1(firstSession().handleId, block)

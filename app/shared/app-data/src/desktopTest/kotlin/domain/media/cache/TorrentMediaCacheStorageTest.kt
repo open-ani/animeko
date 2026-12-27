@@ -28,6 +28,8 @@ import me.him188.ani.app.domain.media.createTestDefaultMedia
 import me.him188.ani.app.domain.media.createTestMediaProperties
 import me.him188.ani.app.domain.media.resolver.EpisodeMetadata
 import me.him188.ani.app.domain.torrent.TorrentEngine
+import me.him188.ani.app.torrent.anitorrent.test.TestAnitorrentTorrentDownloader
+import me.him188.ani.app.torrent.api.TorrentDownloaderConfig
 import me.him188.ani.app.torrent.api.TorrentHandleState
 import me.him188.ani.app.torrent.api.files.AbstractTorrentFileEntry
 import me.him188.ani.app.torrent.api.files.FilePriority
@@ -97,6 +99,24 @@ class TorrentMediaCacheStorageTest : AbstractTorrentMediaCacheEngineTest() {
         assertTrue(storage.listFlow.value.isEmpty())
         assertTrue(storage.hasRecordForMedia(testMedia.mediaId))
         assertFalse(storage.hasRecordForMedia("unrelated-media"))
+    }
+
+    @Test
+    fun `trackers added to the config also reach downloads in progress`() = runTest {
+        val storage = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        storage.cache(testMedia, mediaCacheMetadata(), resume = true)
+        advanceUntilIdle()
+        val downloader = torrentEngine.getDownloader() as TestAnitorrentTorrentDownloader
+        val handle = downloader.handles.single()
+        val initial = handle.trackers.toList()
+        val subscribed = "udp://subscribed.example:6969/announce"
+
+        downloader.applyConfig(TorrentDownloaderConfig(extraTrackers = listOf(subscribed)))
+        assertEquals(initial + subscribed, handle.trackers)
+
+        // 未新增 tracker 的配置变更 (例如只修改限速) 不重复添加
+        downloader.applyConfig(TorrentDownloaderConfig(extraTrackers = listOf(subscribed)))
+        assertEquals(initial + subscribed, handle.trackers)
     }
 
     @Test

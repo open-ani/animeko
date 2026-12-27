@@ -9,11 +9,16 @@
 
 package me.him188.ani.app.ui.settings.tabs.media
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowOutward
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,11 +32,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.him188.ani.app.data.models.preference.AnitorrentConfig
 import me.him188.ani.app.data.models.preference.AnitorrentConfig.Companion.SHARE_RATIO_LIMIT_INFINITE
 import me.him188.ani.app.data.models.preference.supportsLimitUploadOnMeteredNetwork
+import me.him188.ani.app.data.repository.torrent.TrackerSubscriptionEntry
 import me.him188.ani.app.navigation.LocalNavigator
+import me.him188.ani.app.tools.formatDateTime
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.settings_media_torrent_download_rate_limit
@@ -48,6 +58,14 @@ import me.him188.ani.app.ui.lang.settings_media_torrent_sharing_description
 import me.him188.ani.app.ui.lang.settings_media_torrent_sharing_settings
 import me.him188.ani.app.ui.lang.settings_media_torrent_speed_format
 import me.him188.ani.app.ui.lang.settings_media_torrent_title
+import me.him188.ani.app.ui.lang.settings_media_torrent_tracker_subscriptions
+import me.him188.ani.app.ui.lang.settings_media_torrent_tracker_subscriptions_description
+import me.him188.ani.app.ui.lang.settings_media_torrent_tracker_subscriptions_dialog_description
+import me.him188.ani.app.ui.lang.settings_media_torrent_tracker_subscriptions_refresh
+import me.him188.ani.app.ui.lang.settings_media_torrent_tracker_subscriptions_status
+import me.him188.ani.app.ui.lang.settings_media_torrent_tracker_subscriptions_status_empty_list
+import me.him188.ani.app.ui.lang.settings_media_torrent_tracker_subscriptions_status_error
+import me.him188.ani.app.ui.lang.settings_media_torrent_tracker_subscriptions_status_not_fetched
 import me.him188.ani.app.ui.lang.settings_media_torrent_unlimited
 import me.him188.ani.app.ui.lang.settings_media_torrent_upload_rate_limit
 import me.him188.ani.app.ui.settings.framework.SettingsState
@@ -64,7 +82,8 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun SettingsScope.TorrentEngineGroup(
-    torrentSettingsState: SettingsState<AnitorrentConfig>
+    torrentSettingsState: SettingsState<AnitorrentConfig>,
+    trackerSubscriptionState: TrackerSubscriptionState,
 ) {
     Group({ Text(stringResource(Lang.settings_media_torrent_title)) }) {
         val torrentSettings by torrentSettingsState
@@ -154,10 +173,20 @@ internal fun SettingsScope.TorrentEngineGroup(
                 )
             }
         }
-        ExtraTrackersItem(
+        MultilineTextItem(
             torrentSettings.extraTrackers,
             onValueChangeCompleted = {
                 torrentSettingsState.update(torrentSettings.copy(extraTrackers = it))
+            },
+            title = { Text(stringResource(Lang.settings_media_torrent_extra_trackers)) },
+            description = { Text(stringResource(Lang.settings_media_torrent_extra_trackers_description)) },
+            dialogDescription = { Text(stringResource(Lang.settings_media_torrent_extra_trackers_dialog_description)) },
+        )
+        TrackerSubscriptionsItem(
+            torrentSettings.trackerSubscriptionUrls,
+            trackerSubscriptionState,
+            onValueChangeCompleted = {
+                torrentSettingsState.update(torrentSettings.copy(trackerSubscriptionUrls = it))
             },
         )
         val navigator by rememberUpdatedState(LocalNavigator.current)
@@ -175,18 +204,101 @@ internal fun SettingsScope.TorrentEngineGroup(
 }
 
 @Composable
-private fun SettingsScope.ExtraTrackersItem(
+private fun SettingsScope.TrackerSubscriptionsItem(
+    urls: String,
+    state: TrackerSubscriptionState,
+    onValueChangeCompleted: (value: String) -> Unit,
+) {
+    val entries by state.entries.collectAsStateWithLifecycle(emptyList())
+    val isRefreshing by state.isRefreshing.collectAsStateWithLifecycle()
+    MultilineTextItem(
+        urls,
+        onValueChangeCompleted = onValueChangeCompleted,
+        title = { Text(stringResource(Lang.settings_media_torrent_tracker_subscriptions)) },
+        description = {
+            Column {
+                Text(stringResource(Lang.settings_media_torrent_tracker_subscriptions_description))
+                if (entries.isNotEmpty()) {
+                    TrackerSubscriptionStatus(entries)
+                }
+            }
+        },
+        dialogDescription = { Text(stringResource(Lang.settings_media_torrent_tracker_subscriptions_dialog_description)) },
+        extraAction = {
+            if (entries.isNotEmpty()) {
+                IconButton({ state.refresh() }, enabled = !isRefreshing) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            stringResource(Lang.settings_media_torrent_tracker_subscriptions_refresh),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
+
+/**
+ * 汇总各订阅地址的结果: 获取到的 tracker 数与最近一次成功的时间; 有地址获取失败时显示第一个失败的原因.
+ */
+@Composable
+private fun TrackerSubscriptionStatus(entries: List<TrackerSubscriptionEntry>) {
+    val lastSuccess = entries.maxOf { it.lastSuccessTimeMillis }
+    if (lastSuccess == 0L && entries.all { it.error == null }) {
+        Text(stringResource(Lang.settings_media_torrent_tracker_subscriptions_status_not_fetched))
+    } else if (lastSuccess != 0L) {
+        val trackerCount = entries.flatMap { it.trackers }.distinct().size
+        Text(
+            stringResource(
+                Lang.settings_media_torrent_tracker_subscriptions_status,
+                trackerCount,
+                formatDateTime(lastSuccess),
+            ),
+        )
+    }
+    val error = entries.firstNotNullOfOrNull { it.error }
+    if (error != null) {
+        Text(
+            stringResource(
+                Lang.settings_media_torrent_tracker_subscriptions_status_error,
+                if (error == TrackerSubscriptionEntry.ERROR_EMPTY_LIST) {
+                    stringResource(Lang.settings_media_torrent_tracker_subscriptions_status_empty_list)
+                } else {
+                    error
+                },
+            ),
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+}
+
+/**
+ * 点击后在对话框中编辑多行文本.
+ */
+@Composable
+private fun SettingsScope.MultilineTextItem(
     value: String,
     onValueChangeCompleted: (value: String) -> Unit,
+    title: @Composable () -> Unit,
+    description: @Composable () -> Unit,
+    dialogDescription: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    extraAction: @Composable RowScope.() -> Unit = {},
 ) {
     var showDialog by rememberSaveable { mutableStateOf(false) }
     TextItem(
-        title = { Text(stringResource(Lang.settings_media_torrent_extra_trackers)) },
-        description = { Text(stringResource(Lang.settings_media_torrent_extra_trackers_description)) },
+        title = title,
+        description = description,
         action = {
-            IconButton({ showDialog = true }) {
-                Icon(Icons.Rounded.Edit, null, tint = MaterialTheme.colorScheme.primary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                extraAction()
+                IconButton({ showDialog = true }) {
+                    Icon(Icons.Rounded.Edit, null, tint = MaterialTheme.colorScheme.primary)
+                }
             }
         },
         onClick = { showDialog = true },
@@ -200,8 +312,8 @@ private fun SettingsScope.ExtraTrackersItem(
                 onValueChangeCompleted(editingValue)
                 showDialog = false
             },
-            title = { Text(stringResource(Lang.settings_media_torrent_extra_trackers)) },
-            description = { Text(stringResource(Lang.settings_media_torrent_extra_trackers_dialog_description)) },
+            title = title,
+            description = dialogDescription,
         ) {
             OutlinedTextField(
                 value = editingValue,

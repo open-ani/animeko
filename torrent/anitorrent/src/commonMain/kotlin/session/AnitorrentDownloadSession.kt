@@ -90,6 +90,16 @@ class AnitorrentDownloadSession(
     internal val logger = thisLogger()
     val handleId get() = handle.id // 内存地址, 不可持久
 
+    /**
+     * 为该种子添加 [trackers]. libtorrent 会忽略已有的 tracker.
+     */
+    fun addTrackers(trackers: List<String>) {
+        for (tracker in trackers) {
+            handle.addTracker(tracker, 0, 0)
+        }
+        logger.info { "[$handleId] Added ${trackers.size} trackers" }
+    }
+
     private val scope = CoroutineScope(
         parentCoroutineContext + dispatcher + SupervisorJob(parentCoroutineContext[Job]),
     )
