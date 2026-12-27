@@ -36,6 +36,7 @@ import me.him188.ani.app.domain.media.hls.HlsProxyResponseSink
 import me.him188.ani.app.domain.media.hls.HlsProxyServerFactory
 import me.him188.ani.app.domain.media.hls.PlatformHlsProxyServerFactory
 import me.him188.ani.app.domain.media.hls.parseByteRange
+import me.him188.ani.app.domain.media.player.data.AniSystemFileMediaData
 import me.him188.ani.app.domain.media.player.data.filenameOrNull
 import me.him188.ani.utils.coroutines.IO_
 import me.him188.ani.utils.ktor.ScopedHttpClient
@@ -175,6 +176,11 @@ internal class CastMediaPublisher(
     private suspend fun publishSeekableInput(data: SeekableInputMediaData, localAddress: String): PublishedCastMedia {
         val fileName = data.filenameOrNull ?: fileNameOf(data.uri)
         val mimeType = mimeTypeOf(fileName)
+        if (data is AniSystemFileMediaData) {
+            // 本地文件直接按位置读: 不必让各个连接排队, 也不依赖只在部分平台上实现了的文件输入
+            val handler = withContext(Dispatchers.IO_) { FileHandler(data.delegate.file.toString(), mimeType) }
+            return startRelay(localAddress, fileName, mimeType, resource = handler, handler::handle)
+        }
         val handler = SeekableInputHandler(data, mimeType)
         return startRelay(localAddress, fileName, mimeType, resource = handler, handler::handle)
     }
@@ -329,7 +335,103 @@ internal class CastMediaPublisher(
         private var closed = false
 
         suspend fun handle(request: HlsProxyRequest, sink: HlsProxyResponseSink) {
-            val size = mutex.withLock { withContext(Dispatchers.IO_) { data.fileLength() ?: openedInput().size } }
+            val size = mutex.withLock {
+                withContext(Dispatchers.IO_) { data.fileLength() ?: openedInputOrNull()?.size }
+            } ?: return
+            respondWithRange(request, sink, size, mimeType) { position, buffer, length ->
+                try {
+                    mutex.withLock {
+                        // 读取会阻塞到数据可用 (BT 要等对应的 piece 下载完)
+                        withContext(Dispatchers.IO_) {
+                            val input = openedInputOrNull() ?: return@withContext -1
+                            if (input.position != position) input.seekTo(position)
+                            input.read(buffer, 0, length)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // 投屏结束时设备的连接往往还开着, 关闭输入会让正在进行的读取失败
+                    if (closed) -1 else throw e
+                }
+            }
+        }
+
+        /** 必须持有 [mutex]. 转发已经关闭时返回 `null`. */
+        private suspend fun openedInputOrNull(): SeekableInput? {
+            if (closed) return null
+            return input ?: data.createInput(Dispatchers.IO_).also { input = it }
+        }
+
+        override fun close() {
+            closed = true
+            // 不等 mutex: 正在读取的连接可能阻塞在等待数据上, 关闭输入才能让它返回
+            runCatching { input?.close() }
+        }
+    }
+
+    /**
+     * 从一个本地文件响应设备的请求. 按位置读取, 设备同时开的几个连接互不影响.
+     */
+    private class FileHandler(path: String, private val mimeType: String) : AutoCloseable {
+        private val reader = PositionedFileReader(path)
+
+        @Volatile
+        private var closed = false
+
+        suspend fun handle(request: HlsProxyRequest, sink: HlsProxyResponseSink) {
+            if (closed) return
+            respondWithRange(request, sink, reader.size, mimeType) { position, buffer, length ->
+                withContext(Dispatchers.IO_) {
+                    try {
+                        reader.read(position, buffer, 0, length)
+                    } catch (e: Exception) {
+                        // 投屏结束时设备的连接往往还开着, 关闭文件会让正在进行的读取失败
+                        if (closed) -1 else throw e
+                    }
+                }
+            }
+        }
+
+        override fun close() {
+            closed = true
+            runCatching { reader.close() }
+        }
+    }
+
+    private companion object {
+        private val logger = logger<CastMediaPublisher>()
+
+        const val HLS_MIME_TYPE = "application/vnd.apple.mpegurl"
+        const val BUFFER_SIZE = 64 * 1024
+        val CRLF = "\r\n".encodeToByteArray()
+        val PROBE_TIMEOUT = 5.seconds
+
+        /**
+         * 探测直连时使用的 User-Agent. 设备上的播放器多基于 FFmpeg, 用它的 User-Agent 探测,
+         * 只放行浏览器的源站就会探测失败, 从而改为转发.
+         */
+        const val PROBE_USER_AGENT = "Lavf/60.16.100"
+
+        /**
+         * 让遵循 DLNA 规范的设备把响应当作可按字节定位的流媒体. 不带这些头时, 一部分电视拒绝播放或不能拖动进度.
+         */
+        const val DLNA_RESPONSE_HEADERS = "transferMode.dlna.org: Streaming\r\n" +
+                "contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;" +
+                "DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n"
+
+        /**
+         * 按请求里的 Range 响应一个已知大小的资源, HEAD 请求只回响应头.
+         *
+         * @param read 从 `position` 起读最多 `length` 个字节到 `buffer` 的开头, 返回读到的字节数; 没有更多数据时返回 -1.
+         */
+        suspend inline fun respondWithRange(
+            request: HlsProxyRequest,
+            sink: HlsProxyResponseSink,
+            size: Long,
+            mimeType: String,
+            read: (position: Long, buffer: ByteArray, length: Int) -> Int,
+        ) {
             val rangeHeader = request.headers["range"]
             val range = rangeHeader?.let { parseByteRange(it, size) }
             if (rangeHeader != null && range == null) {
@@ -368,53 +470,12 @@ internal class CastMediaPublisher(
             var position = start
             while (position <= endInclusive) {
                 val length = minOf(buffer.size.toLong(), endInclusive - position + 1).toInt()
-                val read = mutex.withLock {
-                    // 读取会阻塞到数据可用 (BT 要等对应的 piece 下载完)
-                    withContext(Dispatchers.IO_) {
-                        val input = openedInput()
-                        if (input.position != position) input.seekTo(position)
-                        input.read(buffer, 0, length)
-                    }
-                }
-                if (read < 0) break
-                sink.write(buffer, 0, read)
-                position += read
+                val count = read(position, buffer, length)
+                if (count < 0) break
+                sink.write(buffer, 0, count)
+                position += count
             }
         }
-
-        /** 必须持有 [mutex]. */
-        private suspend fun openedInput(): SeekableInput {
-            check(!closed) { "Cast relay is closed" }
-            return input ?: data.createInput(Dispatchers.IO_).also { input = it }
-        }
-
-        override fun close() {
-            closed = true
-            // 不等 mutex: 正在读取的连接可能阻塞在等待数据上, 关闭输入才能让它返回
-            runCatching { input?.close() }
-        }
-    }
-
-    private companion object {
-        private val logger = logger<CastMediaPublisher>()
-
-        const val HLS_MIME_TYPE = "application/vnd.apple.mpegurl"
-        const val BUFFER_SIZE = 64 * 1024
-        val CRLF = "\r\n".encodeToByteArray()
-        val PROBE_TIMEOUT = 5.seconds
-
-        /**
-         * 探测直连时使用的 User-Agent. 设备上的播放器多基于 FFmpeg, 用它的 User-Agent 探测,
-         * 只放行浏览器的源站就会探测失败, 从而改为转发.
-         */
-        const val PROBE_USER_AGENT = "Lavf/60.16.100"
-
-        /**
-         * 让遵循 DLNA 规范的设备把响应当作可按字节定位的流媒体. 不带这些头时, 一部分电视拒绝播放或不能拖动进度.
-         */
-        const val DLNA_RESPONSE_HEADERS = "transferMode.dlna.org: Streaming\r\n" +
-                "contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;" +
-                "DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n"
 
         fun statusOnlyResponse(code: Int, reason: String): ByteArray = buildString {
             append("HTTP/1.1 ").append(code).append(' ').append(reason).append("\r\n")

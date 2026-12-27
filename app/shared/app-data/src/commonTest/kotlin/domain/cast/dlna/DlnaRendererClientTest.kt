@@ -66,6 +66,21 @@ class DlnaRendererClientTest {
     }
 
     @Test
+    fun `reads the error status of the transport`() = runTest {
+        val renderer = fakeRenderer()
+        renderer.failToPlay = true
+        renderer.reportErrorStatus = true
+        val client = renderer.newClient()
+
+        client.setUri("http://example.com/a.mp4", "")
+        client.play()
+        assertEquals(DlnaTransportInfo(DlnaTransportState.TRANSITIONING, errorOccurred = false), client.getTransportInfo())
+
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals(DlnaTransportInfo(DlnaTransportState.STOPPED, errorOccurred = true), client.getTransportInfo())
+    }
+
+    @Test
     fun `reads transport state and position`() = runTest {
         val renderer = fakeRenderer()
         val client = renderer.newClient()

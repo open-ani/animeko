@@ -65,6 +65,11 @@ class EpisodeCastState(
         permissionManager.checkLocalNetworkPermission(context)
 
     /**
+     * 用户可能已经拒绝了访问局域网, 而 [hasLocalNetworkPermission] 反映不出来. 此时搜不到设备要提示用户去系统设置里检查.
+     */
+    val mayLackLocalNetworkPermission: Boolean get() = permissionManager.isLocalNetworkPermissionOpaque
+
+    /**
      * 打开系统设置让用户手动授权. 用户拒绝过之后系统不一定再弹出询问, 这是始终可用的途径.
      */
     fun openPermissionSettings(context: ContextMP) = permissionManager.openSystemAppSettings(context)
