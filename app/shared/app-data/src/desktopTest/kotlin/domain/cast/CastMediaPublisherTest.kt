@@ -338,7 +338,10 @@ class CastMediaPublisherTest {
     fun `concurrent connections each read their own range`() = withFile("mp4") { data, bytes ->
         publish(data).use { media ->
             // 设备常同时开几个连接: 顺序读正文的同时去读文件末尾的索引
-            val ranges = listOf(0 until 150_000, 100_000 until 200_000, 190_000 until 200_000, 50_000 until 120_000)
+            val ranges = List(16) { index ->
+                val start = index * bytes.size / 16
+                start until minOf(start + 150_000, bytes.size)
+            }
             val results = coroutineScope {
                 ranges.map { range ->
                     async(Dispatchers.IO) { request(media.uri, range = "bytes=${range.first}-${range.last}") }
