@@ -268,6 +268,7 @@ internal fun EpisodeVideoImpl(
     ),
     enableFoldableHoverMode: Boolean = true,
     fastForwardSpeed: Float = 3f,
+    doubleTapToSeek: Boolean = false,
     contentWindowInsets: WindowInsets = WindowInsets(0.dp),
     pictureInPictureController: PictureInPictureController = NoOpPictureInPictureController,
     isInPictureInPicture: Boolean = false,
@@ -448,6 +449,7 @@ internal fun EpisodeVideoImpl(
                     onTogglePlayerStats = {
                         showPlayerStats = !showPlayerStats
                     },
+                    doubleTapToSeek = doubleTapToSeek,
                     family = gestureFamily,
                     indicatorState,
                     fastForwardSpeed = fastForwardSpeed,

@@ -228,6 +228,13 @@ data class VideoScaffoldConfig @SerializationOnly constructor(
      * @since 6.6
      */
     val castAlwaysRelay: Boolean = false,
+    /**
+     * 触摸操作时, 双击画面左侧三分之一快退、右侧三分之一快进, 中间暂停或继续播放.
+     * 为 `false` 时双击画面任意位置都是暂停或继续播放. 时长未知 (例如直播流) 时两侧也是暂停或继续播放.
+     *
+     * @since 6.6
+     */
+    val doubleTapToSeek: Boolean = false,
     // WARNING: if you add new property here, review Companion properties.
     @Suppress("PropertyName") @Transient val _placeholder: Int = 0,
 ) {

@@ -420,6 +420,8 @@
     <string name="settings_player_auto_mark_done">观看 90% 后自动标记为看过</string>
     <string name="settings_player_hide_selector_on_select">选择数据源后自动关闭弹窗</string>
     <string name="settings_player_auto_fullscreen_on_landscape">旋转屏幕时自动全屏</string>
+    <string name="settings_player_double_tap_to_seek">双击两侧快退快进</string>
+    <string name="settings_player_double_tap_to_seek_description">双击画面左侧三分之一快退 10 秒、右侧三分之一快进 10 秒，双击中间暂停或继续播放</string>
     <string name="settings_player_foldable_hover_mode">折叠屏悬停模式</string>
     <string name="settings_player_foldable_hover_mode_description">设备半折叠时分屏显示视频和控制器</string>
     <string name="settings_player_auto_play_next">自动连播</string>

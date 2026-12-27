@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,8 +73,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.coerceAtLeast
@@ -495,6 +499,30 @@ enum class GestureFamily(
 }
 
 val VIDEO_GESTURE_MOUSE_MOVE_SHOW_CONTROLLER_DURATION = 3.seconds
+
+/**
+ * 双击画面两侧时跳转的秒数, 见 [doubleTapSeekOffsetSeconds].
+ */
+const val DOUBLE_TAP_SEEK_SECONDS = 10
+
+/**
+ * 触摸双击画面时的跳转秒数: 左侧三分之一快退, 右侧三分之一快进, 中间返回 `0` (暂停或继续播放).
+ *
+ * @param horizontalFraction 双击位置的横坐标占画面宽度的比例, `0` 为最左侧
+ */
+fun doubleTapSeekOffsetSeconds(horizontalFraction: Float): Int = when {
+    horizontalFraction < 1f / 3 -> -DOUBLE_TAP_SEEK_SECONDS
+    horizontalFraction > 2f / 3 -> DOUBLE_TAP_SEEK_SECONDS
+    else -> 0
+}
+
+/**
+ * 最近一次按下的横坐标比例. combinedClickable 的 onDoubleClick 不带坐标, 由旁听按下事件的 pointerInput 记录.
+ * 只在回调中读取, 不需要触发重组.
+ */
+private class LastPressPosition {
+    var horizontalFraction: Float = 0.5f
+}
 val VIDEO_GESTURE_TOUCH_SHOW_CONTROLLER_DURATION = 3.seconds
 
 /**
@@ -590,9 +618,12 @@ fun PlayerGestureHost(
     onTogglePauseResume: () -> Unit = {},
     onToggleDanmaku: () -> Unit = {},
     onTogglePlayerStats: () -> Unit = {},
+    doubleTapToSeek: Boolean = false,
 ) {
     val onTogglePauseResumeState by rememberUpdatedState(onTogglePauseResume)
     val isFullscreen = fullscreenState.isFullscreen
+    // 时长未知时不能跳转, 两侧也是暂停或继续播放
+    val doubleTapSeekEnabled by rememberUpdatedState(doubleTapToSeek && enableSwipeToSeek)
 
     val inputSourceState = LocalActiveInputSource.current
 
@@ -712,6 +743,8 @@ fun PlayerGestureHost(
             }
         }
 
+        val lastPressPosition = remember { LastPressPosition() }
+
         @Composable
         fun Modifier.combineClickableWithFamilyGesture() = this then
                 combinedClickable(
@@ -738,7 +771,17 @@ fun PlayerGestureHost(
                                 fullscreenState.toggle()
                             }
                             if (tapFamily.doubleClickToPauseResume) {
-                                onTogglePauseResumeState()
+                                val offsetSeconds = if (doubleTapSeekEnabled) {
+                                    doubleTapSeekOffsetSeconds(lastPressPosition.horizontalFraction)
+                                } else {
+                                    0
+                                }
+                                if (offsetSeconds == 0) {
+                                    onTogglePauseResumeState()
+                                } else {
+                                    seekerState.onSeek(offsetSeconds)
+                                    indicatorTasker.launch { indicatorState.showSeeking(offsetSeconds) }
+                                }
                             }
                             playerFocusState.requester.requestFocus()
                         }
@@ -748,6 +791,15 @@ fun PlayerGestureHost(
         val mouseMoveTasker = rememberUiMonoTasker()
         Box(
             keyboardModifier
+                .pointerInput(lastPressPosition) {
+                    // 只旁听, 不消费: 不影响点击、双击与滑动的判定
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (size.width > 0) {
+                            lastPressPosition.horizontalFraction = down.position.x / size.width
+                        }
+                    }
+                }
                 .combineClickableWithFamilyGesture()
                 .ifThen(enableSwipeToSeek) {
                     val swipeSeekInteraction = rememberSwipeSeekInteraction(
