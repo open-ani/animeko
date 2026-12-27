@@ -16,4 +16,5 @@ import me.him188.ani.app.ui.settings.framework.components.SettingsScope
 actual fun SettingsScope.CacheDirectoryGroup(state: CacheDirectoryGroupState) {
     // TODO: IOS CacheDirectoryGroup
     DanmakuCacheSettings(state)
+    DeleteCachesWhenSubjectDoneItem(state)
 }

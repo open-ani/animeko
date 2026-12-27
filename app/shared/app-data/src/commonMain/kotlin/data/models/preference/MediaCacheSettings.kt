@@ -33,6 +33,12 @@ data class MediaCacheSettings(
      */
     val danmakuCacheStrategy: DanmakuCacheStrategy = DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE,
 
+    /**
+     * 手动把条目标记为看过后删除它的全部缓存.
+     * @see me.him188.ani.app.domain.media.cache.DeleteSubjectCachesWhenDoneUseCase
+     */
+    val deleteCachesWhenSubjectDone: Boolean = false,
+
     @Suppress("PropertyName") @Transient val _placeholder: Int = 0,
 ) {
     companion object {

@@ -96,6 +96,8 @@ import me.him188.ani.app.domain.episode.EpisodeDanmakuLoader
 import me.him188.ani.app.domain.episode.EpisodeFetchSelectPlayState
 import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.GetSubjectRecommendationUseCase
+import me.him188.ani.app.domain.episode.PlayingEpisode
+import me.him188.ani.app.domain.episode.PlayingEpisodeRegistry
 import me.him188.ani.app.domain.episode.SetEpisodeCollectionTypeUseCase
 import me.him188.ani.app.domain.episode.SubjectEpisodeInfoBundle
 import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
@@ -365,6 +367,7 @@ open class EpisodeViewModel(
     private val playbackAutomationGate: PlaybackAutomationGate by inject()
     private val manualBrowseMemoryRepository: ManualBrowseMemoryRepository by inject()
     private val permissionManager: PermissionManager by inject()
+    private val playingEpisodes: PlayingEpisodeRegistry by inject()
     val playbackAutomationSuppressed get() = playbackAutomationGate.suppressed
 
     /** 平台交互状态对自动跳过的额外约束。 */
@@ -1496,6 +1499,14 @@ open class EpisodeViewModel(
     }
 
     init {
+        // 登记正在播放的剧集, 后台删除缓存时避开它, 见 PlayingEpisodeRegistry
+        launchInBackground {
+            @OptIn(UnsafeEpisodeSessionApi::class)
+            episodeIdFlow.collectLatest { episodeId ->
+                playingEpisodes.trackPlaying(PlayingEpisode(subjectId, episodeId))
+            }
+        }
+
         launchInBackground {
             val defaultMode = settingsRepository.videoScaffoldConfig.flow
                 .first()

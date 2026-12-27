@@ -92,6 +92,12 @@ PikPak 恢复可用时，存储补回尚未恢复的记录，已有下载保留�
 返回的 `Deferred` 给出执行时抛出异常的下载：页面关闭或停止等待都不会中断已提交的操作。
 删除经由 `DeleteCacheUseCase`，它在删除记录后清理不再需要的弹幕缓存。
 
+设置「标记看过后删除缓存」（`MediaCacheSettings.deleteCachesWhenSubjectDone`，默认关闭）打开时，
+用户在界面上把条目改为“看过”（`SetSubjectCollectionTypeOrDeleteUseCase`）后，
+[DeleteSubjectCachesWhenDoneUseCase][delete-when-done] 在应用作用域经 `DownloadOperations` 删除该条目的全部下载记录。
+播放页通过 `PlayingEpisodeRegistry` 登记正在播放的剧集，这些剧集的记录等所有播放页都不再播放它时再删除；
+届时设置已关闭或条目已不是“看过”则保留。同步收藏等自动修改收藏的流程不经过该用例，不会触发删除。
+
 页面通过 `DownloadOperationRunner` 提交操作并累计失败数，失败提示由页面单独收集这个计数显示，
 用户关闭提示后归零；它独立于页面状态流，页面关闭后不再统计。
 
@@ -132,4 +138,5 @@ presenter 持有当前会话并把会话状态映射为页面状态：
 [planner]: ../../../../app/shared/app-data/src/commonMain/kotlin/domain/media/download/BatchDownloadPlanner.kt
 [add]: ../../../../app/shared/app-data/src/commonMain/kotlin/domain/media/download/AddDownloadUseCase.kt
 [operations]: ../../../../app/shared/app-data/src/commonMain/kotlin/domain/media/download/DownloadOperations.kt
+[delete-when-done]: ../../../../app/shared/app-data/src/commonMain/kotlin/domain/media/cache/DeleteSubjectCachesWhenDoneUseCase.kt
 [presenter]: ../../../../app/shared/ui-download/src/commonMain/kotlin/ui/download/subject/SubjectDownloadsPresenter.kt

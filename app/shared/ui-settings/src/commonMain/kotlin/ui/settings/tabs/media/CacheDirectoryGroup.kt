@@ -47,9 +47,12 @@ import me.him188.ani.app.ui.lang.settings_storage_danmaku_cache_strategy_descrip
 import me.him188.ani.app.ui.lang.settings_storage_danmaku_cache_strategy_description_cache_on_media_cache
 import me.him188.ani.app.ui.lang.settings_storage_danmaku_cache_strategy_description_do_not_cache
 import me.him188.ani.app.ui.lang.settings_storage_danmaku_cache_strategy_title
+import me.him188.ani.app.ui.lang.settings_storage_delete_caches_when_subject_done
+import me.him188.ani.app.ui.lang.settings_storage_delete_caches_when_subject_done_description
 import me.him188.ani.app.ui.settings.framework.SettingsState
 import me.him188.ani.app.ui.settings.framework.components.DropdownItem
 import me.him188.ani.app.ui.settings.framework.components.SettingsScope
+import me.him188.ani.app.ui.settings.framework.components.SwitchItem
 import me.him188.ani.app.ui.settings.framework.components.TextItem
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -164,6 +167,28 @@ fun SettingsScope.DanmakuCacheSettings(state: CacheDirectoryGroupState) {
                 )
             }
         },
+    )
+}
+
+/**
+ * 「标记看过后删除缓存」开关, 见 [MediaCacheSettings.deleteCachesWhenSubjectDone].
+ */
+@Composable
+fun SettingsScope.DeleteCachesWhenSubjectDoneItem(state: CacheDirectoryGroupState) {
+    val mediaCacheSettings by state.mediaCacheSettingsState
+    val tasker = rememberAsyncHandler()
+
+    SwitchItem(
+        checked = mediaCacheSettings.deleteCachesWhenSubjectDone,
+        onCheckedChange = { checked ->
+            tasker.launch {
+                state.mediaCacheSettingsState.updateSuspended(
+                    mediaCacheSettings.copy(deleteCachesWhenSubjectDone = checked),
+                )
+            }
+        },
+        title = { Text(stringResource(Lang.settings_storage_delete_caches_when_subject_done)) },
+        description = { Text(stringResource(Lang.settings_storage_delete_caches_when_subject_done_description)) },
     )
 }
 
