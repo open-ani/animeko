@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.shareIn
@@ -66,6 +67,9 @@ internal class DlnaCastDeviceDiscovery(
     /** 描述文档地址 -> 设备. 只在 [search] 的协程里访问; 停止搜索后保留, 下次搜索时沿用. */
     private val known = LinkedHashMap<String, Entry>()
 
+    /** [known] 里各设备的地址, 供收发报文的协程读取. 与 [known] 一同更新. */
+    private val knownHosts = MutableStateFlow<List<String>>(emptyList())
+
     override val devices: Flow<List<CastDevice>> = search().shareIn(
         scope,
         // 选择设备的界面关掉又立刻打开时不重启搜索
@@ -89,7 +93,7 @@ internal class DlnaCastDeviceDiscovery(
             val requests = Ssdp.SEARCH_TARGETS.map { Ssdp.searchRequest(it) }
             while (true) {
                 try {
-                    transport.search(requests, SEARCH_INTERVAL).collect { text ->
+                    transport.search(requests, SEARCH_INTERVAL, knownHosts::value).collect { text ->
                         Ssdp.parseSearchResponse(text)?.let { events.send(Event.Response(it.location)) }
                     }
                 } catch (e: CancellationException) {
@@ -134,12 +138,14 @@ internal class DlnaCastDeviceDiscovery(
                         logger.info { "Found cast device ${device.name} (${device.model}) at ${device.host}" }
                         failedAt -= event.location
                         known[event.location] = Entry(device, timeSource.markNow())
+                        knownHosts.value = known.values.map { it.device.host }.distinct()
                         send(currentDevices())
                     }
                 }
 
                 Event.Tick -> {
                     if (known.values.removeAll { it.lastSeen.elapsedNow() > DEVICE_EXPIRY }) {
+                        knownHosts.value = known.values.map { it.device.host }.distinct()
                         send(currentDevices())
                     }
                 }

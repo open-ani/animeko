@@ -32,7 +32,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import kotlin.time.Duration
 
-internal actual val PlatformSsdpTransport: SsdpTransport get() = JvmSsdpTransport
+internal actual val PlatformSsdpTransport: SsdpTransport = JvmSsdpTransport()
 
 internal actual suspend fun localAddressFor(remoteHost: String): String? = withContext(Dispatchers.IO) {
     try {
@@ -50,16 +50,24 @@ internal actual suspend fun localAddressFor(remoteHost: String): String? = withC
  * 基于 [MulticastSocket] 的实现: 每个可用的 IPv4 网卡各开一个 socket, 并把它设为该 socket 的组播出口.
  *
  * 组播报文默认从系统默认路由所在的网卡发出. 开着 VPN, 或同时有虚拟网卡时, 默认路由往往不是连着电视的那张网卡,
- * 所以逐个网卡发送.
+ * 所以逐个网卡发送. 逐个发给网段内各地址的报文也从各自网卡的 socket 发出.
+ *
+ * @param port 设备接收搜索的端口. 只有测试会改.
+ * @param multicast 是否发组播. 只有测试会关, 用来单独验证逐个地址发送这条途径.
  */
-internal object JvmSsdpTransport : SsdpTransport {
-    private val logger = logger<JvmSsdpTransport>()
-    private const val RECEIVE_TIMEOUT_MILLIS = 1000
-    private const val MAX_DATAGRAM_SIZE = 8 * 1024
+internal class JvmSsdpTransport(
+    private val port: Int = Ssdp.PORT,
+    private val multicast: Boolean = true,
+) : SsdpTransport {
 
-    override fun search(requests: List<String>, resendInterval: Duration): Flow<String> = channelFlow {
-        val sockets = openSockets()
-        if (sockets.isEmpty()) throw IOException("No network interface available for SSDP")
+    override fun search(
+        requests: List<String>,
+        resendInterval: Duration,
+        knownHosts: () -> List<String>,
+    ): Flow<String> = channelFlow {
+        val interfaces = openSockets()
+        if (interfaces.isEmpty()) throw IOException("No network interface available for SSDP")
+        val sockets = interfaces.map { it.socket }
         try {
             for (socket in sockets) {
                 launch {
@@ -82,10 +90,12 @@ internal object JvmSsdpTransport : SsdpTransport {
                 }
             }
 
-            val target = InetSocketAddress(InetAddress.getByName(Ssdp.MULTICAST_ADDRESS), Ssdp.PORT)
+            val target = InetSocketAddress(InetAddress.getByName(Ssdp.MULTICAST_ADDRESS), port)
             val payloads = requests.map { it.toByteArray(Charsets.UTF_8) }
+            var roundsUntilSweep = 0
+            var sweepFailureLogged = false
             while (currentCoroutineContext().isActive) {
-                for (socket in sockets) {
+                for (socket in if (multicast) sockets else emptyList()) {
                     for (payload in payloads) {
                         try {
                             socket.send(DatagramPacket(payload, payload.size, target))
@@ -95,6 +105,30 @@ internal object JvmSsdpTransport : SsdpTransport {
                         }
                     }
                 }
+                val sweeping = roundsUntilSweep-- <= 0
+                val knownHostsNow = knownHosts()
+                var sent = 0
+                var attempted = false
+                for (networkSocket in interfaces) {
+                    // 从设备所在网段的那张网卡问它, 应答才回得来
+                    val known = knownHostsNow.filter { it in networkSocket.network }
+                    val targets = if (sweeping) (known + networkSocket.network.sweepTargets()).distinct() else known
+                    attempted = attempted || targets.isNotEmpty()
+                    sent += sendToEach(targets, payloads.size) { host, payloadIndex ->
+                        val payload = payloads[payloadIndex]
+                        networkSocket.socket.send(
+                            DatagramPacket(payload, payload.size, InetSocketAddress(InetAddress.getByName(host), port)),
+                        )
+                    }
+                }
+                if (sweeping) {
+                    // 一个都没发出去 (例如系统还没有允许访问局域网) 就下一轮再试
+                    roundsUntilSweep = if (sent > 0) SWEEP_EVERY_ROUNDS - 1 else 0
+                    if (sent == 0 && attempted && !sweepFailureLogged) {
+                        sweepFailureLogged = true
+                        logger.warn { "Failed to send SSDP search to any address of the local network" }
+                    }
+                }
                 delay(resendInterval)
             }
         } finally {
@@ -102,8 +136,10 @@ internal object JvmSsdpTransport : SsdpTransport {
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun openSockets(): List<MulticastSocket> {
-        val sockets = ArrayList<MulticastSocket>()
+    private class NetworkSocket(val socket: MulticastSocket, val network: Ipv4Network)
+
+    private fun openSockets(): List<NetworkSocket> {
+        val sockets = ArrayList<NetworkSocket>()
         val interfaces = try {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         } catch (e: SocketException) {
@@ -118,19 +154,28 @@ internal object JvmSsdpTransport : SsdpTransport {
                 false
             }
             if (!usable) continue
-            for (address in networkInterface.inetAddresses) {
+            for (interfaceAddress in networkInterface.interfaceAddresses) {
+                val address = interfaceAddress.address
                 if (address !is Inet4Address) continue
                 try {
-                    sockets += MulticastSocket(InetSocketAddress(address, 0)).apply {
+                    val socket = MulticastSocket(InetSocketAddress(address, 0)).apply {
                         setNetworkInterface(networkInterface)
                         timeToLive = 4
                         soTimeout = RECEIVE_TIMEOUT_MILLIS
                     }
+                    val network = Ipv4Network(address.hostAddress, interfaceAddress.networkPrefixLength.toInt())
+                    sockets += NetworkSocket(socket, network)
                 } catch (e: IOException) {
                     logger.warn(e) { "Failed to open SSDP socket on $address" }
                 }
             }
         }
         return sockets
+    }
+
+    private companion object {
+        private val logger = logger<JvmSsdpTransport>()
+        const val RECEIVE_TIMEOUT_MILLIS = 1000
+        const val MAX_DATAGRAM_SIZE = 8 * 1024
     }
 }

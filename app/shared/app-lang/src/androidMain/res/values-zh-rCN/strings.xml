@@ -900,6 +900,7 @@
     <string name="video_player_cast_always_relay_description">电视无法自行播放时开启. 开启后投屏期间需保持应用运行</string>
     <string name="video_player_cast_limitations">投屏时电视上不显示弹幕和外挂字幕</string>
     <string name="video_player_cast_permission_required">需要允许访问本地网络中的设备, 才能找到电视</string>
+    <string name="video_player_cast_check_permission">如果一直找不到设备, 请在系统设置中允许 Animeko 访问本地网络</string>
     <string name="video_player_cast_open_settings">去设置</string>
     <string name="video_player_pip_action_play">播放</string>
     <string name="video_player_pip_action_pause">暂停</string>

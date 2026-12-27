@@ -54,6 +54,15 @@ interface PermissionManager {
     suspend fun requestLocalNetworkPermission(context: ContextMP): Boolean = true
 
     /**
+     * 访问局域网的权限是否由系统自行询问, 而应用无从得知用户的选择.
+     *
+     * iOS 在应用第一次访问局域网时自己弹出询问, 用户拒绝后应用只会发现搜不到设备;
+     * [checkLocalNetworkPermission] 与 [requestLocalNetworkPermission] 在那里始终返回 `true`.
+     * 界面在搜不到设备时应提示用户到系统设置里检查, 见 [openSystemAppSettings].
+     */
+    val isLocalNetworkPermissionOpaque: Boolean get() = false
+
+    /**
      * 打开系统设置里本应用的页面, 用户可以在那里手动授予权限. 没有这种页面的系统上什么也不做.
      */
     fun openSystemAppSettings(context: ContextMP) {}

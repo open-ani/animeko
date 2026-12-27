@@ -52,6 +52,13 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Animeko uses the camera to scan the sign-in QR code shown on your TV.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Animeko uses the local network to find TVs and cast videos to them.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

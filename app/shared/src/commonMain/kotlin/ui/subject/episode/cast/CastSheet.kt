@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import me.him188.ani.app.domain.cast.CastDevice
 import me.him188.ani.app.platform.LocalContext
@@ -65,6 +66,7 @@ import me.him188.ani.app.ui.lang.subject_episode_close
 import me.him188.ani.app.ui.lang.video_player_cast
 import me.him188.ani.app.ui.lang.video_player_cast_always_relay
 import me.him188.ani.app.ui.lang.video_player_cast_always_relay_description
+import me.him188.ani.app.ui.lang.video_player_cast_check_permission
 import me.him188.ani.app.ui.lang.video_player_cast_connected
 import me.him188.ani.app.ui.lang.video_player_cast_devices
 import me.him188.ani.app.ui.lang.video_player_cast_limitations
@@ -78,6 +80,7 @@ import me.him188.ani.app.ui.subject.episode.video.components.EpisodeVideoSideShe
 import me.him188.ani.app.ui.subject.episode.video.settings.SideSheetLayout
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.seconds
 
 internal const val TAG_CAST_SHEET = "CastSheet"
 internal const val TAG_CAST_DEVICE_ITEM = "CastDeviceItem"
@@ -85,6 +88,9 @@ internal const val TAG_CAST_STOP = "CastStop"
 internal const val TAG_CAST_ALWAYS_RELAY = "CastAlwaysRelay"
 internal const val TAG_CAST_VOLUME = "CastVolume"
 internal const val TAG_CAST_GRANT_PERMISSION = "CastGrantPermission"
+internal const val TAG_CAST_CHECK_PERMISSION = "CastCheckPermission"
+
+private val PERMISSION_HINT_DELAY = 5.seconds
 
 /**
  * 选择投屏设备的界面: 全屏时是侧边栏, 否则是底部弹窗.
@@ -127,6 +133,7 @@ fun EpisodeVideoSideSheets.CastSheet(
             volume = volume,
             alwaysRelay = alwaysRelay,
             permissionDenied = permissionGranted == false,
+            permissionUnknown = state.mayLackLocalNetworkPermission,
             onClickDevice = {
                 state.cast(it)
                 onDismissRequest()
@@ -173,7 +180,8 @@ fun EpisodeVideoSideSheets.CastSheet(
  * @param castingDevice 正在投屏到的设备.
  * @param volume 正在投屏的设备的音量 (`0..100`), 不支持调节或尚未取得时为 `null`.
  * @param permissionDenied 用户拒绝了访问局域网的权限, 此时无法搜索设备.
- * @param onRequestPermission 用户想要重新授权.
+ * @param permissionUnknown 系统不告诉应用用户是否允许了访问局域网. 搜不到设备时提示用户去系统设置里检查.
+ * @param onRequestPermission 用户想要到系统设置里授权.
  */
 @Composable
 internal fun CastSheetContent(
@@ -182,6 +190,7 @@ internal fun CastSheetContent(
     volume: Int?,
     alwaysRelay: Boolean,
     permissionDenied: Boolean,
+    permissionUnknown: Boolean,
     onClickDevice: (CastDevice) -> Unit,
     onStopCasting: () -> Unit,
     onVolumeChange: (Int) -> Unit,
@@ -267,6 +276,22 @@ internal fun CastSheetContent(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // 设备通常一两秒内就会应答. 过一会儿仍然一台都没有, 才值得怀疑是没有权限
+                    var searchedForAWhile by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        delay(PERMISSION_HINT_DELAY)
+                        searchedForAWhile = true
+                    }
+                    if (permissionUnknown && searchedForAWhile) {
+                        Text(
+                            stringResource(Lang.video_player_cast_check_permission),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(onRequestPermission, Modifier.testTag(TAG_CAST_CHECK_PERMISSION)) {
+                            Text(stringResource(Lang.video_player_cast_open_settings))
+                        }
+                    }
                 }
             }
         }

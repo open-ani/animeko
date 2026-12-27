@@ -67,6 +67,16 @@ internal enum class DlnaTransportState {
 }
 
 /**
+ * `GetTransportInfo` 的结果.
+ *
+ * @param errorOccurred 设备上报 `CurrentTransportStatus` 为 `ERROR_OCCURRED`: 它没能播放当前的媒体.
+ */
+internal data class DlnaTransportInfo(
+    val state: DlnaTransportState,
+    val errorOccurred: Boolean,
+)
+
+/**
  * @param positionMillis 当前播放位置. 设备没有上报或上报 `NOT_IMPLEMENTED` 时为 `null`.
  * @param durationMillis 媒体总时长. 未知 (含上报为 0) 时为 `null`.
  * @param trackUri 设备正在播放的地址.
@@ -112,10 +122,15 @@ internal class DlnaRendererClient(
         invoke(device.avTransport, "Seek", "Unit" to "REL_TIME", "Target" to DlnaTime.format(positionMillis))
     }
 
-    suspend fun getTransportState(): DlnaTransportState {
+    suspend fun getTransportInfo(): DlnaTransportInfo {
         val response = invoke(device.avTransport, "GetTransportInfo")
-        return DlnaTransportState.parse(response.argument("CurrentTransportState"))
+        return DlnaTransportInfo(
+            state = DlnaTransportState.parse(response.argument("CurrentTransportState")),
+            errorOccurred = response.argument("CurrentTransportStatus").equals("ERROR_OCCURRED", ignoreCase = true),
+        )
     }
+
+    suspend fun getTransportState(): DlnaTransportState = getTransportInfo().state
 
     suspend fun getPositionInfo(): DlnaPositionInfo {
         val response = invoke(device.avTransport, "GetPositionInfo")

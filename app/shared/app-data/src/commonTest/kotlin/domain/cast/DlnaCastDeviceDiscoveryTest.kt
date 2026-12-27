@@ -49,10 +49,14 @@ class DlnaCastDeviceDiscoveryTest {
         var failingSearches = 0
         private val datagrams = MutableSharedFlow<String>(extraBufferCapacity = 64)
 
-        private val transport = SsdpTransport { requests, _ ->
+        /** 当前这次搜索里, 搜索方要求每一轮都直接问的地址. */
+        var knownHosts: () -> List<String> = { emptyList() }
+
+        private val transport = SsdpTransport { requests, _, knownHosts ->
             flow {
                 searchCount++
                 searchRequests = requests
+                this@Fixture.knownHosts = knownHosts
                 if (failingSearches > 0) {
                     failingSearches--
                     throw IOException("Network is unreachable")
@@ -205,6 +209,45 @@ class DlnaCastDeviceDiscoveryTest {
         }
 
         assertEquals(listOf("TV"), devices?.map { it.name })
+    }
+
+    @Test
+    fun `found devices are asked directly until they stop responding`() = runDiscoveryTest { scope ->
+        addRenderer(tv, "uuid:tv", "TV")
+        addRenderer(box, "uuid:box", "Box")
+        collect()
+        scope.runCurrent()
+        assertEquals(emptyList(), knownHosts())
+
+        respond(tv)
+        respond(box)
+
+        assertEquals(listOf("192.168.1.50", "192.168.1.60"), knownHosts())
+
+        // 电视持续应答, 盒子关机了
+        repeat(10) {
+            scope.advanceTimeBy(3.seconds)
+            respond(tv)
+        }
+
+        assertEquals(listOf("192.168.1.50"), knownHosts())
+    }
+
+    @Test
+    fun `devices kept from the last search are asked directly when searching again`() = runDiscoveryTest { scope ->
+        addRenderer(tv, "uuid:tv", "TV")
+        val job = collect()
+        scope.runCurrent()
+        respond(tv)
+        job.cancel()
+        scope.advanceTimeBy(10.seconds)
+        assertEquals(0, activeSearches)
+
+        collect()
+        scope.runCurrent()
+
+        assertEquals(2, searchCount)
+        assertEquals(listOf("192.168.1.50"), knownHosts())
     }
 
     @Test

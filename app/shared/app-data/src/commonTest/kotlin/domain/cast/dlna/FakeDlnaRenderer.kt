@@ -56,6 +56,24 @@ internal class FakeDlnaRenderer(
     /** 加载结束后进入 STOPPED 而不是 PLAYING: 设备播不了这个媒体. */
     var failToPlay = false
 
+    /** 播不了媒体时把 `CurrentTransportStatus` 上报为 `ERROR_OCCURRED`. */
+    var reportErrorStatus = false
+
+    /**
+     * 收到 Play 立即上报 PLAYING, 媒体实际要再过 [loadMillis] 才加载完成; 期间收到的 Seek 应答成功但被丢掉.
+     * 外壳套着播放器的接收端 (Macast, gmrender-resurrect) 是这样的.
+     */
+    var eagerPlayingState = false
+
+    /** [eagerPlayingState] 下, 被丢掉的 Seek 的目标仍被上报为当前位置 (Macast), 而不是停在 0 (gmrender-resurrect). */
+    var echoDroppedSeek = true
+
+    /** [eagerPlayingState] 下播不了媒体时既不停止也不报错, 一直上报 PLAYING (gmrender-resurrect). */
+    var hangOnFailure = false
+
+    /** 媒体加载完成之前上报的时长: 一部分设备这时还报着上一个媒体的时长. */
+    var staleDurationMillis: Long = 0
+
     /** 拒绝带元数据的 SetAVTransportURI. */
     var rejectMetadata = false
 
@@ -78,8 +96,13 @@ internal class FakeDlnaRenderer(
 
     private var state = DlnaTransportState.NO_MEDIA
 
-    /** [state] 为 TRANSITIONING 时, 加载完成的时刻. */
+    /** 正在加载时, 加载完成的时刻. */
     private var loadedAt = 0L
+
+    /** [eagerPlayingState] 下媒体还在加载, 而 [state] 已经是 PLAYING 或 PAUSED. */
+    private var loadingEagerly = false
+    private var echoedSeekTargetMillis = 0L
+    private var transportStatus = "OK"
     private var basePositionMillis = 0L
 
     /** 位置从 [basePositionMillis] 开始前进的时刻; 不在播放时为 `null`. */
@@ -114,6 +137,15 @@ internal class FakeDlnaRenderer(
         state = DlnaTransportState.STOPPED
     }
 
+    /** 模拟设备播放途中出错停下. */
+    fun failFromDevice() {
+        settle()
+        basePositionMillis = 0
+        playingSince = null
+        state = DlnaTransportState.STOPPED
+        transportStatus = "ERROR_OCCURRED"
+    }
+
     /** 把播放位置直接移到 [positionMillis], 不经过 Seek 动作. */
     fun jumpTo(positionMillis: Long) {
         settle()
@@ -122,6 +154,7 @@ internal class FakeDlnaRenderer(
     }
 
     private fun currentPosition(): Long {
+        if (loadingEagerly) return echoedSeekTargetMillis
         val since = playingSince ?: return basePositionMillis
         return (basePositionMillis + (now() - since)).coerceAtMost(durationMillis)
     }
@@ -130,10 +163,19 @@ internal class FakeDlnaRenderer(
     private fun settle() {
         if (state == DlnaTransportState.TRANSITIONING && now() >= loadedAt) {
             if (failToPlay) {
-                state = DlnaTransportState.STOPPED
+                failLoading()
             } else {
                 state = DlnaTransportState.PLAYING
                 playingSince = loadedAt
+            }
+        }
+        if (loadingEagerly && now() >= loadedAt) {
+            loadingEagerly = false
+            // 加载期间的 Seek 没有生效, 从头开始
+            basePositionMillis = 0
+            when {
+                failToPlay -> if (!hangOnFailure) failLoading()
+                state == DlnaTransportState.PLAYING -> playingSince = loadedAt
             }
         }
         if (state == DlnaTransportState.PLAYING && currentPosition() >= durationMillis) {
@@ -141,6 +183,12 @@ internal class FakeDlnaRenderer(
             basePositionMillis = 0
             playingSince = null
         }
+    }
+
+    private fun failLoading() {
+        state = DlnaTransportState.STOPPED
+        playingSince = null
+        if (reportErrorStatus) transportStatus = "ERROR_OCCURRED"
     }
 
     val client = HttpClient(
@@ -177,6 +225,7 @@ internal class FakeDlnaRenderer(
                 state = DlnaTransportState.STOPPED
                 basePositionMillis = 0
                 playingSince = null
+                loadingEagerly = false
             }
 
             "Play" -> {
@@ -185,8 +234,15 @@ internal class FakeDlnaRenderer(
                 when (state) {
                     DlnaTransportState.NO_MEDIA -> return fault(701, "Transition not available")
                     DlnaTransportState.STOPPED -> {
-                        state = DlnaTransportState.TRANSITIONING
+                        transportStatus = "OK"
                         loadedAt = now() + loadMillis
+                        if (eagerPlayingState) {
+                            state = DlnaTransportState.PLAYING
+                            loadingEagerly = true
+                            echoedSeekTargetMillis = 0
+                        } else {
+                            state = DlnaTransportState.TRANSITIONING
+                        }
                     }
 
                     DlnaTransportState.PAUSED -> {
@@ -212,12 +268,17 @@ internal class FakeDlnaRenderer(
                 state = DlnaTransportState.STOPPED
                 basePositionMillis = 0
                 playingSince = null
+                loadingEagerly = false
             }
 
             "Seek" -> {
                 val target = arguments.getValue("Target")
                 actions += "Seek($target)"
                 check(arguments["Unit"] == "REL_TIME")
+                if (loadingEagerly) {
+                    if (echoDroppedSeek) echoedSeekTargetMillis = DlnaTime.parse(target)!!
+                    return success(serviceType, action)
+                }
                 if (rejectSeek || state != DlnaTransportState.PLAYING && state != DlnaTransportState.PAUSED) {
                     return fault(710, "Seek mode not supported")
                 }
@@ -234,17 +295,18 @@ internal class FakeDlnaRenderer(
                     DlnaTransportState.STOPPED -> "STOPPED"
                     DlnaTransportState.NO_MEDIA, DlnaTransportState.UNKNOWN -> "NO_MEDIA_PRESENT"
                 },
-                "CurrentTransportStatus" to "OK",
+                "CurrentTransportStatus" to transportStatus,
                 "CurrentSpeed" to "1",
             )
 
             "GetPositionInfo" -> {
                 // 未加载完成时设备还不知道时长
-                val loaded = state == DlnaTransportState.PLAYING || state == DlnaTransportState.PAUSED
+                val loaded = !loadingEagerly &&
+                        (state == DlnaTransportState.PLAYING || state == DlnaTransportState.PAUSED)
                 return success(
                     serviceType, action,
                     "Track" to "1",
-                    "TrackDuration" to formatTime(if (loaded) durationMillis else 0),
+                    "TrackDuration" to formatTime(if (loaded) durationMillis else staleDurationMillis),
                     "TrackMetaData" to metadata.orEmpty(),
                     "TrackURI" to uri.orEmpty(),
                     "RelTime" to formatTime(currentPosition()),
