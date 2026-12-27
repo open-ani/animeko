@@ -66,6 +66,7 @@ import org.openani.mediamp.test.TestMediampPlayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * 播放器上的投屏入口, 选择设备的界面, 以及投屏期间的状态显示.
@@ -454,8 +455,10 @@ class EpisodeVideoCastTest {
         permissionOpaque = true
         setContent { Player() }
         castButton.performClick()
+        waitUntil { castSheet.exists() }
 
-        // 系统说有权限, 所以照常搜索; 搜不到时给出去系统设置检查的途径
+        // 系统说有权限, 所以照常搜索; 搜了一会儿仍然没有设备时给出去系统设置检查的途径
+        mainClock.advanceTimeBy((CAST_PERMISSION_HINT_DELAY + 1.seconds).inWholeMilliseconds)
         waitUntil { onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).exists() }
         assertEquals(1, discoveredDevices.subscriptionCount.value)
         onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).performClick()
@@ -472,6 +475,8 @@ class EpisodeVideoCastTest {
         setContent { Player() }
         castButton.performClick()
         waitUntil { castSheet.exists() }
+        mainClock.advanceTimeBy((CAST_PERMISSION_HINT_DELAY + 1.seconds).inWholeMilliseconds)
+        waitForIdle()
 
         assertTrue(onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).doesNotExist())
     }

@@ -90,7 +90,8 @@ internal const val TAG_CAST_VOLUME = "CastVolume"
 internal const val TAG_CAST_GRANT_PERMISSION = "CastGrantPermission"
 internal const val TAG_CAST_CHECK_PERMISSION = "CastCheckPermission"
 
-private val PERMISSION_HINT_DELAY = 5.seconds
+/** 搜索了这么久仍然没有设备, 才提示用户检查访问局域网的权限. */
+internal val CAST_PERMISSION_HINT_DELAY = 5.seconds
 
 /**
  * 选择投屏设备的界面: 全屏时是侧边栏, 否则是底部弹窗.
@@ -279,7 +280,7 @@ internal fun CastSheetContent(
                     // 设备通常一两秒内就会应答. 过一会儿仍然一台都没有, 才值得怀疑是没有权限
                     var searchedForAWhile by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) {
-                        delay(PERMISSION_HINT_DELAY)
+                        delay(CAST_PERMISSION_HINT_DELAY)
                         searchedForAWhile = true
                     }
                     if (permissionUnknown && searchedForAWhile) {
