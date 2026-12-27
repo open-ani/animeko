@@ -19,6 +19,7 @@ import androidx.paging.map
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -340,16 +341,19 @@ class SubjectCollectionRepositoryImpl(
         val episodeEntities = subject.episodes.map {
             it.toEntity1(subjectId, lastFetched = lastFetched)
         }
-        subjectCollectionDao.upsert(subjectEntity)
+        // 开始写入后不能取消: 如果只写入了条目, 它会被视为最新, 在缓存过期前一直没有剧集
+        withContext(NonCancellable) {
+            subjectCollectionDao.upsert(subjectEntity)
 
-        // 更新剧集列表
-        val oldIds = episodeCollectionDao.listIdBySubjectId(subjectId).first().toMutableList()
-        episodeCollectionDao.upsert(episodeEntities)
-        for (newEntity in episodeEntities) {
-            oldIds.remove(newEntity.episodeId)
-        }
-        if (oldIds.isNotEmpty()) { // 删除本地存的多余的剧集 (通常没有)
-            episodeCollectionDao.deleteAllByEpisodeIds(subjectId, oldIds)
+            // 更新剧集列表
+            val oldIds = episodeCollectionDao.listIdBySubjectId(subjectId).first().toMutableList()
+            episodeCollectionDao.upsert(episodeEntities)
+            for (newEntity in episodeEntities) {
+                oldIds.remove(newEntity.episodeId)
+            }
+            if (oldIds.isNotEmpty()) { // 删除本地存的多余的剧集 (通常没有)
+                episodeCollectionDao.deleteAllByEpisodeIds(subjectId, oldIds)
+            }
         }
         return subject
     }
