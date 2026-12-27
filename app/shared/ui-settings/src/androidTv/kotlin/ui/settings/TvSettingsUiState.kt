@@ -69,7 +69,7 @@ sealed interface TvSettingsIntent {
     data class Theme(val update: ThemeSettings.() -> ThemeSettings) : TvSettingsIntent
     data class Video(val update: VideoScaffoldConfig.() -> VideoScaffoldConfig) : TvSettingsIntent
     data class Kernel(val update: PlayerKernelConfig.() -> PlayerKernelConfig) : TvSettingsIntent
-    data class Filter(val enabled: Boolean) : TvSettingsIntent
+    data class Filter(val update: DanmakuFilterConfig.() -> DanmakuFilterConfig) : TvSettingsIntent
     data class Danmaku(val enabled: Boolean) : TvSettingsIntent
     data class Preference(val update: MediaPreference.() -> MediaPreference) : TvSettingsIntent
     data class Selector(val update: MediaSelectorSettings.() -> MediaSelectorSettings) : TvSettingsIntent

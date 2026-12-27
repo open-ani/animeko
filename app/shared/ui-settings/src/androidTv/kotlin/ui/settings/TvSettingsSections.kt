@@ -11,6 +11,7 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuRegexFilter
 import me.him188.ani.app.data.models.preference.FullscreenSwitchMode
 import me.him188.ani.app.data.models.preference.HlsAdFilteringMode
@@ -20,6 +21,9 @@ import me.him188.ani.app.data.models.preference.VideoResolverSettings
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.SupportedLocales
+import me.him188.ani.app.ui.lang.danmakuQualityDescription
+import me.him188.ani.app.ui.lang.danmakuQualityText
+import me.him188.ani.app.ui.lang.danmaku_quality
 import me.him188.ani.app.ui.lang.renderLocale
 import me.him188.ani.app.ui.lang.settings_app_danmaku_refresh_rate
 import me.him188.ani.app.ui.lang.settings_app_language
@@ -272,8 +276,13 @@ private fun TvSettingsItems.playerDanmaku(displayModes: List<TvSettingsDisplayMo
         listOf(0) + displayModes.map { it.id },
         listOf(stringResource(Lang.settings_theme_mode_auto)) + displayModes.map { it.label },
     ) { value -> onIntent(TvSettingsIntent.Video { copy(displayModeId = value) }) }
-    toggle("regex-enabled", stringResource(Lang.settings_player_enable_regex_filter), state.filter.enableRegexFilter) {
-        onIntent(TvSettingsIntent.Filter(it))
+    choice(
+        "danmaku-quality", stringResource(Lang.danmaku_quality), state.filter.qualityFilter,
+        DanmakuQualityFilter.entries, DanmakuQualityFilter.entries.map { danmakuQualityText(it) },
+        description = danmakuQualityDescription(state.filter.qualityFilter),
+    ) { value -> onIntent(TvSettingsIntent.Filter { copy(qualityFilter = value) }) }
+    toggle("regex-enabled", stringResource(Lang.settings_player_enable_regex_filter), state.filter.enableRegexFilter) { enabled ->
+        onIntent(TvSettingsIntent.Filter { copy(enableRegexFilter = enabled) })
     }
     val addTitle = stringResource(Lang.settings_danmaku_add_regex_filter)
     action("regex-add", addTitle) {

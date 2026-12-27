@@ -10,6 +10,7 @@
 package me.him188.ani.app.ui.settings.tabs.app
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,11 +31,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.preference.BackgroundBehavior
 import me.him188.ani.app.data.models.preference.DesktopCloseBehavior
 import me.him188.ani.app.data.models.preference.EpisodeListProgressTheme
@@ -58,6 +63,9 @@ import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.foundation.animation.LocalAniMotionScheme
 import me.him188.ani.app.ui.foundation.quantizeSliderValue
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmakuQualityDescription
+import me.him188.ani.app.ui.lang.danmakuQualityText
+import me.him188.ani.app.ui.lang.danmaku_quality
 import me.him188.ani.app.ui.lang.settings_app_close_behavior
 import me.him188.ani.app.ui.lang.settings_app_close_behavior_exit
 import me.him188.ani.app.ui.lang.settings_app_close_behavior_minimize_to_tray
@@ -203,7 +211,8 @@ fun AppSettingsTab(
     videoScaffoldConfig: SettingsState<VideoScaffoldConfig>,
     playerKernelConfig: SettingsState<PlayerKernelConfig>,
     watchTogetherSettings: SettingsState<WatchTogetherSettings>,
-    danmakuFilterConfig: SettingsState<DanmakuFilterConfig>,
+    danmakuFilterConfig: State<DanmakuFilterConfig?>,
+    onUpdateDanmakuFilter: (DanmakuFilterConfig.() -> DanmakuFilterConfig) -> Unit,
     danmakuRegexFilterState: DanmakuRegexFilterState,
     showDebug: Boolean,
     modifier: Modifier = Modifier
@@ -216,6 +225,7 @@ fun AppSettingsTab(
             videoScaffoldConfig,
             playerKernelConfig,
             danmakuFilterConfig,
+            onUpdateDanmakuFilter,
             danmakuRegexFilterState,
             showDebug,
         )
@@ -507,7 +517,8 @@ fun SettingsScope.SoftwareUpdateGroup(
 fun SettingsScope.PlayerGroup(
     videoScaffoldConfig: SettingsState<VideoScaffoldConfig>,
     playerKernelConfig: SettingsState<PlayerKernelConfig>,
-    danmakuFilterConfig: SettingsState<DanmakuFilterConfig>,
+    danmakuFilterConfig: State<DanmakuFilterConfig?>,
+    onUpdateDanmakuFilter: (DanmakuFilterConfig.() -> DanmakuFilterConfig) -> Unit,
     danmakuRegexFilterState: DanmakuRegexFilterState,
     showDebug: Boolean
 ) {
@@ -558,14 +569,27 @@ fun SettingsScope.PlayerGroup(
                 Text(stringResource(Lang.settings_player_video_enhancement_default_description))
             },
         )
-        HorizontalDividerItem()
-        SwitchItem(
-            danmakuFilterConfig.value.enableRegexFilter,
-            onCheckedChange = {
-                danmakuFilterConfig.update(danmakuFilterConfig.value.copy(enableRegexFilter = it))
-            },
-            title = { Text(stringResource(Lang.settings_player_enable_regex_filter)) },
-        )
+        danmakuFilterConfig.value?.let { filter ->
+            HorizontalDividerItem()
+            BoxWithConstraints {
+                DropdownItem(
+                    selected = { danmakuFilterConfig.value?.qualityFilter ?: filter.qualityFilter },
+                    values = { DanmakuQualityFilter.entries },
+                    itemText = { Text(danmakuQualityText(it)) },
+                    onSelect = { quality -> onUpdateDanmakuFilter { copy(qualityFilter = quality) } },
+                    title = { Text(stringResource(Lang.danmaku_quality)) },
+                    description = { Text(danmakuQualityDescription(filter.qualityFilter)) },
+                    // 窄屏大字号下让档位独占一行，避免英文标题在单词中间换行。
+                    selectionBelow = maxWidth < 260.dp * LocalDensity.current.fontScale,
+                )
+            }
+            HorizontalDividerItem()
+            SwitchItem(
+                filter.enableRegexFilter,
+                onCheckedChange = { enabled -> onUpdateDanmakuFilter { copy(enableRegexFilter = enabled) } },
+                title = { Text(stringResource(Lang.settings_player_enable_regex_filter)) },
+            )
+        }
         HorizontalDividerItem()
         DanmakuRegexFilterGroup(
             state = danmakuRegexFilterState,
@@ -910,6 +934,7 @@ internal expect fun SettingsScope.PlayerGroupPlatform(
 @Preview
 @Composable
 private fun PreviewAppSettingsTab() {
+    val danmakuFilter = remember { mutableStateOf(DanmakuFilterConfig.Default) }
     AppSettingsTab(
         softwareUpdateGroupState = rememberTestSoftwareUpdateGroupState(),
         uiSettings = rememberTestSettingsState(UISettings.Default),
@@ -917,7 +942,8 @@ private fun PreviewAppSettingsTab() {
         videoScaffoldConfig = rememberTestSettingsState(VideoScaffoldConfig.Default),
         playerKernelConfig = rememberTestSettingsState(PlayerKernelConfig.Default),
         watchTogetherSettings = rememberTestSettingsState(WatchTogetherSettings.Default),
-        danmakuFilterConfig = rememberTestSettingsState(DanmakuFilterConfig.Default),
+        danmakuFilterConfig = danmakuFilter,
+        onUpdateDanmakuFilter = { danmakuFilter.value = it(danmakuFilter.value) },
         danmakuRegexFilterState = createTestDanmakuRegexFilterState(),
         showDebug = true,
     )
