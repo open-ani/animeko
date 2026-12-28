@@ -46,10 +46,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuRegexFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
 import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
 import me.him188.ani.app.data.repository.user.SettingsRepository
+import me.him188.ani.app.tools.MonoTasker
 import me.him188.ani.app.ui.episode.danmaku.DanmakuTextConversionSettingsDialog
 import me.him188.ani.app.ui.episode.danmaku.danmakuTextConversionText
 import me.him188.ani.app.ui.foundation.LocalPlatform
@@ -111,23 +113,17 @@ class EpisodeVideoSettingsViewModel : AbstractSettingsViewModel(), KoinComponent
             placeholder = DanmakuConfig.Default,
         )
 
-    private val danmakuFilterConfigState =
-        settingsRepository.danmakuFilterConfig.stateInBackground(
-            DanmakuFilterConfig.Default.copy(_placeholder = -1),
-        )
+    private val danmakuFilterWrites = MonoTasker(backgroundScope)
 
     val danmakuConfig: DanmakuConfig by danmakuConfigState
     val danmakuRegexFilterList: List<DanmakuRegexFilter> by danmakuRegexFilterRepository.flow.produceState(
         initialValue = emptyList(),
     )
-    val danmakuFilterConfig: DanmakuFilterConfig by danmakuFilterConfigState
+    val danmakuFilterConfig: DanmakuFilterConfig? by settingsRepository.danmakuFilterConfig.flow.produceState(null)
     val danmakuTextConversionOverrides: Map<DanmakuServiceId, DanmakuTextConversion> by
         settingsRepository.danmakuTextConversionOverrides.flow
             .map { model -> model.overrides.mapKeys { (id) -> DanmakuServiceId(id) } }
             .produceState(emptyMap())
-    val isLoading: Boolean by derivedStateOf {
-        danmakuConfigState.isLoading || danmakuFilterConfigState.isLoading
-    }
 
     fun setDanmakuConfig(transform: DanmakuConfig.() -> DanmakuConfig) {
         danmakuConfigState.update(transform(danmakuConfig))
@@ -160,9 +156,15 @@ class EpisodeVideoSettingsViewModel : AbstractSettingsViewModel(), KoinComponent
     }
 
     fun switchDanmakuRegexFilterCompletely() {
-        danmakuFilterConfigState.update(
-            danmakuFilterConfig.copy(enableRegexFilter = !danmakuFilterConfig.enableRegexFilter),
-        )
+        danmakuFilterWrites.launchNext {
+            settingsRepository.danmakuFilterConfig.update { copy(enableRegexFilter = !enableRegexFilter) }
+        }
+    }
+
+    fun setDanmakuQuality(filter: DanmakuQualityFilter) {
+        danmakuFilterWrites.launchNext {
+            settingsRepository.danmakuFilterConfig.update { copy(qualityFilter = filter) }
+        }
     }
 }
 
@@ -184,8 +186,10 @@ fun EpisodeVideoSettings(
         sources = sources,
         danmakuServiceIds = danmakuServiceIds,
         onManageRegexFilters = onNavigateToFilterSettings,
-        enableRegexFilter = vm.danmakuFilterConfig.enableRegexFilter,
+        enableRegexFilter = vm.danmakuFilterConfig?.enableRegexFilter,
         switchDanmakuRegexFilterCompletely = vm::switchDanmakuRegexFilterCompletely,
+        qualityFilter = vm.danmakuFilterConfig?.qualityFilter,
+        onSetQuality = vm::setDanmakuQuality,
         textConversionOverrides = vm.danmakuTextConversionOverrides,
         onSetTextConversionGlobal = remember(vm) { vm::setDanmakuTextConversion },
         onSetTextConversion = { serviceId, target ->
@@ -203,7 +207,7 @@ fun EpisodeVideoSettings(
 fun EpisodeVideoSettings(
     danmakuConfig: DanmakuConfig,
     setDanmakuConfig: ((DanmakuConfig) -> DanmakuConfig) -> Unit,
-    enableRegexFilter: Boolean,
+    enableRegexFilter: Boolean?,
     onManageRegexFilters: () -> Unit,
     switchDanmakuRegexFilterCompletely: () -> Unit,
     modifier: Modifier = Modifier,
@@ -215,6 +219,8 @@ fun EpisodeVideoSettings(
     onSetTextConversionGlobal: (DanmakuTextConversion) -> Unit = {},
     onSetTextConversion: (DanmakuServiceId, DanmakuTextConversion?) -> Unit = { _, _ -> },
     onResetTextConversionOverrides: () -> Unit = {},
+    qualityFilter: DanmakuQualityFilter? = DanmakuFilterConfig.Default.qualityFilter,
+    onSetQuality: (DanmakuQualityFilter) -> Unit = {},
 ) {
     val topText = stringResource(Lang.subject_episode_video_settings_top)
     val floatingText = stringResource(Lang.subject_episode_video_settings_floating)
@@ -355,6 +361,8 @@ fun EpisodeVideoSettings(
                     onDismissRequest = { showTextConversionDialog = false },
                 )
             }
+            DanmakuQualityButtons(qualityFilter, onSetQuality)
+
             val fontSize by remember(danmakuConfig) {
                 mutableFloatStateOf(danmakuConfig.style.fontSize.value / DanmakuStyle.Default.fontSize.value)
             }
@@ -505,13 +513,13 @@ fun EpisodeVideoSettings(
                 useThinSlider = useThinSlider,
             )
 
-            SwitchItem(
-                enableRegexFilter,
-                onCheckedChange = {
-                    switchDanmakuRegexFilterCompletely()
-                },
-                title = { Text(enableRegexFilterText) },
-            )
+            if (enableRegexFilter != null) {
+                SwitchItem(
+                    enableRegexFilter,
+                    onCheckedChange = { switchDanmakuRegexFilterCompletely() },
+                    title = { Text(enableRegexFilterText) },
+                )
+            }
 
             TextItem(
                 onClick = { onManageRegexFilters() },

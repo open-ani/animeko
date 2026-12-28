@@ -197,6 +197,11 @@ Sealed class [`MaybeExcludedMedia`][MaybeExcludedMedia] 表示一个可能被排
 [BT 资源页](media-selector-ui.md#bt-资源页)把集数不符作为一种排除原因展示在已被排除的资源里，
 取消按集筛选后列表基于不含第 0 条规则的条目级候选，没有这一原因。
 
+页名是[服务端下发的名字](media-source.md#服务端下发的数据源名字)的数据源页面属于当前条目，这一点已经核实过，
+所以它不经过条目名匹配规则，并记为精确匹配，能进入快速选择；下发的名字不加入条目名，其他页面仍按条目名匹配。
+共用页面上的集已经由数据源对到了条目的剧集上，第 0 条规则对它只认 `sort`，不按 `ep` 或特别篇同号放宽，
+也不套用拆分季的规则。专属页面照常对集，包括拆分季：下发的名字说明页面是谁的，不说明它怎么编号。
+
 **排除的字幕组**：资源的字幕组（`Media.properties.alliance`）匹配用户在设置里填写的排除名单
 （默认偏好的 `MediaPreference.excludedAlliancePatterns`）时，以 `MediaExclusionReason.ExcludedAlliance` 排除。
 每项按正则表达式不区分大小写地查找；空白项忽略，不是合法正则的项按字面匹配，见 `ExcludedAllianceMatcher`。

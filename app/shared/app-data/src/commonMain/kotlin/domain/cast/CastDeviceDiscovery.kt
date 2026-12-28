@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.shareIn
@@ -66,6 +67,9 @@ internal class DlnaCastDeviceDiscovery(
     /** 描述文档地址 -> 设备. 只在 [search] 的协程里访问; 停止搜索后保留, 下次搜索时沿用. */
     private val known = LinkedHashMap<String, Entry>()
 
+    /** [known] 里各设备的地址, 供收发报文的协程读取. 与 [known] 一同更新. */
+    private val knownHosts = MutableStateFlow<List<String>>(emptyList())
+
     override val devices: Flow<List<CastDevice>> = search().shareIn(
         scope,
         // 选择设备的界面关掉又立刻打开时不重启搜索
@@ -74,7 +78,7 @@ internal class DlnaCastDeviceDiscovery(
     )
 
     private sealed interface Event {
-        class Response(val location: String) : Event
+        class Response(val location: String, val localAddress: String?) : Event
         class Described(val location: String, val device: CastDevice?) : Event
         data object Tick : Event
     }
@@ -89,8 +93,10 @@ internal class DlnaCastDeviceDiscovery(
             val requests = Ssdp.SEARCH_TARGETS.map { Ssdp.searchRequest(it) }
             while (true) {
                 try {
-                    transport.search(requests, SEARCH_INTERVAL).collect { text ->
-                        Ssdp.parseSearchResponse(text)?.let { events.send(Event.Response(it.location)) }
+                    transport.search(requests, SEARCH_INTERVAL, knownHosts::value).collect { message ->
+                        Ssdp.parseSearchResponse(message.text)?.let {
+                            events.send(Event.Response(it.location, message.localAddress))
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -122,7 +128,10 @@ internal class DlnaCastDeviceDiscovery(
                     if (location in describing) continue
                     if (failedAt[location]?.let { it.elapsedNow() < DESCRIBE_RETRY_INTERVAL } == true) continue
                     describing += location
-                    launch { events.send(Event.Described(location, describe(location))) }
+                    launch {
+                        val device = describe(location)?.copy(localAddress = event.localAddress)
+                        events.send(Event.Described(location, device))
+                    }
                 }
 
                 is Event.Described -> {
@@ -131,15 +140,20 @@ internal class DlnaCastDeviceDiscovery(
                     if (device == null) {
                         failedAt[event.location] = timeSource.markNow()
                     } else {
-                        logger.info { "Found cast device ${device.name} (${device.model}) at ${device.host}" }
+                        logger.info {
+                            "Found cast device ${device.name} (${device.model}) at ${device.host}, " +
+                                    "control ${device.avTransport.controlUrl}, answered at ${device.localAddress}"
+                        }
                         failedAt -= event.location
                         known[event.location] = Entry(device, timeSource.markNow())
+                        knownHosts.value = known.values.map { it.device.host }.distinct()
                         send(currentDevices())
                     }
                 }
 
                 Event.Tick -> {
                     if (known.values.removeAll { it.lastSeen.elapsedNow() > DEVICE_EXPIRY }) {
+                        knownHosts.value = known.values.map { it.device.host }.distinct()
                         send(currentDevices())
                     }
                 }

@@ -41,7 +41,7 @@ fun PlayerDanmakuHost(
                 }
 
                 is UIDanmakuEvent.Repopulate -> {
-                    danmakuHostState.repopulate(event.list, event.currentPositionMillis)
+                    danmakuHostState.repopulate(event.list, event.currentPositionMillis, event.replaceExisting)
                 }
             }
         }
@@ -57,6 +57,7 @@ sealed class UIDanmakuEvent {
 
     data class Repopulate(
         val list: List<DanmakuPresentation>,
-        val currentPositionMillis: Long
+        val currentPositionMillis: Long,
+        val replaceExisting: Boolean = false,
     ) : UIDanmakuEvent()
 }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.Stable
 import me.him188.ani.app.domain.search.SubjectType
 import me.him188.ani.app.navigation.SubjectDetailPlaceholder
 import me.him188.ani.datasources.api.PackedDate
+import me.him188.ani.datasources.api.source.SubjectSourceNames
 import me.him188.ani.utils.platform.annotations.TestOnly
 
 /**
@@ -87,6 +88,12 @@ data class SubjectInfo(
      * TMDB 的横幅、海报与标题 Logo. 条目没有映射到 TMDB 或图片尚未同步时为 `null`.
      */
     val tmdbArt: SubjectTmdbArt? = null,
+    /**
+     * 条目在数据源站点上使用的名字与搜索关键词, 服务端下发. 没有数据时为 `null`.
+     *
+     * 不属于 [allNames]: 这些名字只用来在数据源里找到条目的页面, 见 [SubjectSourceNames].
+     */
+    val sourceNames: SubjectSourceNames? = null,
 ) {
     override fun toString(): String {
         return "SubjectInfo(subjectId=$subjectId, nameCn='$nameCn')"

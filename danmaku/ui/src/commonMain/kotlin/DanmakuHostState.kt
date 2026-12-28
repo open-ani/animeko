@@ -683,7 +683,8 @@ class DanmakuHostState(
     /**
      * 以[新弹幕列表][list]填充屏幕.
      *
-     * 如果播放进度与当前屏幕上的弹幕连续 (例如弹幕列表刷新, 弹幕源开关, 过滤规则变更等而触发的 repopulate),
+     * [replaceExisting] 为 true 时清空并重新装填，确保切换质量档位时也清除早于新列表起点的弹幕。
+     * 其余情况如果播放进度与当前屏幕上的弹幕连续 (例如弹幕列表刷新, 弹幕源开关, 正则过滤规则变更),
      * 则增量更新: 已在屏幕上的弹幕保持原位置和速度完全不变, 仅添加缺少的和移除多余的弹幕.
      * 这可以避免屏幕上所有弹幕同时跳变位置.
      *
@@ -691,9 +692,18 @@ class DanmakuHostState(
      *
      * @see DanmakuRepopulator.repopulate
      */
-    suspend fun repopulate(list: List<DanmakuPresentation>, currentPlayMillis: Long) {
+    suspend fun repopulate(
+        list: List<DanmakuPresentation>,
+        currentPlayMillis: Long,
+        replaceExisting: Boolean = false,
+    ) {
         val newDanmaku = withContext(Dispatchers.Main.immediate) {
-            prepareRepopulate(list, currentPlayMillis)
+            if (replaceExisting) {
+                clearPresentDanmaku()
+                list
+            } else {
+                prepareRepopulate(list, currentPlayMillis)
+            }
         }
 
         if (newDanmaku.isNotEmpty()) {

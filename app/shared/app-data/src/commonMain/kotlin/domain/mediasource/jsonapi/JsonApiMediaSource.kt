@@ -24,6 +24,8 @@ import me.him188.ani.app.domain.mediasource.MediaListFilter
 import me.him188.ani.app.domain.mediasource.MediaListFilterContext
 import me.him188.ani.app.domain.mediasource.MediaListFilters
 import me.him188.ani.app.domain.mediasource.MediaSourceEngineHelpers
+import me.him188.ani.app.domain.mediasource.SourceNameResolver
+import me.him188.ani.app.domain.mediasource.SourceNameSearch
 import me.him188.ani.app.domain.mediasource.asCandidate
 import me.him188.ani.app.domain.mediasource.codec.DefaultMediaSourceCodec
 import me.him188.ani.app.domain.mediasource.codec.DontForgetToRegisterCodec
@@ -424,6 +426,7 @@ class JsonApiMediaSource(
         }
 
         val subjectId = query.subjectId.toIntOrNull()
+        val sourceNames = SourceNameResolver.createOrNull(query)
         val filterContext = MediaListFilterContext(
             subjectNames = query.subjectNames.toSet(),
             episodeSort = query.episodeSort,
@@ -439,12 +442,21 @@ class JsonApiMediaSource(
         return keywordSearchChain(
             primary, fallback, remembered,
             requestInterval = searchConfig.requestInterval,
-            matches = { media -> media.any { it.subjectNameMatches(filterContext) } },
+            matches = { media -> media.any { it.subjectNameMatches(filterContext, sourceNames) } },
+            sourceNameSearch = sourceNames?.let {
+                SourceNameSearch(sourceNames.searchKeywords) { keyword ->
+                    searchFromCacheOrNull(subjectId, keyword, freshnessProbe, filterContext, sourceNames)
+                        ?: run {
+                            beforeOnlineSearch()
+                            searchOnline(subjectId, keyword, filterContext, sourceNames, bySourceKeyword = true)
+                        }
+                }
+            },
         ) { name ->
-            searchFromCacheOrNull(subjectId, name, freshnessProbe, filterContext)
+            searchFromCacheOrNull(subjectId, name, freshnessProbe, filterContext, sourceNames)
                 ?: run {
                     beforeOnlineSearch()
-                    searchOnline(subjectId, name, filterContext)
+                    searchOnline(subjectId, name, filterContext, sourceNames)
                 }
         }.map { MediaMatch(it, MatchKind.FUZZY) }
     }
@@ -453,17 +465,23 @@ class JsonApiMediaSource(
 
     /**
      * 搜索一个关键词, 取所有名字能对上请求条目的条目的全部剧集. 名字对不上的条目选择器也会排除, 不值得为它们请求剧集.
-     * 结果写入搜索缓存.
+     * 名字是服务端下发的名字的条目同样算对上. 结果写入搜索缓存.
+     *
+     * @param bySourceKeyword [subjectName] 是服务端下发的关键词: 原样搜索, 不取首词.
      */
     private suspend fun searchOnline(
         subjectId: Int?,
         subjectName: String,
         filterContext: MediaListFilterContext,
+        sourceNames: SourceNameResolver?,
+        bySourceKeyword: Boolean = false,
     ): List<DefaultMedia> {
         val autoMatch = searchConfig.autoMatch
-        val subjects = searchSubjectsOnline(defaultSearchKeyword(subjectName))
+        val subjects = searchSubjectsOnline(if (bySourceKeyword) subjectName else defaultSearchKeyword(subjectName))
             .let { if (autoMatch.preferShorterName) it.sortedBy { s -> s.name.length } else it }
-            .mapNotNull { subject -> subject.withMatchingName(filterContext) }
+            .mapNotNull { subject ->
+                sourceNames?.let { subject.withSourceName(it) } ?: subject.withMatchingName(filterContext)
+            }
         return buildList {
             for (subject in subjects) {
                 val channels = try {
@@ -483,7 +501,7 @@ class JsonApiMediaSource(
                     episodes.map { it.toWebSearchEpisodeInfo() },
                     sourceCacheTtl = searchConfig.searchCacheTtl,
                 )
-                addAll(selectMedia(subject, episodes, filterContext))
+                addAll(selectMedia(subject, episodes, filterContext, sourceNames))
             }
         }
     }
@@ -497,6 +515,7 @@ class JsonApiMediaSource(
         subjectName: String,
         probe: Probe,
         filterContext: MediaListFilterContext,
+        sourceNames: SourceNameResolver?,
     ): List<DefaultMedia>? {
         val caches = try {
             repository.getCache(subjectId, mediaSourceId, subjectName)
@@ -510,7 +529,13 @@ class JsonApiMediaSource(
         return buildList {
             for (cache in caches) {
                 val rows = cache.webEpisodeInfos
-                if (rows.findMatchingEpisodeOrNull(probe.episodeSort, probe.episodeEp, probe.episodeName) == null) continue
+                // 下发名字的页面上, 各集已经对到了条目的剧集上, 按条目的序号找
+                val assigned = sourceNames?.assignEpisodes(cache.webSubjectInfo.name, rows, toInfo = { it }) {
+                    it.matchingEpisodeSort(filterContext.episodeSort, filterContext.episodeEp)
+                }
+                val fresh = assigned?.any { (_, sort) -> sort == probe.episodeSort }
+                    ?: (rows.findMatchingEpisodeOrNull(probe.episodeSort, probe.episodeEp, probe.episodeName) != null)
+                if (!fresh) continue
                 val subject = JsonApiSubjectInfo(
                     id = cache.webSubjectInfo.internalId,
                     name = cache.webSubjectInfo.name,
@@ -531,25 +556,29 @@ class JsonApiMediaSource(
                         url = row.playUrl,
                     )
                 }
-                addAll(selectMedia(subject, episodes, filterContext))
+                addAll(selectMedia(subject, episodes, filterContext, sourceNames))
             }
         }.takeIf { it.isNotEmpty() }
     }
 
     /**
      * 把条目的剧集转换为资源, 并按当前剧集筛选 ([me.him188.ani.app.domain.mediasource.web.SelectorAutoMatchConfig.filterByEpisodeSort]).
+     * 条目名是服务端下发的名字时由 [sourceNames] 决定每一集对应请求条目的哪一集, 否则按集号解析.
      */
     private fun selectMedia(
         subject: JsonApiSubjectInfo,
         episodes: List<JsonApiEpisodeInfo>,
         filterContext: MediaListFilterContext,
+        sourceNames: SourceNameResolver?,
     ): List<DefaultMedia> {
         val parser = LabelFirstRawTitleParser()
-        val list = episodes.mapNotNull { episode ->
-            val sort = episode.toWebSearchEpisodeInfo().matchingEpisodeSort(filterContext.episodeSort, filterContext.episodeEp)
-                ?: return@mapNotNull null
-            createMedia(subject, episode, sort, parser)
-        }
+        fun defaultSort(info: WebSearchEpisodeInfo) = info.matchingEpisodeSort(filterContext.episodeSort, filterContext.episodeEp)
+        val assigned = sourceNames?.assignEpisodes(subject.name, episodes, toInfo = { it.toWebSearchEpisodeInfo() }, ::defaultSort)
+        val list = assigned?.map { (episode, sort) -> createMedia(subject, episode, sort, parser) }
+            ?: episodes.mapNotNull { episode ->
+                val sort = defaultSort(episode.toWebSearchEpisodeInfo()) ?: return@mapNotNull null
+                createMedia(subject, episode, sort, parser)
+            }
         if (!searchConfig.autoMatch.filterByEpisodeSort) return list
         return with(filterContext) {
             list.filter { MediaListFilters.ContainsAnyEpisodeInfo.applyOn(it.asCandidate()) }
@@ -568,9 +597,20 @@ class JsonApiMediaSource(
         return if (matched == name) this else copy(name = matched)
     }
 
-    private fun DefaultMedia.subjectNameMatches(context: MediaListFilterContext): Boolean = with(context) {
+    /**
+     * 条目名或任一别名是服务端下发的名字时, 返回以那个名字为 [JsonApiSubjectInfo.name] 的条目; 都不是为 `null`.
+     */
+    private fun JsonApiSubjectInfo.withSourceName(sourceNames: SourceNameResolver): JsonApiSubjectInfo? {
+        val matched = (listOf(name) + aliases).firstOrNull { sourceNames.find(it) != null } ?: return null
+        return if (matched == name) this else copy(name = matched)
+    }
+
+    private fun DefaultMedia.subjectNameMatches(
+        context: MediaListFilterContext,
+        sourceNames: SourceNameResolver?,
+    ): Boolean = with(context) {
         val media = this@subjectNameMatches
-        MediaListFilters.ContainsSubjectName.applyOn(
+        sourceNames?.find(media.properties.subjectName ?: media.originalTitle) != null || MediaListFilters.ContainsSubjectName.applyOn(
             object : MediaListFilter.Candidate by media.asCandidate() {
                 override val subjectName: String get() = media.properties.subjectName ?: media.originalTitle
             },

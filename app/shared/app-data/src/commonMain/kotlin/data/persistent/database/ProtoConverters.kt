@@ -13,6 +13,7 @@ import androidx.room.TypeConverter
 import kotlinx.serialization.Serializable
 import me.him188.ani.app.data.models.subject.SplitSeason
 import me.him188.ani.app.data.models.subject.SubjectTmdbArt
+import me.him188.ani.datasources.api.source.SubjectSourceNames
 import me.him188.ani.app.data.models.subject.Tag
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.utils.serialization.DatabaseProtoBuf
@@ -93,6 +94,18 @@ object ProtoConverters {
         @TypeConverter
         fun fromSubjectTmdbArt(art: SubjectTmdbArt?): ByteArray? {
             return art?.let { DatabaseProtoBuf.encodeToByteArray(SubjectTmdbArt.serializer(), it) }
+        }
+    }
+
+    object SubjectSourceNamesConverter {
+        @TypeConverter
+        fun fromByteArray(value: ByteArray?): SubjectSourceNames? {
+            return value?.let { DatabaseProtoBuf.decodeFromByteArray(SubjectSourceNames.serializer(), it) }
+        }
+
+        @TypeConverter
+        fun fromSubjectSourceNames(sourceNames: SubjectSourceNames?): ByteArray? {
+            return sourceNames?.let { DatabaseProtoBuf.encodeToByteArray(SubjectSourceNames.serializer(), it) }
         }
     }
 

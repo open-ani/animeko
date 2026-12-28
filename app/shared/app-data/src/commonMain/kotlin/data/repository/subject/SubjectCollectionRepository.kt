@@ -95,10 +95,12 @@ import me.him188.ani.client.models.AniSubjectRelations
 import me.him188.ani.client.models.AniTag
 import me.him188.ani.client.models.AniTmdbImage
 import me.him188.ani.client.models.AniTmdbSubjectArt
+import me.him188.ani.client.models.AniSubjectSourceNames
 import me.him188.ani.client.models.AniUpdateSubjectCollectionRequest
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.EpisodeType
 import me.him188.ani.datasources.api.PackedDate
+import me.him188.ani.datasources.api.source.SubjectSourceNames
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.utils.coroutines.combine
 import me.him188.ani.utils.coroutines.flows.flowOfEmptyList
@@ -706,7 +708,7 @@ data class CollectionsFilterQuery(
     }
 }
 
-internal fun SubjectCollectionEntity.toSubjectInfo(): SubjectInfo {
+fun SubjectCollectionEntity.toSubjectInfo(): SubjectInfo {
     return SubjectInfo(
         subjectId = subjectId,
         subjectType = SubjectType.ANIME,
@@ -724,6 +726,7 @@ internal fun SubjectCollectionEntity.toSubjectInfo(): SubjectInfo {
         collectionStats = collectionStats,
         completeDate = completeDate,
         tmdbArt = tmdbArt,
+        sourceNames = sourceNames,
     )
 }
 
@@ -835,6 +838,7 @@ fun AniSubjectCollection.toEntity(
         recurrence = airingInfo?.recurrence?.toSubjectRecurrence(),
         relations = relations.toSubjectRelationsEntity(),
         tmdbArt = tmdbArt?.toSubjectTmdbArt(),
+        sourceNames = sourceNames?.toSubjectSourceNames(),
         lastUpdated = updatedAt?.let { Instant.parse(it) }?.toEpochMilliseconds() ?: 0,
         lastFetched = lastFetched,
         cachedStaffUpdated = 0,
@@ -849,6 +853,22 @@ private fun AniTmdbSubjectArt.toSubjectTmdbArt(): SubjectTmdbArt = SubjectTmdbAr
 )
 
 private fun AniTmdbImage.toTmdbImage(): TmdbImage = TmdbImage(medium = medium, large = large, vector = vector)
+
+/**
+ * 没有任何名字和关键词的数据等于没有数据.
+ *
+ * 丢弃映射为空的共用页面: 它没有说明哪些集属于本条目, 而本地数据库 (ProtoBuf) 分不清空列表与 `null`,
+ * 存下来再读出就成了专属页面, 页面上别的条目的集会被当成本条目的.
+ */
+internal fun AniSubjectSourceNames.toSubjectSourceNames(): SubjectSourceNames? = SubjectSourceNames(
+    searchKeywords = searchKeywords.filter { it.isNotBlank() },
+    names = names.filter { it.name.isNotBlank() && it.episodes?.isEmpty() != true }.map { name ->
+        SubjectSourceNames.SourceName(
+            name = name.name,
+            episodes = name.episodes?.map { SubjectSourceNames.EpisodeMapping(it.episodeId.toString(), it.sorts) },
+        )
+    },
+).takeIf { !it.isEmpty }
 
 /**
  * 本地数据库中缓存的条目展示信息.

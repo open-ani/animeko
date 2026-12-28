@@ -100,6 +100,81 @@ class DlnaMediampPlayerTest {
     }
 
     @Test
+    fun `open at a start position seeks a compliant device once`() = runPlayerTest { scope ->
+        player.setMediaData(media, playWhenReady = true, startPositionMillis = 605_000)
+        scope.advanceTimeBy(8_000)
+
+        assertEquals(1, renderer.actions.count { it.startsWith("Seek") }, renderer.actions.toString())
+        assertTrue(player.currentPositionMillis.value in 611_000..614_000, "${player.currentPositionMillis.value}")
+    }
+
+    @Test
+    fun `start position is restored when the device drops a seek received while loading`() = runPlayerTest { scope ->
+        renderer.eagerPlayingState = true
+        renderer.loadMillis = 1_500
+
+        player.setMediaData(media, playWhenReady = true, startPositionMillis = 605_000)
+        val positions = ArrayList<Long>()
+        scope.backgroundScope.launch(dispatcher, start = CoroutineStart.UNDISPATCHED) {
+            player.currentPositionMillis.collect { positions += it }
+        }
+        scope.advanceTimeBy(8_000)
+
+        // 加载完成后设备从头播放, 被发现后再跳一次
+        assertEquals(listOf("Seek(00:10:05)", "Seek(00:10:05)"), renderer.actions.filter { it.startsWith("Seek") })
+        assertTrue(renderer.positionMillis >= 605_000, "${renderer.positionMillis}")
+        // 进度条没有跳回开头
+        assertTrue(positions.all { it >= 605_000 }, positions.toString())
+        assertTrue(positions.last() > 605_000, positions.toString())
+        assertTrue(player.state.value.isPlaying)
+    }
+
+    @Test
+    fun `start position is restored once a slowly loading device starts playing`() = runPlayerTest { scope ->
+        renderer.eagerPlayingState = true
+        renderer.echoDroppedSeek = false
+        renderer.loadMillis = 12_000
+
+        player.setMediaData(media, playWhenReady = true, startPositionMillis = 605_000)
+        scope.advanceTimeBy(11_000)
+        // 媒体还在加载: 这时再跳也会被丢掉, 所以不重试
+        assertEquals(1, renderer.actions.count { it.startsWith("Seek") }, renderer.actions.toString())
+        assertEquals(605_000, player.currentPositionMillis.value)
+
+        scope.advanceTimeBy(6_000)
+        assertEquals(2, renderer.actions.count { it.startsWith("Seek") }, renderer.actions.toString())
+        assertTrue(renderer.positionMillis >= 605_000, "${renderer.positionMillis}")
+        assertTrue(player.currentPositionMillis.value > 605_000, "${player.currentPositionMillis.value}")
+    }
+
+    @Test
+    fun `start position is given up when the device cannot seek`() = runPlayerTest { scope ->
+        renderer.rejectSeek = true
+
+        player.setMediaData(media, playWhenReady = true, startPositionMillis = 605_000)
+        scope.advanceTimeBy(10_000)
+
+        assertEquals(3, renderer.actions.count { it.startsWith("Seek") }, renderer.actions.toString())
+        // 之后跟随设备实际的位置
+        assertTrue(player.currentPositionMillis.value in 5_000..11_000, "${player.currentPositionMillis.value}")
+        assertTrue(player.state.value.isPlaying)
+    }
+
+    @Test
+    fun `seeking by the user cancels the pending start position`() = runPlayerTest { scope ->
+        renderer.eagerPlayingState = true
+        renderer.loadMillis = 500
+        player.setMediaData(media, playWhenReady = true, startPositionMillis = 605_000)
+        scope.advanceTimeBy(600)
+
+        player.seekTo(60_000)
+        scope.advanceTimeBy(8_000)
+
+        assertEquals(listOf("Seek(00:10:05)", "Seek(00:01:00)"), renderer.actions.filter { it.startsWith("Seek") })
+        assertTrue(player.currentPositionMillis.value in 60_000..70_000, "${player.currentPositionMillis.value}")
+    }
+
+    @Test
     fun `open without play intent leaves the device paused`() = runPlayerTest {
         player.setMediaData(media, playWhenReady = false)
 
@@ -151,6 +226,21 @@ class DlnaMediampPlayerTest {
         val position = player.currentPositionMillis.value
         assertTrue(position in 604_000..607_000, "position=$position")
         assertTrue(player.state.value.isPlaying)
+    }
+
+    @Test
+    fun `seek is sent again when the device dropped it while loading`() = runPlayerTest { scope ->
+        renderer.eagerPlayingState = true
+        renderer.echoDroppedSeek = false
+        renderer.loadMillis = 2_000
+        player.setMediaData(media, playWhenReady = true)
+
+        player.seekTo(600_000)
+        scope.advanceTimeBy(10_000)
+
+        assertEquals(listOf("Seek(00:10:00)", "Seek(00:10:00)"), renderer.actions.filter { it.startsWith("Seek") })
+        assertEquals(1, events.count { it is PlaybackEvent.SeekCompleted })
+        assertTrue(player.currentPositionMillis.value in 600_000..610_000, "${player.currentPositionMillis.value}")
     }
 
     @Test
@@ -285,6 +375,78 @@ class DlnaMediampPlayerTest {
 
         assertFalse(exception.isCastDeviceUnreachable)
         assertIs<MediaStatus.Error>(player.state.value.mediaStatus)
+    }
+
+    @Test
+    fun `media that fails after the device reported playing is an error`() = runPlayerTest { scope ->
+        renderer.eagerPlayingState = true
+        renderer.failToPlay = true
+        renderer.reportErrorStatus = true
+
+        // 设备一收到 Play 就上报播放, 打开因此成功
+        player.setMediaData(media, playWhenReady = true)
+        assertEquals(MediaStatus.Ready, player.state.value.mediaStatus)
+        scope.advanceTimeBy(3_000)
+
+        val error = assertNotNull(player.state.value.errorOrNull)
+        assertFalse(error.isCastDeviceUnreachable)
+        assertIs<MediaStatus.Error>(player.state.value.mediaStatus)
+    }
+
+    @Test
+    fun `media that never played is an error even when the device reports no error status`() = runPlayerTest { scope ->
+        renderer.eagerPlayingState = true
+        renderer.failToPlay = true
+        // 设备还报着上一个媒体的时长, 位置看上去就在结尾附近
+        renderer.staleDurationMillis = 3_000
+
+        player.setMediaData(media, playWhenReady = true)
+        scope.advanceTimeBy(3_000)
+
+        assertIs<MediaStatus.Error>(player.state.value.mediaStatus)
+        assertTrue(events.none { it is PlaybackEvent.MediaEnded }, events.toString())
+    }
+
+    @Test
+    fun `a device that keeps reporting playing without ever playing is an error`() = runPlayerTest { scope ->
+        renderer.eagerPlayingState = true
+        renderer.failToPlay = true
+        renderer.hangOnFailure = true
+
+        player.setMediaData(media, playWhenReady = true)
+        scope.advanceTimeBy(40_000)
+        assertEquals(MediaStatus.Ready, player.state.value.mediaStatus)
+
+        scope.advanceTimeBy(10_000)
+        val error = assertNotNull(player.state.value.errorOrNull)
+        assertFalse(error.isCastDeviceUnreachable)
+    }
+
+    @Test
+    fun `a device that starts playing late is not an error`() = runPlayerTest { scope ->
+        renderer.eagerPlayingState = true
+        renderer.loadMillis = 30_000
+
+        player.setMediaData(media, playWhenReady = true)
+        scope.advanceTimeBy(60_000)
+
+        assertEquals(MediaStatus.Ready, player.state.value.mediaStatus)
+        assertTrue(player.state.value.isPlaying)
+        assertTrue(player.currentPositionMillis.value in 25_000..31_000, "${player.currentPositionMillis.value}")
+    }
+
+    @Test
+    fun `an error on the device during playback is reported`() = runPlayerTest { scope ->
+        player.setMediaData(media, playWhenReady = true)
+        scope.advanceTimeBy(5_000)
+        assertTrue(player.state.value.isPlaying)
+
+        renderer.failFromDevice()
+        scope.advanceTimeBy(2_000)
+
+        val error = assertNotNull(player.state.value.errorOrNull)
+        assertFalse(error.isCastDeviceUnreachable)
+        assertTrue(events.none { it is PlaybackEvent.MediaEnded }, events.toString())
     }
 
     @Test
