@@ -32,6 +32,19 @@ The transport is a stateless subset of the MCP Streamable HTTP spec: JSON-RPC me
   以及真实 WebView 拦截视频 URL.
 - `get_selector_engine_docs` — 返回引擎步骤文档 (源文件: [selector-engine-docs.md](src/main/resources/selector-engine-docs.md)).
 
+### 条目匹配能力 (任意支持浏览的数据源)
+
+这三个工具接受任意数据源工厂的 `mediaSource`, 不限于 selector. 它们供为条目补充数据源名字的流水线使用
+(见 [MediaSource](../../docs/contributing/code/media/media-source.md#服务端下发的数据源名字)):
+前两个让研究会话在站点上查找条目的页面, 第三个用 App 的代码核验找到的名字是否有效.
+
+- `source_search` — 把关键词原样发给数据源, 返回搜到的页面 (名字与地址). 不取首词, 不做任何匹配.
+- `source_browse` — 打开 `source_search` 返回的一个页面, 列出线路与剧集: 站点上的剧集名与 App 解析出的集号.
+- `source_auto_match` — 对一个条目的一集运行 App 的完整自动选择: 与 App 相同的方式构建 `MediaFetchRequest`,
+  调用数据源的 `fetch`, 再经过 `MediaSelectorFilterSortAlgorithm` 过滤. 返回发出的搜索、每个候选是否通过过滤及排除原因、
+  精确匹配的数量. `sourceNames` 省略时使用服务端当前下发的数据, 传 `{}` 表示不用任何数据 (基线),
+  传一份数据则核验它: 精确匹配数大于 0 才表示 App 能立即选出这个条目.
+
 ### 视频能力
 
 - `probe_video` — 探测最终视频 URL: HTTP 可达性 + **用 Animeko 桌面端同款播放器 (mediamp-mpv) 真实播放**.
@@ -57,6 +70,7 @@ The transport is a stateless subset of the MCP Streamable HTTP spec: JSON-RPC me
 - `mcp/` — HTTP MCP server (Streamable HTTP/JSON-RPC) 与工具注册表
 - `info/` — 信息能力: Ani API 番剧/剧集查询
 - `selector/` — 数据源能力: 配置解析校验 + 引擎全流程/单步执行
+- `source/` — 条目匹配能力: 原样搜索、浏览页面、运行 App 的自动选择 (`SourceMatchService`)
 - `captcha/` — web 数据源取页会话: 复用 App 的 `WebSessionManager` 自动过验证码
 - `resolver/` — WebView 视频解析管线 (播放页 → 视频 URL) 与逐线路测试
 - `video/` — 视频能力: HTTP 探测 + mpv 真实播放分析 + HLS 广告分析

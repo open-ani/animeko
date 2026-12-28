@@ -9,6 +9,7 @@
 
 package me.him188.ani.app.data.models.subject
 
+import me.him188.ani.app.data.persistent.database.dao.SubjectRelations
 import me.him188.ani.app.domain.mediasource.MediaListFilters
 
 data class SubjectSeriesInfo(
@@ -41,26 +42,31 @@ data class SubjectSeriesInfo(
     companion object {
         fun compute(
             requestingSubject: SubjectCollectionInfo,
+        ): SubjectSeriesInfo = compute(requestingSubject.subjectInfo, requestingSubject.relations)
+
+        fun compute(
+            subjectInfo: SubjectInfo,
+            relations: SubjectRelations,
         ): SubjectSeriesInfo {
-            val sequelSubjectNames = requestingSubject.relations.sequelSubjectNames.toMutableSet().apply {
+            val sequelSubjectNames = relations.sequelSubjectNames.toMutableSet().apply {
                 removeAll { sequelName ->
                     // 如果续集名称存在于当前名称中, 则删除, 否则可能导致过滤掉当前季度的条目
-                    requestingSubject.subjectInfo.allNames.any {
+                    subjectInfo.allNames.any {
                         MediaListFilters.specialContains(it, sequelName)
                     }
                 }
             }
             val seriesSubjectNamesWithoutSelf: Set<String> =
-                requestingSubject.relations.seriesMainSubjectNames.toMutableSet().apply {
+                relations.seriesMainSubjectNames.toMutableSet().apply {
                     removeAll { seriesName ->
-                        requestingSubject.subjectInfo.allNames.any { subjectName ->
+                        subjectInfo.allNames.any { subjectName ->
                             MediaListFilters.specialEquals(subjectName, seriesName)
                         }
                     }
                 }
 
-            val seasonSort = requestingSubject.relations.seriesMainSubjectIds
-                .indexOfFirst { it == requestingSubject.subjectId }
+            val seasonSort = relations.seriesMainSubjectIds
+                .indexOfFirst { it == subjectInfo.subjectId }
                 .let { if (it == -1) 1 else it + 1 }
             return SubjectSeriesInfo(
 //                subjectId,
@@ -69,7 +75,7 @@ data class SubjectSeriesInfo(
                 seasonSort = seasonSort,
                 sequelSubjectNames,
                 seriesSubjectNamesWithoutSelf,
-                splitSeason = requestingSubject.relations.splitSeason,
+                splitSeason = relations.splitSeason,
             )
         }
 

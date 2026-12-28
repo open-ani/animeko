@@ -33,6 +33,7 @@ import me.him188.ani.app.data.models.subject.SubjectTmdbArt
 import me.him188.ani.app.data.models.subject.Tag
 import me.him188.ani.app.data.persistent.database.ProtoConverters
 import me.him188.ani.datasources.api.PackedDate
+import me.him188.ani.datasources.api.source.SubjectSourceNames
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.utils.platform.currentTimeMillis
 import kotlin.time.Duration.Companion.hours
@@ -98,6 +99,12 @@ data class SubjectCollectionEntity(
      */
     @field:TypeConverters(ProtoConverters.SubjectTmdbArtConverter::class)
     val tmdbArt: SubjectTmdbArt? = null,
+
+    /**
+     * @see SubjectInfo.sourceNames
+     */
+    @field:TypeConverters(ProtoConverters.SubjectSourceNamesConverter::class)
+    val sourceNames: SubjectSourceNames? = null,
 
     /**
      * 此条目最后被修改的时间 (如修改收藏状态). 与服务器同步.

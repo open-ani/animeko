@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import me.him188.ani.app.domain.cast.dlna.Ssdp
+import me.him188.ani.app.domain.cast.dlna.SsdpMessage
 import me.him188.ani.app.domain.cast.dlna.SsdpTransport
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,12 +48,16 @@ class DlnaCastDeviceDiscoveryTest {
 
         /** 接下来这么多次搜索在打开 socket 时失败. */
         var failingSearches = 0
-        private val datagrams = MutableSharedFlow<String>(extraBufferCapacity = 64)
+        private val datagrams = MutableSharedFlow<SsdpMessage>(extraBufferCapacity = 64)
 
-        private val transport = SsdpTransport { requests, _ ->
+        /** 当前这次搜索里, 搜索方要求每一轮都直接问的地址. */
+        var knownHosts: () -> List<String> = { emptyList() }
+
+        private val transport = SsdpTransport { requests, _, knownHosts ->
             flow {
                 searchCount++
                 searchRequests = requests
+                this@Fixture.knownHosts = knownHosts
                 if (failingSearches > 0) {
                     failingSearches--
                     throw IOException("Network is unreachable")
@@ -94,11 +99,18 @@ class DlnaCastDeviceDiscoveryTest {
             discovery.devices.collect { devices = it }
         }
 
-        /** 一台设备应答了搜索. */
-        fun respond(location: String) {
+        /**
+         * 一台设备应答了搜索.
+         *
+         * @param localAddress 应答到达的本机地址.
+         */
+        fun respond(location: String, localAddress: String? = null) {
             check(
                 datagrams.tryEmit(
-                    "HTTP/1.1 200 OK\r\nLOCATION: $location\r\nST: ${Ssdp.MEDIA_RENDERER}\r\n\r\n",
+                    SsdpMessage(
+                        "HTTP/1.1 200 OK\r\nLOCATION: $location\r\nST: ${Ssdp.MEDIA_RENDERER}\r\n\r\n",
+                        localAddress,
+                    ),
                 ),
             )
             scope.runCurrent()
@@ -139,6 +151,24 @@ class DlnaCastDeviceDiscoveryTest {
         respond(box)
         assertEquals(listOf("Living room TV", "Bedroom box"), devices?.map { it.name })
         assertEquals("192.168.1.60", devices?.last()?.host)
+    }
+
+    @Test
+    fun `devices carry the local address their response arrived at`() = runDiscoveryTest { scope ->
+        addRenderer(tv, "uuid:tv", "Living room TV")
+        addRenderer(box, "uuid:box", "Bedroom box")
+        collect()
+        scope.runCurrent()
+
+        respond(tv, localAddress = "192.168.1.2")
+        respond(box)
+        assertEquals(listOf("192.168.1.2", null), devices?.map { it.localAddress })
+
+        // 本机有线与无线都连着同一个网络时, 设备在两个地址上轮流应答. 哪个都连得上, 不来回更换
+        respond(tv, localAddress = "192.168.1.3")
+        respond(tv, localAddress = "192.168.1.2")
+        respond(tv, localAddress = "192.168.1.3")
+        assertEquals(listOf("192.168.1.2", null), devices?.map { it.localAddress })
     }
 
     @Test
@@ -205,6 +235,45 @@ class DlnaCastDeviceDiscoveryTest {
         }
 
         assertEquals(listOf("TV"), devices?.map { it.name })
+    }
+
+    @Test
+    fun `found devices are asked directly until they stop responding`() = runDiscoveryTest { scope ->
+        addRenderer(tv, "uuid:tv", "TV")
+        addRenderer(box, "uuid:box", "Box")
+        collect()
+        scope.runCurrent()
+        assertEquals(emptyList(), knownHosts())
+
+        respond(tv)
+        respond(box)
+
+        assertEquals(listOf("192.168.1.50", "192.168.1.60"), knownHosts())
+
+        // 电视持续应答, 盒子关机了
+        repeat(10) {
+            scope.advanceTimeBy(3.seconds)
+            respond(tv)
+        }
+
+        assertEquals(listOf("192.168.1.50"), knownHosts())
+    }
+
+    @Test
+    fun `devices kept from the last search are asked directly when searching again`() = runDiscoveryTest { scope ->
+        addRenderer(tv, "uuid:tv", "TV")
+        val job = collect()
+        scope.runCurrent()
+        respond(tv)
+        job.cancel()
+        scope.advanceTimeBy(10.seconds)
+        assertEquals(0, activeSearches)
+
+        collect()
+        scope.runCurrent()
+
+        assertEquals(2, searchCount)
+        assertEquals(listOf("192.168.1.50"), knownHosts())
     }
 
     @Test

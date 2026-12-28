@@ -132,6 +132,13 @@ interface MediaCache {
     val fileStats: Flow<FileStats>
 
     /**
+     * 引擎直接给出的当前文件下载速度, 每秒字节数. 引擎无法给出单个文件的实时速度时为 `null`,
+     * 速度由 [fileStats] 的已下载字节数估算.
+     */
+    val liveDownloadSpeed: Flow<FileSize?>
+        get() = flowOf(null)
+
+    /**
      * 所属的 [Media] 的下载状态, 也就是会包含其他剧集的下载状态.
      *
      * 注意, 所有属性都需要检查 Unspecified

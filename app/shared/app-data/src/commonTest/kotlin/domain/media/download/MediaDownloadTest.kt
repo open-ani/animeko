@@ -239,4 +239,29 @@ class MediaDownloadTest {
         val speed = received.last().downloadSpeed.inBytes
         assertTrue(speed in (bytesPerSecond * 7 / 10)..bytesPerSecond, "speed=$speed")
     }
+
+    @Test
+    fun `download speed uses the live speed reported by the engine`() = runTest {
+        val cache = testDownload(1)
+        cache.fileStats.value = MediaCache.FileStats(totalSize = 100_000.bytes, downloadedBytes = 0.bytes)
+        val download = download(cache)
+        val received = mutableListOf<DownloadSnapshot>()
+        backgroundScope.launch { download.snapshot.collect { received += it } }
+        runCurrent()
+
+        // 已下载字节数只在分块完成时跳变, 引擎给出的实时速度保持连续.
+        cache.liveDownloadSpeed.value = 1500.bytes
+        repeat(6) { second ->
+            if (second == 3) {
+                cache.fileStats.value = MediaCache.FileStats(totalSize = 100_000.bytes, downloadedBytes = 8000.bytes)
+            }
+            tick()
+            assertEquals(1500.bytes, received.last().downloadSpeed)
+        }
+
+        // 引擎不再给出实时速度时回到按已下载字节数估算.
+        cache.liveDownloadSpeed.value = null
+        repeat(6) { tick() }
+        assertEquals(0.bytes, received.last().downloadSpeed)
+    }
 }

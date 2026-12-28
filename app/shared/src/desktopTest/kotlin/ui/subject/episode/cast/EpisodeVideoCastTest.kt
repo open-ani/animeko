@@ -66,6 +66,7 @@ import org.openani.mediamp.test.TestMediampPlayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * 播放器上的投屏入口, 选择设备的界面, 以及投屏期间的状态显示.
@@ -106,7 +107,11 @@ class EpisodeVideoCastTest {
     private var permissionGranted = true
     private var permissionRequestCount = 0
     private var openSettingsCount = 0
+
+    /** 像 iOS 那样由系统自己询问权限, 不告诉应用结果. */
+    private var permissionOpaque = false
     private val permissionManager = object : PermissionManager by GrantedPermissionManager {
+        override val isLocalNetworkPermissionOpaque: Boolean get() = permissionOpaque
         override fun checkLocalNetworkPermission(context: ContextMP): Boolean = permissionGranted
         override suspend fun requestLocalNetworkPermission(context: ContextMP): Boolean {
             permissionRequestCount++
@@ -443,5 +448,36 @@ class EpisodeVideoCastTest {
         waitUntil { onNodeWithText("Living room TV").exists() }
         assertTrue(onNodeWithTag(TAG_CAST_GRANT_PERMISSION, useUnmergedTree = true).doesNotExist())
         assertEquals(1, permissionRequestCount)
+    }
+
+    @Test
+    fun `settings are offered when the system hides whether local network access was allowed`() = runAniComposeUiTest {
+        permissionOpaque = true
+        setContent { Player() }
+        castButton.performClick()
+        waitUntil { castSheet.exists() }
+
+        // 系统说有权限, 所以照常搜索; 搜了一会儿仍然没有设备时给出去系统设置检查的途径
+        mainClock.advanceTimeBy((CAST_PERMISSION_HINT_DELAY + 1.seconds).inWholeMilliseconds)
+        waitUntil { onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).exists() }
+        assertEquals(1, discoveredDevices.subscriptionCount.value)
+        onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).performClick()
+        waitUntil { openSettingsCount == 1 }
+
+        runOnIdle { discoveredDevices.value = listOf(tv) }
+
+        waitUntil { onNodeWithText("Living room TV").exists() }
+        assertTrue(onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).doesNotExist())
+    }
+
+    @Test
+    fun `settings are not offered when the system reports local network access`() = runAniComposeUiTest {
+        setContent { Player() }
+        castButton.performClick()
+        waitUntil { castSheet.exists() }
+        mainClock.advanceTimeBy((CAST_PERMISSION_HINT_DELAY + 1.seconds).inWholeMilliseconds)
+        waitForIdle()
+
+        assertTrue(onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).doesNotExist())
     }
 }

@@ -67,6 +67,7 @@ import me.him188.ani.app.domain.settings.ServiceConnectionTesters
 import me.him188.ani.app.domain.torrent.engines.PikPakEngine
 import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.platform.currentAniBuildConfig
+import me.him188.ani.app.tools.MonoTasker
 import me.him188.ani.app.ui.foundation.launchInBackground
 import me.him188.ani.app.ui.settings.danmaku.DanmakuRegexFilterState
 import me.him188.ani.app.ui.settings.framework.AbstractSettingsViewModel
@@ -247,8 +248,12 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
     val danmakuSettingsState =
         settingsRepository.danmakuSettings.stateInBackground(placeholder = DanmakuSettings(_placeholder = -1))
 
-    val danmakuFilterConfigState =
-        settingsRepository.danmakuFilterConfig.stateInBackground(DanmakuFilterConfig.Default.copy(_placeholder = -1))
+    val danmakuFilterConfigState = settingsRepository.danmakuFilterConfig.flow.produceState(null)
+    protected val danmakuFilterWrites = MonoTasker(backgroundScope)
+
+    fun updateDanmakuFilter(transform: DanmakuFilterConfig.() -> DanmakuFilterConfig) {
+        danmakuFilterWrites.launchNext { settingsRepository.danmakuFilterConfig.update(transform) }
+    }
 
     val danmakuRegexFilterState = DanmakuRegexFilterState(
         list = danmakuRegexFilterRepository.flow.produceState(emptyList()),

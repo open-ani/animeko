@@ -104,6 +104,7 @@ class CreateMediaFetchSelectBundleFlowUseCaseImpl(
                         bundle.subjectCollectionInfo.subjectInfo.nameCn,
                         bundle.subjectCollectionInfo.subjectInfo.name,
                         bundle.subjectCollectionInfo.subjectInfo.allNames,
+                        bundle.subjectCollectionInfo.subjectInfo.sourceNames,
 
                         bundle.episodeInfo.sort,
                         bundle.episodeInfo.ep,

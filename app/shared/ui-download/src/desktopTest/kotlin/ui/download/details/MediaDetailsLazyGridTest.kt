@@ -19,6 +19,8 @@ import me.him188.ani.app.torrent.api.TorrentHandleState
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.cache_details_error
+import me.him188.ani.app.ui.lang.cache_details_error_unplayable
 import me.him188.ani.app.ui.lang.cache_details_http_state_resolving
 import me.him188.ani.app.ui.lang.cache_details_last_error_summary
 import me.him188.ani.app.ui.lang.cache_details_peers_none
@@ -156,5 +158,29 @@ class MediaDetailsLazyGridTest {
         onNodeWithText(runBlocking { getString(Lang.cache_details_state_failed) }).assertExists()
         onNodeWithText(runBlocking { getString(Lang.cache_details_segments, 2, 8) }).assertExists()
         onNodeWithText("connection reset").assertExists()
+    }
+
+    @Test
+    fun `http download whose file cannot be played says so`() = runAniComposeUiTest {
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                MediaDetailsLazyGrid(
+                    TestMediaDetails,
+                    downloader = DownloaderDetails(
+                        cacheState = MediaCacheState.FAILED,
+                        stats = MediaCache.SessionStats.Unspecified,
+                        status = DownloaderStatus.Http(
+                            status = DownloadStatus.FAILED,
+                            error = DownloadError(DownloadErrorCode.UNPLAYABLE_OUTPUT, "moov atom not found"),
+                            downloadedSegments = 8,
+                            totalSegments = 8,
+                        ),
+                    ),
+                )
+            }
+        }
+        onNodeWithText(runBlocking { getString(Lang.cache_details_error_unplayable) }).assertExists()
+        onNodeWithText("moov atom not found").assertExists()
+        onNodeWithText(runBlocking { getString(Lang.cache_details_error) }).assertDoesNotExist()
     }
 }

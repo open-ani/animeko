@@ -89,8 +89,10 @@ class DlnaCastEndToEndTest {
             service.playerFactory.create(device, scope.coroutineContext)
     }
 
-    private fun withFixture(block: suspend Fixture.() -> Unit) = runBlocking {
-        val renderer = SocketDlnaRenderer()
+    private fun withFixture(
+        renderer: SocketDlnaRenderer = SocketDlnaRenderer(),
+        block: suspend Fixture.() -> Unit,
+    ) = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val provider = DefaultHttpClientProvider(NoProxyProvider, scope)
         try {
@@ -262,6 +264,38 @@ class DlnaCastEndToEndTest {
     }
 
     @Test
+    fun `controls a renderer whose control urls have a colon in the first segment`() {
+        // 一类自称 Windows Media Player 的接收端这样写控制地址. 它不是合法的相对 URI, 通用的 URI 解析处理不了
+        val renderer = SocketDlnaRenderer(
+            avTransportControlUrl = "_urn:schemas-upnp-org:service:AVTransport_control",
+            renderingControlUrl = "_urn:schemas-upnp-org:service:RenderingControl_control",
+        )
+        HlsFixtureOrigin().use { origin ->
+            origin.extraBodies["/video/ep1.mp4"] = Random(7).nextBytes(50_000)
+            withFixture(renderer) {
+                val device = describeDevice()
+                assertEquals(
+                    "http://127.0.0.1:${renderer.port}/upnp/_urn:schemas-upnp-org:service:AVTransport_control",
+                    device.avTransport.controlUrl,
+                )
+                val player = castPlayer(device)
+
+                player.setMediaData(UriMediaData(origin.url("/video/ep1.mp4")), playWhenReady = true, 0)
+
+                assertEquals("PLAYING", renderer.state)
+                assertEquals(origin.url("/video/ep1.mp4"), renderer.uri)
+                // RenderingControl 的请求也到了
+                awaitUntil("volume to be read") { player.volume.value == 25 }
+                onMain { player.setVolume(40) }
+                awaitUntil("renderer volume") { renderer.volume == 40 }
+
+                onMain { player.close() }
+                awaitUntil("renderer to stop") { renderer.state == "STOPPED" }
+            }
+        }
+    }
+
+    @Test
     fun `discovers a renderer that answers SSDP searches`() = withFixture {
         val addresses = renderer.startSsdpResponder()
         // 没有可用的网卡, 或 1900 端口被别的程序独占时, 这台机器上测不了组播
@@ -276,6 +310,8 @@ class DlnaCastEndToEndTest {
         val device = found!!.single { it.id == renderer.udn }
         assertEquals(renderer.friendlyName, device.name)
         assertTrue(device.host in addresses, "${device.host} should be one of $addresses")
+        // 渲染器就在本机上, 它应答到的正是它自己所在的那个地址
+        assertEquals(device.host, device.localAddress)
         assertEquals("http://${device.host}:${renderer.port}/upnp/control/avt", device.avTransport.controlUrl)
         assertEquals("http://${device.host}:${renderer.port}/upnp/control/rc", device.renderingControl?.controlUrl)
 
