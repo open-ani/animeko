@@ -133,6 +133,12 @@ abstract class SubjectCollectionRepository(
 
     abstract fun subjectCollectionFlow(subjectId: Int): Flow<SubjectCollectionInfo>
 
+    /**
+     * 从服务器读取条目与它的全部剧集, 更新本地缓存后返回. 不使用缓存, 结果是用户此刻在服务器上的收藏状态.
+     * 条目不存在时返回 `null`.
+     */
+    abstract suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo?
+
     abstract fun subjectCollectionsPager(
         query: CollectionsFilterQuery = CollectionsFilterQuery.Empty,
         pagingConfig: PagingConfig = PagingConfig(
@@ -335,6 +341,16 @@ class SubjectCollectionRepositoryImpl(
      *
      * @return 服务端返回的条目; 条目不存在 (404) 时为 `null`, 此时不写入任何东西.
      */
+    override suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo? = withContext(defaultDispatcher) {
+        val subject = refetchSubjectCollection(subjectId) ?: return@withContext null
+        val lastFetched = currentTimeMillis()
+        subject.toEntity(lastFetched = lastFetched).toSubjectCollectionInfo(
+            episodes = subject.episodes.map { it.toEntity1(subjectId, lastFetched = lastFetched).toEpisodeCollectionInfo() },
+            currentDate = getCurrentDate(),
+            nsfwModeSettings = nsfwModeSettingsFlow.first(),
+        )
+    }
+
     private suspend fun refetchSubjectCollection(subjectId: Int): AniSubjectCollection? {
         val subject = subjectService.getSubjectCollection(subjectId) ?: return null
         val lastFetched = currentTimeMillis()

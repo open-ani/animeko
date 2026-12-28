@@ -1,5 +1,6 @@
 [versions]
 zxing = "3.5.4"
+qrcode-kotlin = "4.5.0"
 kotlin = "2.5.0"
 android-gradle-plugin = "9.5.3"
 
@@ -130,6 +131,7 @@ aboutlibraries = { id = "com.mikepenz.aboutlibraries.plugin", version.ref = "abo
 
 [libraries]
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+qrcode-kotlin = { module = "io.github.g0dkar:qrcode-kotlin", version.ref = "qrcode-kotlin" }
 # Plugin libraries for build-logic.
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "android-gradle-plugin" }
 android-kotlin-multiplatform-library-gradle-plugin = { module = "com.android.kotlin.multiplatform.library:com.android.kotlin.multiplatform.library.gradle.plugin", version.ref = "android-gradle-plugin" }

@@ -39,6 +39,8 @@ kotlin {
         implementation(libs.atomicfu)
         implementation(libs.aboutlibraries.compose.m3)
         implementation(projects.utils.selectorWorkflow)
+        // 哔哩哔哩扫码登录的二维码. 纯 Kotlin 实现, iOS 也能用
+        implementation(libs.qrcode.kotlin)
     }
     sourceSets.commonTest.dependencies {
         implementation(libs.kotlinx.coroutines.test)
@@ -48,6 +50,10 @@ kotlin {
         implementation(libs.androidx.appcompat)
     }
     sourceSets.desktopMain.dependencies {
+    }
+    sourceSets.getByName("desktopTest").dependencies {
+        // 核对二维码能被识别
+        implementation(libs.zxing.core)
     }
     sourceSets.getByName("jvmTest").dependencies {
         implementation(libs.slf4j.simple)
