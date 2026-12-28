@@ -2000,6 +2000,37 @@
     <string name="settings_storage_backup_op_restore_warning">這會覆蓋當前應用的所有設定，且無法復原，確認匯入嗎？</string>
     <string name="settings_storage_backup_op_restore_error">剪下板中內容無效或者不是設定備份內容</string>
     <string name="settings_storage_backup_op_restore_succees">匯入設定成功</string>
+    <string name="bilibili_import_title">從嗶哩嗶哩匯入</string>
+    <string name="bilibili_import_settings_description">把嗶哩嗶哩的追番和觀看進度匯入收藏</string>
+    <string name="bilibili_import_intro">掃碼登入嗶哩嗶哩後，Ani 讀取你的追番，對應到 Bangumi 條目，先列出要做的修改，確認後才匯入。收藏只會新增或推進，不會撤銷已有的進度。嗶哩嗶哩的登入只用於這次匯入，不會儲存。</string>
+    <string name="bilibili_import_limitations">只能對應 bangumi-data 收錄的番。“看到第 N 話”會把第 N 話之前的劇集標為看過。</string>
+    <string name="bilibili_import_start">掃碼登入</string>
+    <string name="bilibili_import_qr_content_description">嗶哩嗶哩登入 QR Code</string>
+    <string name="bilibili_import_qr_waiting">使用嗶哩嗶哩 App 掃碼</string>
+    <string name="bilibili_import_qr_scanned">已掃碼，請在嗶哩嗶哩 App 中確認登入</string>
+    <string name="bilibili_import_qr_expired">QR Code 已失效</string>
+    <string name="bilibili_import_qr_refresh">重新整理</string>
+    <string name="bilibili_import_open_app">在嗶哩嗶哩 App 中開啟</string>
+    <string name="bilibili_import_fetching">正在讀取追番：%1$d / %2$d</string>
+    <string name="bilibili_import_matching">正在對應條目：%1$d / %2$d</string>
+    <string name="bilibili_import_summary">%1$d 部將修改，%2$d 部無需修改，%3$d 部無法對應</string>
+    <string name="bilibili_import_confirm">匯入</string>
+    <string name="bilibili_import_cancel">取消</string>
+    <string name="bilibili_import_section_changes">將修改</string>
+    <string name="bilibili_import_section_up_to_date">無需修改</string>
+    <string name="bilibili_import_section_unmatched">bangumi-data 未收錄</string>
+    <string name="bilibili_import_section_ambiguous">對應多個條目，進度無法分到各季</string>
+    <string name="bilibili_import_section_duplicate">與另一部追番對應同一條目，按那一部匯入</string>
+    <string name="bilibili_import_section_failed">讀取條目失敗</string>
+    <string name="bilibili_import_change_type">收藏為%1$s</string>
+    <string name="bilibili_import_change_episodes">標記 %1$d 集看過</string>
+    <string name="bilibili_import_bilibili_state">嗶哩嗶哩：%1$s</string>
+    <string name="bilibili_import_importing">正在匯入：%1$d / %2$d</string>
+    <string name="bilibili_import_done">已匯入 %1$d 部，劇集進度會在背景同步。</string>
+    <string name="bilibili_import_done_failed">%1$d 部失敗，可以稍後再匯入一次。</string>
+    <string name="bilibili_import_error">匯入失敗：%1$s</string>
+    <string name="bilibili_import_retry">重新開始</string>
+    <string name="bilibili_import_nothing">沒有需要匯入的內容</string>
 </resources>
 
 <!--@formatter:on-->

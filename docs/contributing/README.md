@@ -30,6 +30,7 @@
 - [Android 应用语言](code/app-language.md)
 - [站内通知](code/notifications.md)
 - [评论](code/comments.md)
+- [从哔哩哔哩导入追番](code/bilibili-import.md)
 - [功能开关](code/feature-flags.md)
 - [Android TV 导航焦点](code/android-tv-focus.md)
 - [Android TV 加载占位](code/android-tv-loading.md)

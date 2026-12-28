@@ -28,6 +28,7 @@ import me.him188.ani.client.apis.ScheduleAniApi
 import me.him188.ani.client.models.AniAnimeRecurrence
 import me.him188.ani.client.models.AniAnimeSeason
 import me.him188.ani.client.models.AniAnimeSeasonId
+import me.him188.ani.client.models.AniGetBilibiliSubjectsRequest
 import me.him188.ani.client.models.AniLatestAnimeSchedules
 import me.him188.ani.client.models.AniLatestAiringSchedule
 import me.him188.ani.client.models.AniOnAirAnimeInfo
@@ -93,6 +94,22 @@ class AnimeScheduleService(
                     resp.typedBody<AniBatchGetSubjectRecurrenceResponse>(typeInfo<AniBatchGetSubjectRecurrenceResponse>()).recurrences.map {
                         it?.toAnimeRecurrence()
                     }
+                }
+            } catch (e: Exception) {
+                throw RepositoryException.wrapOrThrowCancellation(e)
+            }
+        }
+    }
+
+    /**
+     * 按哔哩哔哩番剧的 `media_id` 查询 Bangumi 条目, 与 [mediaIds] 一一对应. bangumi-data 没有收录时为空列表.
+     */
+    suspend fun batchGetBilibiliSubjects(mediaIds: List<Long>): List<List<Int>> {
+        if (mediaIds.isEmpty()) return emptyList()
+        return withContext(ioDispatcher) {
+            try {
+                scheduleApi {
+                    getBilibiliSubjects(AniGetBilibiliSubjectsRequest(mediaIds)).body().bangumiIds
                 }
             } catch (e: Exception) {
                 throw RepositoryException.wrapOrThrowCancellation(e)

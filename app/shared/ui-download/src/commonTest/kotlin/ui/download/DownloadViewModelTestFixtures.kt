@@ -198,6 +198,9 @@ internal class FakeSubjectCollectionRepository : SubjectCollectionRepository() {
     override fun getSubjectCollectionTypeOffline(subjectId: Int): Flow<UnifiedCollectionType?> =
         flowOf(collectionTypes[subjectId])
 
+    override suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo? =
+        throw UnsupportedOperationException()
+
     override fun getSubjectDisplayInfoOffline(subjectId: Int): Flow<OfflineSubjectDisplayInfo?> =
         flowOf(displayInfos[subjectId])
 
