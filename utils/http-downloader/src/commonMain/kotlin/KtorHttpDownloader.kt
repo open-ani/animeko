@@ -21,6 +21,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CancellationException
@@ -94,6 +95,9 @@ import org.openani.mediamp.ffmpeg.FFmpegResult
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import kotlin.time.Clock
 
 /**
@@ -110,6 +114,10 @@ open class KtorHttpDownloader(
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
     maxConcurrentRequests: Int = 64,
     private val mediaFileVerifier: MediaFileVerifier = FfmpegMediaFileVerifier(fileSystem, ioDispatcher),
+    /**
+     * 正在下载的分片两次上报已收到字节数的最小间隔.
+     */
+    private val receivedBytesReportInterval: Duration = 200.milliseconds,
 ) : HttpDownloader {
 
     protected val scope = parentScope.childScope()
@@ -129,13 +137,25 @@ open class KtorHttpDownloader(
      */
     private val segmentFailures = MutableStateFlow(persistentMapOf<DownloadId, SegmentFailure>())
 
+    /**
+     * 各任务正在下载的分片已收到的字节数, 按分片序号索引. 只在内存中保留, 分片结束 (成功、失败或取消) 时移除.
+     */
+    private val segmentTransfers =
+        MutableStateFlow(persistentMapOf<DownloadId, PersistentMap<Int, SegmentTransfer>>())
+
     override fun getProgressFlow(downloadId: DownloadId): Flow<DownloadProgress> {
-        return combine(downloadStatesFlow, segmentFailures) { states, failures ->
-            states.firstOrNull { it.downloadId == downloadId }?.let { createProgress(it, failures[downloadId]) }
+        return combine(downloadStatesFlow, segmentFailures, segmentTransfers) { states, failures, transfers ->
+            states.firstOrNull { it.downloadId == downloadId }
+                ?.let { createProgress(it, failures[downloadId], transfers[downloadId]) }
         }
             .filterNotNull()
             .distinctUntilChanged()
     }
+
+    override val receivedBytesFlow: Flow<Long>
+        get() = combine(_downloadStatesFlow, segmentTransfers) { entries, transfers ->
+            entries.values.sumOf { entry -> entry.state.receivedBytes(transfers[entry.state.downloadId]) }
+        }.distinctUntilChanged()
 
     /**
      * Our map of download states.
@@ -739,6 +759,12 @@ open class KtorHttpDownloader(
         }
     }
 
+    /**
+     * [state] 的输出文件的长度, 文件不存在时为 `null`.
+     */
+    protected fun outputFileSize(state: DownloadState): Long? =
+        fileSystem.metadataOrNull(baseSaveDir.resolve(state.relativeOutputPath))?.takeIf { it.isRegularFile }?.size
+
     protected suspend fun updateState(downloadId: DownloadId, transform: (DownloadState) -> DownloadState) {
         var updatedState: DownloadState? = null
         stateMutex.withLock {
@@ -881,6 +907,7 @@ open class KtorHttpDownloader(
     protected suspend fun downloadSingleSegment(
         segmentInfo: SegmentInfo,
         options: DownloadOptions,
+        onBytesReceived: ((receivedBytes: Long, expectedBytes: Long?) -> Unit)? = null,
     ): Long {
         // If we have a range, add it to the request headers.
         val finalOptions = if (segmentInfo.rangeStart != null && segmentInfo.rangeEnd != null) {
@@ -908,7 +935,14 @@ open class KtorHttpDownloader(
 
                 val expectedSize = expectedBodySize(segmentInfo, response)
                 val channel = response.bodyAsChannel()
-                val byteSize = copyChannelToFile(channel, segmentPath)
+                onBytesReceived?.invoke(0L, expectedSize)
+                var lastReport = TimeSource.Monotonic.markNow()
+                val byteSize = copyChannelToFile(channel, segmentPath) { received ->
+                    if (onBytesReceived != null && lastReport.elapsedNow() >= receivedBytesReportInterval) {
+                        lastReport = TimeSource.Monotonic.markNow()
+                        onBytesReceived(received, expectedSize)
+                    }
+                }
                 if (expectedSize != null && byteSize != expectedSize) {
                     throw IncompleteSegmentException(
                         "Segment index=${segmentInfo.index} is incomplete: " +
@@ -974,11 +1008,13 @@ open class KtorHttpDownloader(
 
     /**
      * Reads from [channel] and writes to [filePath], returning the total bytes downloaded.
+     * [onBytesWritten] receives the running total after each write.
      */
     @OptIn(ExperimentalAtomicApi::class)
     private suspend fun copyChannelToFile(
         channel: ByteReadChannel,
         filePath: Path,
+        onBytesWritten: (totalBytes: Long) -> Unit = {},
     ): Long {
         val totalBytes = AtomicLong(0L)
         fileSystem.sink(filePath).buffered().use { sink ->
@@ -988,7 +1024,7 @@ open class KtorHttpDownloader(
                     val bytesRead = channel.readAvailable(buffer, 0, buffer.size)
                     if (bytesRead == -1) break
                     sink.write(buffer, startIndex = 0, endIndex = bytesRead)
-                    totalBytes.fetchAndAdd(bytesRead.toLong())
+                    onBytesWritten(totalBytes.addAndFetch(bytesRead.toLong()))
                 }
             }
         }
@@ -1032,13 +1068,18 @@ open class KtorHttpDownloader(
                             maxRetries = options.maxRetriesPerSegment,
                             baseDelayMillis = options.baseRetryDelayMillis,
                             onFailure = { attempt, error ->
+                                setSegmentTransfer(downloadId, seg.index, null)
                                 recordSegmentFailure(downloadId, seg.index, attempt, options.maxRetriesPerSegment, error)
                             },
                         ) {
-                            downloadSingleSegment(seg, requestOptions)
+                            downloadSingleSegment(seg, requestOptions) { received, expected ->
+                                setSegmentTransfer(downloadId, seg.index, SegmentTransfer(received, expected))
+                            }
                         }
                         markSegmentDownloaded(downloadId, seg.index, newSize)
                     } finally {
+                        // 已完成的分片先在状态中记为已下载, 再移除进行中的字节, 避免进度短暂回落.
+                        setSegmentTransfer(downloadId, seg.index, null)
                         semaphore.release()
                     }
                 }
@@ -1208,11 +1249,27 @@ open class KtorHttpDownloader(
         }
     }
 
+    private fun setSegmentTransfer(downloadId: DownloadId, segmentIndex: Int, transfer: SegmentTransfer?) {
+        segmentTransfers.update {
+            val current = get(downloadId) ?: persistentMapOf()
+            val updated = if (transfer == null) current.remove(segmentIndex) else current.put(segmentIndex, transfer)
+            if (updated.isEmpty()) remove(downloadId) else put(downloadId, updated)
+        }
+    }
+
     private fun createProgress(
         st: DownloadState,
         lastSegmentFailure: SegmentFailure? = segmentFailures.value[st.downloadId],
+        transfers: Map<Int, SegmentTransfer>? = segmentTransfers.value[st.downloadId],
     ): DownloadProgress {
         val downloadedSegments = st.segments.count { it.isDownloaded }
+        var receivedSegments = downloadedSegments.toFloat()
+        st.forEachSegmentInTransfer(transfers) { transfer ->
+            val expected = transfer.expectedBytes
+            if (expected != null && expected > 0) {
+                receivedSegments += (transfer.receivedBytes.toFloat() / expected).coerceIn(0f, 1f)
+            }
+        }
         return DownloadProgress(
             downloadId = st.downloadId,
             url = st.url,
@@ -1225,6 +1282,8 @@ open class KtorHttpDownloader(
             status = st.status,
             error = st.error,
             lastSegmentFailure = lastSegmentFailure,
+            receivedBytes = st.receivedBytes(transfers),
+            receivedSegments = receivedSegments,
         )
     }
 
@@ -1349,6 +1408,32 @@ open class KtorHttpDownloader(
         private const val UPSTREAM_PLAYLIST_URL_FILE_NAME = "upstream-playlist.url"
         private const val LOCAL_PLAYLIST_FILE_NAME = "local-playlist.m3u8"
     }
+}
+
+/**
+ * 正在下载的分片已收到 [receivedBytes] 字节, 分片应有 [expectedBytes] 字节, 未知时为 `null`.
+ */
+private data class SegmentTransfer(val receivedBytes: Long, val expectedBytes: Long?)
+
+/**
+ * 对 [transfers] 中仍未记为已下载的分片调用 [action]. 分片记为已下载后, 它的字节已计入 [DownloadState.downloadedBytes].
+ */
+private inline fun DownloadState.forEachSegmentInTransfer(
+    transfers: Map<Int, SegmentTransfer>?,
+    action: (SegmentTransfer) -> Unit,
+) {
+    if (transfers.isNullOrEmpty()) return
+    for ((index, transfer) in transfers) {
+        val segment = segments.getOrNull(index)?.takeIf { it.index == index }
+            ?: segments.firstOrNull { it.index == index }
+        if (segment != null && !segment.isDownloaded) action(transfer)
+    }
+}
+
+private fun DownloadState.receivedBytes(transfers: Map<Int, SegmentTransfer>?): Long {
+    var received = downloadedBytes
+    forEachSegmentInTransfer(transfers) { received += it.receivedBytes }
+    return received
 }
 
 private class M3u8Exception(val errorCode: DownloadErrorCode) : Exception()

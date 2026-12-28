@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -52,6 +53,7 @@ import me.him188.ani.app.domain.media.resolver.EpisodeMetadata
 import me.him188.ani.app.domain.media.resolver.TorrentMediaResolver
 import me.him188.ani.app.domain.torrent.TorrentEngine
 import me.him188.ani.app.tools.toProgress
+import me.him188.ani.app.torrent.anitorrent.AnitorrentTorrentDownloader
 import me.him188.ani.app.torrent.api.TorrentSession
 import me.him188.ani.app.torrent.api.files.EncodedTorrentInfo
 import me.him188.ani.app.torrent.api.files.FilePriority
@@ -78,6 +80,7 @@ import me.him188.ani.utils.io.delete
 import me.him188.ani.utils.io.deleteRecursively
 import me.him188.ani.utils.io.exists
 import me.him188.ani.utils.io.inSystem
+import me.him188.ani.utils.io.readBytes
 import me.him188.ani.utils.io.isDirectory
 import me.him188.ani.utils.io.resolve
 import me.him188.ani.utils.logging.debug
@@ -227,6 +230,25 @@ class TorrentMediaCacheEngine(
                     )
                 }
         }.flowOn(flowDispatcher)
+
+        /**
+         * 种子只有这一个文件时, 引擎报告的实时速度就是该文件的速度. 合集的速度包括其他剧集, 云端引擎的速度是云端的下载速度,
+         * 这两种情况下为 `null`.
+         */
+        override val liveDownloadSpeed: Flow<FileSize?> = if (engineKey.isCloud) {
+            flowOf(null)
+        } else {
+            fileHandle.session.flatMapLatest { session ->
+                if (session == null) return@flatMapLatest flowOf(null)
+                // 磁力链接取得文件列表前先给出 null, 不阻塞统计.
+                flow<FileSize?> {
+                    emit(null)
+                    if (session.getFiles().size == 1) {
+                        emitAll(session.sessionStats.map { stats -> stats?.downloadSpeed?.bytes })
+                    }
+                }
+            }.flowOn(flowDispatcher)
+        }
 
         override val downloaderStatus: Flow<DownloaderStatus?> = if (engineKey.isCloud) {
             fileHandle.entry.flatMapLatest { entry ->
@@ -395,6 +417,8 @@ class TorrentMediaCacheEngine(
                     dao.upsertEpisode(
                         entity.copy(
                             completed = entity.completed || finished,
+                            // 完成判断以 piece 为准, 由此记为完成的记录可信.
+                            completionVerified = entity.completionVerified || (!entity.completed && finished),
                             pathInTorrent = fileEntry.pathInTorrent,
                             downloadSize = entryFileStats.downloadedBytes,
                             uploadSize = sessionStats.uploadedBytes,
@@ -449,6 +473,7 @@ class TorrentMediaCacheEngine(
                             dao.upsertEpisode(
                                 entity.copy(
                                     completed = true,
+                                    completionVerified = true,
                                     pathInTorrent = fileEntry.pathInTorrent,
                                     downloadSize = fileStats.downloadedBytes,
                                     uploadSize = sessionStats.uploadedBytes,
@@ -538,6 +563,7 @@ class TorrentMediaCacheEngine(
         // Completed files remain usable after the engine is disabled or credentials are removed.
         val record = getOrMigrateEpisodeRecord(origin, metadata, torrent)
         val localFile = record?.let { resolveCompletedFile(torrent, it) }
+            ?.takeIf { verifyCompletedFile(torrent, record, it) }
         if (localFile != null) {
             return LocalFileMediaCache(origin, metadata, localFile) { file ->
                 @OptIn(DelicateCoroutinesApi::class)
@@ -795,6 +821,58 @@ class TorrentMediaCacheEngine(
 
     override fun close() {
         torrentEngine.close()
+    }
+
+    /**
+     * 核对尚未确认的完成记录 (见 [TorrentCacheEpisodeEntity.completionVerified]). 返回 [file] 是否可以作为本地文件播放.
+     *
+     * 核对通过时记为已确认, 以后不再核对. 文件已损坏时记录退回未完成, 该集经由种子会话恢复, 不再显示为已下载;
+     * 引擎在恢复数据中记为缺失的 piece 会在继续下载时补上. 恢复数据只读不写.
+     * 没有恢复数据 (例如 PikPak)、无法解析或读取出错时无法核对, 沿用记录.
+     * 引擎不可用时不核对: 退回未完成的记录需要引擎才能恢复.
+     */
+    private suspend fun verifyCompletedFile(
+        torrent: TorrentCacheInfoEntity,
+        record: TorrentCacheEpisodeEntity,
+        file: SystemPath,
+    ): Boolean {
+        if (record.completionVerified || !torrentEngine.isSupported) return true
+        val saveDirectory = Path(baseSaveDirProvider.saveDir, torrent.relativeDir).inSystem
+        val resumeFile = saveDirectory.resolve(AnitorrentTorrentDownloader.FAST_RESUME_FILENAME)
+        val result = withContext(Dispatchers.IO_) {
+            val resumeData = try {
+                resumeFile.takeIf { it.exists() }?.readBytes()
+            } catch (e: Exception) {
+                logger.warn(e) { "Failed to read resume data: $resumeFile" }
+                null
+            }
+            if (resumeData == null) {
+                CompletedTorrentFileCheck.Unverifiable("No resume data")
+            } else {
+                checkCompletedTorrentFile(resumeData, record.pathInTorrent, saveDirectory)
+            }
+        }
+        return when (result) {
+            CompletedTorrentFileCheck.Intact -> {
+                logger.info { "Completed file of ${record.mediaId}/${record.episodeId} verified: $file" }
+                dao.upsertEpisode(record.copy(completionVerified = true))
+                true
+            }
+
+            is CompletedTorrentFileCheck.Damaged -> {
+                logger.warn {
+                    "Completed file of ${record.mediaId}/${record.episodeId} is damaged (${result.reason}), " +
+                            "restoring it as unfinished: $file"
+                }
+                dao.upsertEpisode(record.copy(completed = false))
+                false
+            }
+
+            is CompletedTorrentFileCheck.Unverifiable -> {
+                logger.info { "Cannot verify completed file of ${record.mediaId}/${record.episodeId}: ${result.reason}" }
+                true
+            }
+        }
     }
 
     private fun resolveCompletedFile(torrent: TorrentCacheInfoEntity, record: TorrentCacheEpisodeEntity): SystemPath? {

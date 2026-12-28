@@ -27,6 +27,7 @@ import me.him188.ani.utils.httpdownloader.DownloadStatus
 import me.him188.ani.utils.httpdownloader.FfmpegMediaFileVerifier
 import me.him188.ani.utils.httpdownloader.KtorHttpDownloader
 import me.him188.ani.utils.httpdownloader.MediaFileVerifier
+import me.him188.ani.utils.httpdownloader.discardBrokenOutput
 import me.him188.ani.utils.httpdownloader.discardTruncatedSegments
 import me.him188.ani.utils.httpdownloader.m3u.DefaultM3u8Parser
 import me.him188.ani.utils.httpdownloader.m3u.M3u8Parser
@@ -102,11 +103,19 @@ class KtorPersistentHttpDownloader(
                         DownloadStatus.CANCELED -> status
                     },
                 )
-                val verified = restored.discardTruncatedSegments()
-                if (verified !== restored) {
+                val untruncated = restored.discardTruncatedSegments()
+                if (untruncated !== restored) {
                     logger.warn {
                         "Download ${st.downloadId} (${st.status}) has truncated segments, " +
-                                "${verified.segments.count { !it.isDownloaded }}/${verified.segments.size} segments will be downloaded again"
+                                "${untruncated.segments.count { !it.isDownloaded }}/${untruncated.segments.size} segments will be downloaded again"
+                    }
+                }
+                val verified = untruncated.discardBrokenOutput(
+                    if (untruncated.status == DownloadStatus.COMPLETED) outputFileSize(untruncated) else null,
+                )
+                if (verified !== untruncated) {
+                    logger.warn {
+                        "Output of completed download ${st.downloadId} is missing or has a wrong size, it will be downloaded again"
                     }
                 }
                 currentMap[st.downloadId] = DownloadEntry(job = null, state = verified)

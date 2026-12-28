@@ -90,6 +90,43 @@ class DiscardTruncatedSegmentsTest {
     /**
      * @param received 该分片记录的实际字节数, `null` 表示尚未下载.
      */
+    @Test
+    fun `completed output with the expected size is kept`() {
+        val state = state(DownloadStatus.COMPLETED, rangeSegment(0, SEGMENT_SIZE), rangeSegment(1, SEGMENT_SIZE))
+        assertSame(state, state.discardBrokenOutput(outputSize = 2 * SEGMENT_SIZE))
+    }
+
+    @Test
+    fun `missing output of a completed download is downloaded again`() {
+        val state = state(DownloadStatus.COMPLETED, rangeSegment(0, SEGMENT_SIZE), rangeSegment(1, SEGMENT_SIZE))
+
+        val restored = state.discardBrokenOutput(outputSize = null)
+
+        assertEquals(DownloadStatus.PAUSED, restored.status)
+        assertEquals(listOf(false, false), restored.segments.map { it.isDownloaded })
+        assertEquals(0, restored.downloadedBytes)
+    }
+
+    @Test
+    fun `completed output with a wrong size is downloaded again`() {
+        val state = state(DownloadStatus.COMPLETED, rangeSegment(0, SEGMENT_SIZE), rangeSegment(1, SEGMENT_SIZE))
+        assertEquals(DownloadStatus.PAUSED, state.discardBrokenOutput(outputSize = SEGMENT_SIZE).status)
+    }
+
+    @Test
+    fun `hls output is only checked for existence`() {
+        // FFmpeg 重新封装后长度与分片之和无关.
+        val state = state(DownloadStatus.COMPLETED, rangeSegment(0, SEGMENT_SIZE)).copy(mediaType = MediaType.M3U8)
+        assertSame(state, state.discardBrokenOutput(outputSize = 1))
+        assertEquals(DownloadStatus.PAUSED, state.discardBrokenOutput(outputSize = null).status)
+    }
+
+    @Test
+    fun `unfinished downloads are not checked`() {
+        val state = state(DownloadStatus.PAUSED, rangeSegment(0, SEGMENT_SIZE), rangeSegment(1, null))
+        assertSame(state, state.discardBrokenOutput(outputSize = null))
+    }
+
     private fun rangeSegment(index: Int, received: Long?) = SegmentInfo(
         index = index,
         url = URL,

@@ -18,6 +18,7 @@ import me.him188.ani.utils.httpdownloader.DownloadStatus
 import me.him188.ani.utils.httpdownloader.MediaType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class HttpMediaCacheEngineProgressTest {
     @Test
@@ -71,6 +72,46 @@ class HttpMediaCacheEngineProgressTest {
         ).toHttpCacheProgress()
 
         assertEquals(1f.toProgress(), progress)
+    }
+
+    @Test
+    fun `hls progress includes segments still in transfer`() {
+        val progress = testProgress(
+            mediaType = MediaType.M3U8,
+            totalSegments = 8,
+            downloadedSegments = 3,
+            downloadedBytes = 1200,
+            totalBytes = -1,
+        ).copy(receivedSegments = 4.5f).toHttpCacheProgress()
+
+        assertEquals((4.5f / 8f).toProgress(), progress)
+    }
+
+    @Test
+    fun `mp4 progress includes bytes still in transfer`() {
+        val progress = testProgress(
+            mediaType = MediaType.MP4,
+            totalSegments = 4,
+            downloadedSegments = 1,
+            downloadedBytes = 25,
+            totalBytes = 100,
+        ).copy(receivedBytes = 60).toHttpCacheProgress()
+
+        assertEquals(0.6f.toProgress(), progress)
+    }
+
+    @Test
+    fun `progress is not finished before the downloader completes`() {
+        val progress = testProgress(
+            mediaType = MediaType.MP4,
+            totalSegments = 4,
+            downloadedSegments = 4,
+            downloadedBytes = 100,
+            totalBytes = 100,
+            status = DownloadStatus.MERGING,
+        ).toHttpCacheProgress()
+
+        assertFalse(progress.isFinished)
     }
 
     @Test

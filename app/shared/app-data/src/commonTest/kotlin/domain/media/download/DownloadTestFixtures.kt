@@ -28,6 +28,7 @@ import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.MediaCacheMetadata
 import me.him188.ani.datasources.api.source.MediaSource
 import me.him188.ani.datasources.api.topic.EpisodeRange
+import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.datasources.api.topic.ResourceLocation
 
 /**
@@ -38,6 +39,8 @@ internal class DownloadTestCache(
     metadata: MediaCacheMetadata,
 ) : TestMediaCache(media, metadata) {
     override val canPlay = MutableStateFlow(true)
+
+    override val liveDownloadSpeed = MutableStateFlow<FileSize?>(null)
 
     var pauseCalls = 0
         private set

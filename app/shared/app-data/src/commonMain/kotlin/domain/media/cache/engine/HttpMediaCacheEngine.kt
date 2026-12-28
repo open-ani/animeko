@@ -74,12 +74,8 @@ class HttpMediaCacheEngine(
     override val engineKey: MediaCacheEngineKey = MediaCacheEngineKey.WebM3u
 
     override val stats: Flow<MediaStats> = run {
-        val downloadSpeedFlow =
-            downloader.downloadStatesFlow
-                .map { list ->
-                    list.sumOf { it.downloadedBytes }
-                }
-                .averageRate()
+        // 计入正在下载的分片已收到的字节, 速度随传输连续变化, 不随整个分片完成才跳变.
+        val downloadSpeedFlow = downloader.receivedBytesFlow.averageRate()
 
         combine(downloader.downloadStatesFlow, downloadSpeedFlow) { list, speed ->
             MediaStats(
@@ -239,12 +235,14 @@ class HttpMediaCacheEngine(
                 it.status == DownloadStatus.COMPLETED
             }
 
+        /**
+         * [MediaCache.FileStats.downloadedBytes] 包括正在下载的分片已收到的字节, 供进度与速度连续变化.
+         * 完成状态以 [DownloadStatus.COMPLETED] 为准.
+         */
         override val fileStats: Flow<MediaCache.FileStats> = downloader.getProgressFlow(downloadId).map {
-            val totalSize = it.totalBytes
-            val downloadedBytes = it.downloadedBytes
             MediaCache.FileStats(
-                totalSize = totalSize.bytes,
-                downloadedBytes = downloadedBytes.bytes,
+                totalSize = it.totalBytes.bytes,
+                downloadedBytes = it.receivedBytes.bytes,
                 downloadProgress = it.toHttpCacheProgress(),
             )
         }
@@ -408,31 +406,31 @@ internal fun DownloadStatus.toMediaCacheState(): MediaCacheState {
     }
 }
 
+/**
+ * 进度包括正在下载的分片已收到的部分. 只有 [DownloadStatus.COMPLETED] 取 `1`: 分片全部收到后还要合并.
+ */
 internal fun DownloadProgress.toHttpCacheProgress(): Progress {
     if (status == DownloadStatus.COMPLETED) {
         return 1f.toProgress()
     }
 
-    return when (mediaType) {
+    val fraction = when (mediaType) {
         MediaType.M3U8 -> {
-            if (totalSegments <= 0) {
-                Progress.Unspecified
-            } else {
-                (downloadedSegments.toFloat() / totalSegments.toFloat()).toProgress()
-            }
+            if (totalSegments <= 0) return Progress.Unspecified
+            receivedSegments / totalSegments.toFloat()
         }
 
         MediaType.MP4,
         MediaType.MKV,
             -> {
-            if (totalBytes <= 0L) {
-                Progress.Unspecified
-            } else {
-                (downloadedBytes.toFloat() / totalBytes.toFloat()).toProgress()
-            }
+            if (totalBytes <= 0L) return Progress.Unspecified
+            receivedBytes.toFloat() / totalBytes.toFloat()
         }
     }
+    return fraction.coerceIn(0f, MAX_UNFINISHED_HTTP_PROGRESS).toProgress()
 }
+
+private const val MAX_UNFINISHED_HTTP_PROGRESS = 0.999999f
 
 private fun DownloadState.toFileType(): ResourceLocation.LocalFile.FileType? {
     return when {
