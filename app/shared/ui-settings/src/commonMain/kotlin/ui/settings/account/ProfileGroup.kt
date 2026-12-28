@@ -26,7 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -77,7 +77,9 @@ import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.foundation.avatar.AvatarImage
 import me.him188.ani.app.ui.foundation.cropImageToSquare
 import me.him188.ani.app.ui.foundation.decodeImageBitmap
+import me.him188.ani.app.ui.foundation.icons.AniIcons
 import me.him188.ani.app.ui.foundation.icons.BangumiNext
+import me.him188.ani.app.ui.foundation.icons.BilibiliLogo
 import me.him188.ani.app.ui.foundation.icons.OAuthPlatformIcon
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.isHeightAtLeastExpanded
@@ -375,16 +377,6 @@ internal fun SettingsScope.ProfileGroupImpl(
                     )
                 }
 
-                if (onBilibiliImportClick != null && currentState.isSessionValid == true) {
-                    TextItem(
-                        title = { Text(stringResource(Lang.bilibili_import_title)) },
-                        description = { Text(stringResource(Lang.bilibili_import_settings_description)) },
-                        icon = { Icon(Icons.Rounded.Download, null) },
-                        onClick = onBilibiliImportClick,
-                        modifier = Modifier.testTag("bilibiliImport"),
-                    )
-                }
-
                 Group(title = { Text(thirdPartyAccountsText) }) {
                     TextItem(
                         title = { Text("Bangumi") },
@@ -448,11 +440,23 @@ internal fun SettingsScope.ProfileGroupImpl(
 
                 if (currentState.isSessionValid == true) {
                     Group(title = { Text(stringResource(Lang.settings_account_profile_account_management)) }) {
+                        if (onBilibiliImportClick != null) {
+                            TextItem(
+                                title = { Text(stringResource(Lang.bilibili_import_title)) },
+                                description = { Text(stringResource(Lang.bilibili_import_settings_description)) },
+                                icon = {
+                                    Image(AniIcons.BilibiliLogo, contentDescription = null, Modifier.size(24.dp))
+                                },
+                                onClick = onBilibiliImportClick,
+                                modifier = Modifier.testTag("bilibiliImport"),
+                            )
+                        }
                         RowButtonItem(
                             onClick = { showDeleteAccountDialog = true },
                             description = {
                                 Text(stringResource(Lang.settings_account_profile_delete_account_description))
                             },
+                            icon = { Icon(Icons.Rounded.Delete, null) },
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.testTag("deleteAccount"),
                         ) {

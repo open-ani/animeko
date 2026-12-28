@@ -131,4 +131,23 @@ class BilibiliImportPlanTest {
         assertEquals(listOf(1, 2), plan(BilibiliFollowStatus.DOING, NOT_COLLECTED, "看到第3话", episodes).episodeIds)
         assertEquals(listOf(1, 2, 3), plan(BilibiliFollowStatus.DOING, NOT_COLLECTED, "看到第9话", episodes).episodeIds)
     }
+
+    @Test
+    fun `finished progress also marks the current episode`() {
+        assertEquals(listOf(1, 2, 3), plan(BilibiliFollowStatus.DOING, NOT_COLLECTED, "已看完第3话").episodeIds)
+        assertEquals(listOf(1, 2), plan(BilibiliFollowStatus.DOING, NOT_COLLECTED, "看到第3话 23:40").episodeIds)
+        // 第二季按系列编号
+        val episodes = episodes(13, 14, 15, ep = { it - 12 })
+        assertEquals(listOf(13, 14), plan(BilibiliFollowStatus.DOING, NOT_COLLECTED, "已看完第14话", episodes).episodeIds)
+    }
+
+    @Test
+    fun `numbers past the subject compare by series numbering`() {
+        // 哔哩哔哩把第二季两部分放在一页, 编号 25..48; 条目是前半部分, sort 为 25..27
+        val firstHalf = episodes(25, 26, 27, ep = { it - 24 })
+        assertEquals(listOf(25, 26, 27), plan(BilibiliFollowStatus.DOING, NOT_COLLECTED, "看到第48话", firstHalf).episodeIds)
+        // 条目是后半部分, sort 为 39..41, 哔哩哔哩的编号从第二季开头算: 对不上, 不标
+        val secondHalf = episodes(39, 40, 41, ep = { it - 38 })
+        assertEquals(BilibiliImportChange(DOING, emptyList()), plan(BilibiliFollowStatus.DOING, NOT_COLLECTED, "看到第18话", secondHalf))
+    }
 }
