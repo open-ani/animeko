@@ -228,6 +228,13 @@ data class VideoScaffoldConfig @SerializationOnly constructor(
      * @since 6.6
      */
     val castAlwaysRelay: Boolean = false,
+    /**
+     * 投屏时把弹幕画进画面. 设备只会播放一个视频地址, 弹幕要显示在电视上只能成为画面的一部分:
+     * 本机把视频连同弹幕实时重新编码后提供给设备. 比不带弹幕的投屏耗电, 期间本应用必须保持运行.
+     *
+     * @since 6.6
+     */
+    val castDanmaku: Boolean = false,
     // WARNING: if you add new property here, review Companion properties.
     @Suppress("PropertyName") @Transient val _placeholder: Int = 0,
 ) {

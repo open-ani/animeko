@@ -62,6 +62,7 @@ import me.him188.ani.app.data.repository.torrent.peer.PeerFilterSubscriptionRepo
 import me.him188.ani.app.data.repository.user.AccessTokenSession
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.data.repository.user.UserRepository
+import me.him188.ani.app.domain.cast.CastDanmakuSupport
 import me.him188.ani.app.domain.cast.CastDeviceDiscovery
 import me.him188.ani.app.domain.cast.CastPlayerFactory
 import me.him188.ani.app.domain.cast.DlnaCastService
@@ -279,6 +280,7 @@ private fun KoinApplication.otherModules(
     single { DlnaCastService(get(), get(), coroutineScope) }
     single<CastDeviceDiscovery> { get<DlnaCastService>().discovery }
     single<CastPlayerFactory> { get<DlnaCastService>().playerFactory }
+    single<CastDanmakuSupport> { get<DlnaCastService>().danmakuSupport }
     single(createdAtStart = true) {
         WatchTogetherManager(
             scope = coroutineScope,

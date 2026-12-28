@@ -859,6 +859,10 @@
     <string name="video_player_cast_always_relay">Relay video through this device</string>
     <string name="video_player_cast_always_relay_description">Turn on if the TV cannot play the video on its own. The app must stay open while casting.</string>
     <string name="video_player_cast_limitations">Danmaku and external subtitles are not shown on the TV.</string>
+    <string name="video_player_cast_limitations_subtitles">External subtitles are not shown on the TV.</string>
+    <string name="video_player_cast_danmaku">Show danmaku on the TV</string>
+    <string name="video_player_cast_danmaku_description">This device draws the danmaku into the video in real time. Uses more power, and the app must stay open while casting.</string>
+    <string name="video_player_cast_danmaku_hint">This device is drawing the danmaku into the video. Keep the app open while casting.</string>
     <string name="video_player_cast_permission_required">Allow access to devices on your local network to find TVs.</string>
     <string name="video_player_cast_check_permission">If no device shows up, allow Animeko to access your local network in system settings.</string>
     <string name="video_player_cast_open_settings">Open settings</string>

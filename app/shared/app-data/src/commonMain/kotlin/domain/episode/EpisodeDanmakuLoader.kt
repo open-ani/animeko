@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
 import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.repository.danmaku.SearchDanmakuRequest
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
+import me.him188.ani.app.domain.cast.danmaku.castDanmakuFlow
 import me.him188.ani.app.domain.danmaku.DanmakuFetcher
 import me.him188.ani.app.domain.danmaku.DanmakuLoaderImpl
 import me.him188.ani.app.domain.danmaku.DanmakuLoadingState
@@ -46,6 +48,7 @@ import me.him188.ani.danmaku.api.provider.DanmakuFetchResult
 import me.him188.ani.danmaku.api.provider.DanmakuMatchInfo
 import me.him188.ani.danmaku.api.provider.DanmakuMatchMethod
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
+import me.him188.ani.danmaku.ui.DanmakuConfig
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.utils.platform.annotations.TestOnly
 import org.openani.mediamp.MediampPlayer
@@ -64,7 +67,7 @@ class EpisodeDanmakuLoader(
     private val selectedMedia: Flow<Media?>,
     private val bundleFlow: Flow<SubjectEpisodeInfoBundle?>,
     private val danmakuRepository: DanmakuRepository,
-    getDanmakuRegexFilterListFlowUseCase: GetDanmakuRegexFilterListFlowUseCase,
+    private val getDanmakuRegexFilterListFlowUseCase: GetDanmakuRegexFilterListFlowUseCase,
     backgroundScope: CoroutineScope,
     sharingStarted: SharingStarted = SharingStarted.WhileSubscribed(),
     danmakuTextConversion: Flow<DanmakuTextConversionSettings> =
@@ -264,6 +267,16 @@ class EpisodeDanmakuLoader(
     }
 
     val allDanmakuFlow: Flow<List<DanmakuInfo>> = displayFlow.map { it.timeline.items }
+
+    /**
+     * 投屏时画进画面的弹幕, 样式取自 [config]. 见 [castDanmakuFlow].
+     */
+    fun castDanmakuFlow(config: Flow<DanmakuConfig>): Flow<CastDanmaku?> = castDanmakuFlow(
+        allDanmakuFlow,
+        getDanmakuRegexFilterListFlowUseCase(),
+        config,
+        danmakuLoadingStateFlow,
+    )
 }
 
 /** 同一批结果的播放时间轴、来源状态和列表信息，保留原始匹配计数。 */

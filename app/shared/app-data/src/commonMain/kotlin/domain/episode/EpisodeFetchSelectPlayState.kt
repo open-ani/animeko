@@ -43,6 +43,7 @@ import me.him188.ani.app.data.repository.media.SelectorMediaSourceEpisodeCacheRe
 import me.him188.ani.app.data.repository.player.EpisodePlayHistoryRepository
 import me.him188.ani.app.domain.cast.CastDevice
 import me.him188.ani.app.domain.cast.CastPlayerFactory
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
 import me.him188.ani.app.domain.foundation.LoadError
 import me.him188.ani.app.domain.media.fetch.MediaFetchSession
 import me.him188.ani.app.domain.media.fetch.MediaSourceManager
@@ -74,6 +75,7 @@ import me.him188.ani.utils.logging.warn
 import org.koin.core.Koin
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.MediampPlayer
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -142,6 +144,10 @@ class EpisodeFetchSelectPlayState(
     /** 已应用到 [routedPlayer] 的 [CastRoute.generation]. 只在加载资源的协程里读写. */
     private var appliedCastRouteGeneration = 0
 
+    /** 投屏时画进画面的弹幕, 见 [setCastDanmaku]. 加载资源时读取. */
+    @Volatile
+    private var castDanmaku: Flow<CastDanmaku?>? = null
+
     private val _castDeviceFlow = MutableStateFlow<CastDevice?>(null)
 
     /**
@@ -165,7 +171,20 @@ class EpisodeFetchSelectPlayState(
         if (!isCastSupported) return
         if (device == null && castRouteFlow.value.device == null) return
         _castDeviceFlow.value = device
-        castRouteFlow.update { CastRoute(it.generation + 1, device) }
+        castRouteFlow.update { it.copy(generation = it.generation + 1, device = device) }
+    }
+
+    /**
+     * 设置投屏时画进画面的弹幕, 传 `null` 表示不带弹幕. 流里的 `null` 表示弹幕还在加载.
+     *
+     * 带不带弹幕决定了设备拿到的是哪一个地址 (转码的结果, 或者原来的媒体), 所以正在投屏时改变它会重新加载当前资源,
+     * 从原位置继续播放. 流里的弹幕更新则不需要重新加载: 转码会用上新的弹幕.
+     */
+    fun setCastDanmaku(danmaku: Flow<CastDanmaku?>?) {
+        if (castDanmaku === danmaku) return
+        castDanmaku = danmaku
+        // 在本机播放时与弹幕无关, 不重新加载; 下次投屏时自然用上
+        castRouteFlow.update { if (it.device == null) it else it.copy(generation = it.generation + 1) }
     }
 
     /**
@@ -461,6 +480,7 @@ class EpisodeFetchSelectPlayState(
                                     episodeInfo.sort.toString(),
                                     episodeInfo.displayName,
                                 ).filter { it.isNotBlank() }.joinToString(" "),
+                                castDanmaku = castDanmaku,
                                 listener = PlayFlowMediaLoadListener(playFlow, episodeSession.playFlowEpisode, media) {
                                     // 切集时第 1 步就取消 session scope, 此时 episodeSessionFlow 里还是旧 session; 用户换源只取消内层的收集, scope 仍然活着
                                     when {

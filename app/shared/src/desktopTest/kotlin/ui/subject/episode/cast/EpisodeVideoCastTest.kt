@@ -79,6 +79,7 @@ class EpisodeVideoCastTest {
     ) : CastMediampPlayer, MediampPlayer by backend {
         override var mediaOptions: CastMediaOptions = CastMediaOptions()
         override val isRelaying = MutableStateFlow(false)
+        override val hasDanmaku = MutableStateFlow(false)
         override val volume = MutableStateFlow<Int?>(null)
         val volumeRequests = ArrayList<Int>()
         override fun setVolume(volume: Int) {
@@ -101,6 +102,8 @@ class EpisodeVideoCastTest {
     private val discoveredDevices = MutableStateFlow<List<CastDevice>>(emptyList())
     private val castPlayer = MutableStateFlow<CastMediampPlayer?>(null)
     private val alwaysRelay = MutableStateFlow(false)
+    private val danmaku = MutableStateFlow(false)
+    private val danmakuSupported = MutableStateFlow(true)
 
     /** 每次投屏或退出投屏的请求. */
     private val castRequests = ArrayList<CastDevice?>()
@@ -133,11 +136,14 @@ class EpisodeVideoCastTest {
         discoveredDevices = discoveredDevices,
         castPlayer = castPlayer,
         alwaysRelay = alwaysRelay,
+        danmaku = danmaku,
+        danmakuSupported = danmakuSupported,
         onCast = {
             castRequests += it
             castingDevice.value = it
         },
         onSetAlwaysRelay = { alwaysRelay.value = it },
+        onSetDanmaku = { danmaku.value = it },
         permissionManager = permissionManager,
     )
 
@@ -330,6 +336,24 @@ class EpisodeVideoCastTest {
     }
 
     @Test
+    fun `status tells when this device is drawing the danmaku into the video`() = runAniComposeUiTest {
+        setContent { Player() }
+        val player = runOnIdle { startCasting() }
+        waitUntil { castStatus.exists() }
+        val hint = "This device is drawing the danmaku into the video"
+        assertTrue(onNodeWithText(hint, substring = true).doesNotExist())
+
+        runOnIdle {
+            player.isRelaying.value = true
+            player.hasDanmaku.value = true
+        }
+
+        waitUntil { onNodeWithText(hint, substring = true).exists() }
+        // 转码也是由本机提供视频, 但只显示更具体的那一条提示
+        assertTrue(onNodeWithText("This device is relaying the video", substring = true).doesNotExist())
+    }
+
+    @Test
     fun `status can stop casting`() = runAniComposeUiTest {
         setContent { Player() }
         runOnIdle { startCasting() }
@@ -419,6 +443,34 @@ class EpisodeVideoCastTest {
 
         onNodeWithTag(TAG_CAST_ALWAYS_RELAY, useUnmergedTree = true).performClick()
         waitUntil { !alwaysRelay.value }
+    }
+
+    @Test
+    fun `danmaku switch updates the setting`() = runAniComposeUiTest {
+        setContent { Player() }
+        castButton.performClick()
+        waitUntil { castSheet.exists() }
+        waitUntil { onNodeWithTag(TAG_CAST_DANMAKU, useUnmergedTree = true).exists() }
+        // 电视上可以有弹幕, 只说明没有外挂字幕
+        assertTrue(onNodeWithText("External subtitles are not shown on the TV.").exists())
+
+        onNodeWithTag(TAG_CAST_DANMAKU, useUnmergedTree = true).performClick()
+        waitUntil { danmaku.value }
+
+        onNodeWithTag(TAG_CAST_DANMAKU, useUnmergedTree = true).performClick()
+        waitUntil { !danmaku.value }
+    }
+
+    @Test
+    fun `danmaku switch is not offered when this device cannot draw them`() = runAniComposeUiTest {
+        danmakuSupported.value = false
+        setContent { Player() }
+        castButton.performClick()
+        waitUntil { castSheet.exists() }
+        waitUntil { onNodeWithTag(TAG_CAST_ALWAYS_RELAY, useUnmergedTree = true).exists() }
+
+        assertTrue(onNodeWithTag(TAG_CAST_DANMAKU, useUnmergedTree = true).doesNotExist())
+        assertTrue(onNodeWithText("Danmaku and external subtitles are not shown on the TV.").exists())
     }
 
     @Test
