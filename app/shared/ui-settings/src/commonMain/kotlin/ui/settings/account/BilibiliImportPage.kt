@@ -53,15 +53,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import me.him188.ani.app.data.repository.RepositoryUnknownException
 import me.him188.ani.app.domain.bilibili.BilibiliClient
-import me.him188.ani.app.domain.bilibili.createBilibiliHttpClient
-import me.him188.ani.app.domain.bilibili.key
 import me.him188.ani.app.domain.bilibili.BilibiliFollowStatus
 import me.him188.ani.app.domain.bilibili.BilibiliImportEntry
 import me.him188.ani.app.domain.bilibili.BilibiliImporter
 import me.him188.ani.app.domain.bilibili.BilibiliLoginPollResult
 import me.him188.ani.app.domain.bilibili.BilibiliLoginQrCode
 import me.him188.ani.app.domain.bilibili.BilibiliSession
+import me.him188.ani.app.domain.bilibili.createBilibiliHttpClient
+import me.him188.ani.app.domain.bilibili.key
+import me.him188.ani.app.domain.foundation.LoadError
 import me.him188.ani.app.ui.foundation.AbstractViewModel
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.bilibili_import_bilibili_state
@@ -99,6 +101,7 @@ import me.him188.ani.app.ui.lang.subject_collection_dropped
 import me.him188.ani.app.ui.lang.subject_collection_on_hold
 import me.him188.ani.app.ui.lang.subject_collection_uncollected
 import me.him188.ani.app.ui.lang.subject_collection_wish
+import me.him188.ani.app.ui.search.renderLoadErrorMessage
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.currentPlatform
@@ -140,7 +143,7 @@ sealed interface BilibiliImportUiState {
 
     data class Finished(val imported: Int, val failed: Int) : BilibiliImportUiState
 
-    data class Error(val message: String) : BilibiliImportUiState
+    data class Error(val error: LoadError) : BilibiliImportUiState
 }
 
 class BilibiliImportViewModel : AbstractViewModel(), KoinComponent {
@@ -178,7 +181,7 @@ class BilibiliImportViewModel : AbstractViewModel(), KoinComponent {
                 throw e
             } catch (e: Exception) {
                 logger.warn(e) { "Bilibili import failed" }
-                scope.update(BilibiliImportUiState.Error(e.message ?: e.toString()))
+                scope.update(BilibiliImportUiState.Error(e.toImportError()))
             }
         }
     }
@@ -346,7 +349,10 @@ fun BilibiliImportPageImpl(
 
             is BilibiliImportUiState.Error -> item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(Lang.bilibili_import_error, state.message), color = MaterialTheme.colorScheme.error)
+                    Text(
+                        stringResource(Lang.bilibili_import_error, renderLoadErrorMessage(state.error)),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                     OutlinedButton(onReset) { Text(stringResource(Lang.bilibili_import_retry)) }
                 }
             }
@@ -480,7 +486,11 @@ private fun LazyListScope.section(
         val subjectName = (entry as? BilibiliImportEntry.Matched)?.subject?.subjectInfo?.displayName
         val bilibiliState = listOfNotNull(entry.follow.status.displayText(), entry.follow.progress.takeIf { it.isNotBlank() })
             .joinToString(" · ")
+        // 用 headlineContent 的重载: 尾随 lambda 的重载会让桌面版 ProGuard 保留并优化 InteractiveListItem,
+        // 生成的 ListItemKt 无法通过 JVM 校验, 加载任何 ListItem 都会抛出 VerifyError
+        @Suppress("DEPRECATION")
         ListItem(
+            headlineContent = { Text(entry.follow.title) },
             supportingContent = {
                 Column {
                     if (subjectName != null && subjectName != entry.follow.title) Text(subjectName)
@@ -488,9 +498,7 @@ private fun LazyListScope.section(
                     describeChange(entry)?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 }
             },
-        ) {
-            Text(entry.follow.title)
-        }
+        )
     }
 }
 
@@ -534,5 +542,16 @@ private const val QR_QUIET_ZONE_MODULES = 4
 /**
  * [content] 的二维码, 按行排列, `true` 为黑色.
  */
+/**
+ * 未分类的仓库异常没有自己的消息, 改用它的原因, 使界面能显示出具体的错误 (例如服务器返回的状态码).
+ */
+private fun Throwable.toImportError(): LoadError {
+    val cause = cause
+    if (this is RepositoryUnknownException && message == null && cause != null) {
+        return LoadError.UnknownError(cause)
+    }
+    return LoadError.fromException(this)
+}
+
 internal fun encodeQrModules(content: String): List<BooleanArray> =
     QRCodeProcessor(content).encode().map { row -> BooleanArray(row.size) { row[it].dark } }
