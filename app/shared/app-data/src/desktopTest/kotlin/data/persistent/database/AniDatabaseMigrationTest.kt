@@ -366,6 +366,26 @@ class AniDatabaseMigrationTest {
     }
 
     @Test
+    fun `v32 to v33 marks existing torrent episode records as unverified`() {
+        val helper = createHelper()
+        helper.createDatabase(32).use { connection ->
+            connection.execSQL(
+                "INSERT INTO `torrent_cache_episode` (`mediaId`, `episodeId`, `completed`, `pathInTorrent`, " +
+                        "`downloadSize`, `uploadSize`) VALUES ('dmhy.1', '1', 1, 'a.mkv', 100, 20)",
+            )
+        }
+        helper.runMigrationsAndValidate(33, emptyList()).use { connection ->
+            connection.prepare(
+                "SELECT `completed`, `completionVerified` FROM `torrent_cache_episode` WHERE `mediaId` = 'dmhy.1'",
+            ).use { statement ->
+                assertTrue(statement.step())
+                assertEquals(1L, statement.getLong(0))
+                assertEquals(0L, statement.getLong(1))
+            }
+        }
+    }
+
+    @Test
     fun `MIG-04 缺失手动19-20迁移时从v16迁移到v21失败`() {
         val helper = createHelper()
         helper.createDatabase(16).use {}

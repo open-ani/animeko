@@ -95,7 +95,7 @@ import me.him188.ani.utils.httpdownloader.DownloadState
         PlaybackHistoryPendingOpEntity::class,
         EpisodeCollectionPendingOpEntity::class,
     ],
-    version = 32,
+    version = 33,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = Migrations.Migration_1_2::class),
         AutoMigration(from = 2, to = 3, spec = Migrations.Migration_2_3::class),
@@ -127,6 +127,7 @@ import me.him188.ani.utils.httpdownloader.DownloadState
         AutoMigration(from = 29, to = 30),
         AutoMigration(from = 30, to = 31),
         AutoMigration(from = 31, to = 32, spec = Migrations.Migration_31_32::class),
+        AutoMigration(from = 32, to = 33),
     ],
     exportSchema = true,
 )

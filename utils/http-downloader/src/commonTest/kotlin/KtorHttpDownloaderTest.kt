@@ -58,6 +58,7 @@ import me.him188.ani.utils.ktor.asScopedHttpClient
 import org.openani.mediamp.ffmpeg.FFmpegResult
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -1186,6 +1187,117 @@ class KtorHttpDownloaderTest {
             "The whole response body was buffered in memory before anything was written to disk. " +
                     "A single allocation of the full file size OOMs on large videos.",
         )
+    }
+
+    @Test
+    fun `progress counts bytes of a segment still in transfer`() = testScope.runTest {
+        val totalSize = 1000
+        val body = ByteChannel()
+        val client = HttpClient(MockEngine) {
+            engine {
+                dispatcher = testDispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] != null) {
+                        // 不支持范围请求, 整个文件作为一个分片.
+                        respond(
+                            ByteArray(totalSize), HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentLength, totalSize.toString()),
+                        )
+                    } else {
+                        respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, totalSize.toString()))
+                    }
+                }
+            }
+        }
+        val live = KtorHttpDownloader(
+            client = client.asScopedHttpClient(),
+            fileSystem = fileSystem,
+            baseSaveDir = Path(tempDir),
+            parentScope = backgroundScope,
+            ioDispatcher = testDispatcher,
+            receivedBytesReportInterval = Duration.ZERO,
+        )
+        try {
+            val downloadId = DownloadId("live-progress")
+            live.downloadWithId(downloadId, "https://example.com/live-progress.mp4")
+            body.writeByteArray(ByteArray(400))
+            body.flush()
+            testScheduler.runCurrent()
+
+            val inTransfer = live.getProgressFlow(downloadId).first()
+            assertEquals(DownloadStatus.DOWNLOADING, inTransfer.status)
+            assertEquals(0L, inTransfer.downloadedBytes)
+            assertEquals(400L, inTransfer.receivedBytes)
+            assertEquals(0.4f, inTransfer.receivedSegments)
+            assertEquals(400L, live.receivedBytesFlow.first())
+
+            body.writeByteArray(ByteArray(totalSize - 400))
+            body.flushAndClose()
+            live.joinDownload(downloadId)
+
+            val done = live.getProgressFlow(downloadId).first()
+            assertEquals(DownloadStatus.COMPLETED, done.status)
+            assertEquals(totalSize.toLong(), done.downloadedBytes)
+            assertEquals(totalSize.toLong(), done.receivedBytes)
+            assertEquals(1f, done.receivedSegments)
+        } finally {
+            live.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `bytes of a failed attempt are not counted after the failure`() = testScope.runTest {
+        val totalSize = 1000
+        val firstBody = ByteChannel()
+        val secondBody = ByteChannel()
+        var bodyRequests = 0
+        val client = HttpClient(MockEngine) {
+            engine {
+                dispatcher = testDispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] != null) {
+                        respond(
+                            ByteArray(totalSize), HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentLength, totalSize.toString()),
+                        )
+                    } else {
+                        val channel = if (bodyRequests++ == 0) firstBody else secondBody
+                        respond(channel, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, totalSize.toString()))
+                    }
+                }
+            }
+        }
+        val live = KtorHttpDownloader(
+            client = client.asScopedHttpClient(),
+            fileSystem = fileSystem,
+            baseSaveDir = Path(tempDir),
+            parentScope = backgroundScope,
+            ioDispatcher = testDispatcher,
+            receivedBytesReportInterval = Duration.ZERO,
+        )
+        try {
+            val downloadId = DownloadId("live-progress-retry")
+            live.downloadWithId(downloadId, "https://example.com/live-progress-retry.mp4")
+            firstBody.writeByteArray(ByteArray(600))
+            firstBody.flush()
+            testScheduler.runCurrent()
+            assertEquals(600L, live.getProgressFlow(downloadId).first().receivedBytes)
+
+            // 响应体提前结束, 分片按截断处理并重试.
+            firstBody.flushAndClose()
+            testScheduler.runCurrent()
+            assertEquals(0L, live.getProgressFlow(downloadId).first().receivedBytes)
+
+            testScheduler.advanceUntilIdle()
+            secondBody.writeByteArray(ByteArray(totalSize))
+            secondBody.flushAndClose()
+            live.joinDownload(downloadId)
+            assertEquals(totalSize.toLong(), live.getProgressFlow(downloadId).first().receivedBytes)
+        } finally {
+            live.closeSuspend()
+            client.close()
+        }
     }
 
     @Test
