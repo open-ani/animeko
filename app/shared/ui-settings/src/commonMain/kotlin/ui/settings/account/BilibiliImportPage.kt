@@ -486,7 +486,11 @@ private fun LazyListScope.section(
         val subjectName = (entry as? BilibiliImportEntry.Matched)?.subject?.subjectInfo?.displayName
         val bilibiliState = listOfNotNull(entry.follow.status.displayText(), entry.follow.progress.takeIf { it.isNotBlank() })
             .joinToString(" · ")
+        // 用 headlineContent 的重载: 尾随 lambda 的重载会让桌面版 ProGuard 保留并优化 InteractiveListItem,
+        // 生成的 ListItemKt 无法通过 JVM 校验, 加载任何 ListItem 都会抛出 VerifyError
+        @Suppress("DEPRECATION")
         ListItem(
+            headlineContent = { Text(entry.follow.title) },
             supportingContent = {
                 Column {
                     if (subjectName != null && subjectName != entry.follow.title) Text(subjectName)
@@ -494,9 +498,7 @@ private fun LazyListScope.section(
                     describeChange(entry)?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 }
             },
-        ) {
-            Text(entry.follow.title)
-        }
+        )
     }
 }
 
