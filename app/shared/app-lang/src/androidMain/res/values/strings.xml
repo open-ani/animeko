@@ -1968,7 +1968,7 @@
     <string name="bilibili_import_title">Import from Bilibili</string>
     <string name="bilibili_import_settings_description">Import your followed anime and watch progress from Bilibili</string>
     <string name="bilibili_import_intro">Log in to Bilibili by scanning a QR code. Ani reads your followed anime, matches them to Bangumi subjects, and shows the changes before importing anything. Collections are only added or moved forward, never moved back. The Bilibili login is used for this import only and is not saved.</string>
-    <string name="bilibili_import_limitations">Only anime listed in bangumi-data can be matched. Progress \"watched up to episode N\" marks the episodes before N as watched.</string>
+    <string name="bilibili_import_limitations">Only anime listed in bangumi-data can be matched. Progress “watched up to episode N” marks the episodes before N as watched.</string>
     <string name="bilibili_import_start">Scan to log in</string>
     <string name="bilibili_import_qr_content_description">Bilibili login QR code</string>
     <string name="bilibili_import_qr_waiting">Scan with the Bilibili app</string>
