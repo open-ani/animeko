@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ import me.him188.ani.app.data.models.preference.HlsAdFilteringMode
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.domain.cast.CastMediaOptions
 import me.him188.ani.app.domain.cast.CastMediampPlayer
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
 import me.him188.ani.app.domain.cast.isCastDeviceUnreachable
 import me.him188.ani.app.domain.media.hls.HlsPlaybackOptions
 import me.him188.ani.app.domain.media.hls.HlsPlaybackPreparer
@@ -144,6 +146,7 @@ class PlayerSession(
      * @param reuseResolved [media] 与上一次加载的是同一个时, 重新打开上次解析的结果而不再解析.
      * 切换播放路由 (开始或结束投屏) 时使用: 网页资源的解析要重新加载页面, 耗时且可能失败, 而新路由要播放的就是同一个地址.
      * @param displayTitle 投屏时显示在设备上的标题.
+     * @param castDanmaku 投屏时画进画面的弹幕, 见 [CastMediaOptions.danmaku].
      */
     suspend fun loadMedia(
         media: Media?,
@@ -152,6 +155,7 @@ class PlayerSession(
         listener: MediaLoadListener = MediaLoadListener.Noop,
         reuseResolved: Boolean = false,
         displayTitle: String? = null,
+        castDanmaku: Flow<CastDanmaku?>? = null,
     ) = coroutineScope {
         val backgroundScope = this
         _videoLoadingStateFlow.value = VideoLoadingState.Initial // 避免一直显示已取消 (.Cancelled)
@@ -193,7 +197,7 @@ class PlayerSession(
 
             val castPlayer = (player as? RoutedMediampPlayer)?.remote?.value as? CastMediampPlayer
             val preparedData = if (castPlayer != null) {
-                castPlayer.mediaOptions = castMediaOptions(media, displayTitle)
+                castPlayer.mediaOptions = castMediaOptions(media, displayTitle, castDanmaku)
                 data
             } else {
                 prepareHlsPlaybackIfEnabled(
@@ -312,12 +316,17 @@ class PlayerSession(
         }
     }
 
-    private suspend fun castMediaOptions(media: Media, displayTitle: String?): CastMediaOptions {
+    private suspend fun castMediaOptions(
+        media: Media,
+        displayTitle: String?,
+        danmaku: Flow<CastDanmaku?>?,
+    ): CastMediaOptions {
         val config = getVideoScaffoldConfigUseCase.invoke().first()
         return CastMediaOptions(
             title = displayTitle,
             filterHlsAds = shouldFilterHlsAds(config, media),
             alwaysRelay = config.castAlwaysRelay,
+            danmaku = danmaku,
         )
     }
 

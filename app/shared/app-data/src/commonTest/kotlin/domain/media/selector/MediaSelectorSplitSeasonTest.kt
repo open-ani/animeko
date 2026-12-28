@@ -23,6 +23,7 @@ import me.him188.ani.app.domain.media.selector.testFramework.runSimpleMediaSelec
 import me.him188.ani.app.domain.mediasource.MediaListFilters
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.source.MediaSourceKind
+import me.him188.ani.datasources.api.source.SubjectSourceNames
 import me.him188.ani.datasources.api.topic.EpisodeRange
 import me.him188.ani.datasources.api.topic.SubtitleLanguage
 import me.him188.ani.test.TestContainer
@@ -78,6 +79,21 @@ class MediaSelectorSplitSeasonTest {
         val firstSeason = addPage("Re：从零开始的异世界生活", 1..25)
 
         assertPage(firstSeason, default = "excluded FromSeriesSeason")
+    }
+
+    @Test
+    fun `ReZero S2 part 2 on pages named by server provided source names`() = runSimpleMediaSelectorTestSuite {
+        initSplitSeason(ReZero, 316247, sort = 39, ep = 1)
+        // 站点用第一季的名字称呼这些页面. 没有下发数据时它们按其他季度排除 (见上一个测试)
+        setSourceNames("Re：从零开始的异世界生活")
+        val restarting = addPage("Re：从零开始的异世界生活", 1..12)
+        val continuing = addPage("Re：从零开始的异世界生活", 14..25, source = "web2")
+        val merged = addPage("Re：从零开始的异世界生活", 1..25, source = "web3")
+
+        // 页面是谁的由下发数据决定, 怎么编号仍按拆分季的规则判断
+        assertPage(restarting, 1 to "included EXACT EP")
+        assertPage(continuing, 14 to "included EXACT SEASON")
+        assertPage(merged, 14 to "included EXACT SEASON")
     }
 
     @OptIn(UnsafeOriginalMediaAccess::class)
@@ -357,6 +373,15 @@ class MediaSelectorSplitSeasonTest {
             .toMap()
         val expected = page.numbers.associateWith { number -> outcomes.toMap()[number] ?: default }
         assertEquals(expected, actual, "${page.source} ${page.title} ${page.channel}")
+    }
+
+    private fun SimpleMediaSelectorTestSuite.setSourceNames(vararg names: String) {
+        val context = preferenceApi.mediaSelectorContext.value
+        preferenceApi.mediaSelectorContext.value = context.copy(
+            subjectInfo = context.subjectInfo!!.copy(
+                sourceNames = SubjectSourceNames(names = names.map { SubjectSourceNames.SourceName(it) }),
+            ),
+        )
     }
 
     private fun MaybeExcludedMedia.describe(): String = when (this) {

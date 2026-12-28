@@ -50,6 +50,9 @@ interface KeywordSearchScope {
  * (由 [search] 通过 [KeywordSearchScope.beforeOnlineSearch] 触发); 命中搜索缓存的不发请求也不等待.
  * 每个关键词搜索结束后, 向收集上下文里的 [MediaSourceFetchTelemetry] 报告它是否命中了缓存 (即没有调用 `beforeOnlineSearch`).
  *
+ * [sourceNameSearch] 先于以上所有关键词: 服务端下发的关键词是在真实站点上核实过的, 搜到了属于请求条目的页面就结束, 条目名不再搜.
+ * 没搜到才走上面的流程.
+ *
  * @param matches 一次搜索的结果里是否有名字能对上请求条目的.
  * @param search 搜索一个关键词, 返回该关键词搜到的全部资源. 先查缓存, 未命中时调用 [KeywordSearchScope.beforeOnlineSearch] 再向站点请求.
  */
@@ -59,6 +62,7 @@ fun keywordSearchChain(
     remembered: List<String>,
     requestInterval: Duration,
     matches: (List<DefaultMedia>) -> Boolean,
+    sourceNameSearch: SourceNameSearch? = null,
     search: suspend KeywordSearchScope.(keyword: String) -> List<DefaultMedia>,
 ): SizedSource<DefaultMedia> {
     val finishedState = MutableStateFlow(false)
@@ -80,17 +84,29 @@ fun keywordSearchChain(
                     currentWentOnline = true
                 }
             }
-            suspend fun searchAndEmit(name: String) {
+            suspend fun searchAndEmit(
+                name: String,
+                search: suspend KeywordSearchScope.(keyword: String) -> List<DefaultMedia>,
+            ): List<DefaultMedia> {
                 scope.currentWentOnline = false
                 val media = try {
                     scope.search(name)
                 } finally {
                     telemetry?.onSearch(name, !scope.currentWentOnline)
                 }
-                if (!matched && matches(media)) matched = true
                 total += media.size
                 emitAll(media.asFlow())
+                return media
             }
+
+            suspend fun searchAndEmit(name: String) {
+                val media = searchAndEmit(name, search)
+                if (!matched && matches(media)) matched = true
+            }
+
+            // 下发的关键词只返回属于请求条目的页面 (见 SourceNameSearch.search), 有结果就是搜到了
+            val foundBySourceNames = sourceNameSearch != null &&
+                    sourceNameSearch.keywords.any { searchAndEmit(it, sourceNameSearch.search).isNotEmpty() }
 
             val primarySet = primary.toHashSet()
             val rememberedSet = remembered.toHashSet()
@@ -101,8 +117,10 @@ fun keywordSearchChain(
                     searchAndEmit(name)
                 }
             }
-            searchInOrder(remembered)
-            if (!matched) searchInOrder((primary + fallback).filter { it !in rememberedSet })
+            if (!foundBySourceNames) {
+                searchInOrder(remembered)
+                if (!matched) searchInOrder((primary + fallback).filter { it !in rememberedSet })
+            }
             totalSizeState.value = total
             finishedState.value = true
         }
@@ -110,6 +128,17 @@ fun keywordSearchChain(
         override val totalSize: Flow<Int?> get() = totalSizeState
     }
 }
+
+/**
+ * [keywordSearchChain] 里先于条目名的一段: 用服务端下发的关键词搜索下发名字的页面.
+ *
+ * @param keywords [me.him188.ani.datasources.api.source.SubjectSourceNames.searchKeywords], 原样用于搜索.
+ * @param search 搜索一个关键词, 只返回页名是下发名字或者能对上请求条目的页面上的资源. 与 [keywordSearchChain] 的 `search` 一样先查缓存.
+ */
+class SourceNameSearch(
+    val keywords: List<String>,
+    val search: suspend KeywordSearchScope.(keyword: String) -> List<DefaultMedia>,
+)
 
 /**
  * [keywords] 中上次搜到过条目页的, 即搜索缓存里有它的未过期行的, 保持原顺序.

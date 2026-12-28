@@ -229,6 +229,13 @@ data class VideoScaffoldConfig @SerializationOnly constructor(
      */
     val castAlwaysRelay: Boolean = false,
     /**
+     * 投屏时把弹幕画进画面. 设备只会播放一个视频地址, 弹幕要显示在电视上只能成为画面的一部分:
+     * 本机把视频连同弹幕实时重新编码后提供给设备. 比不带弹幕的投屏耗电, 期间本应用必须保持运行.
+     *
+     * @since 6.6
+     */
+    val castDanmaku: Boolean = false,
+    /**
      * 触摸操作时, 双击画面左侧三分之一快退、右侧三分之一快进, 中间暂停或继续播放.
      * 为 `false` 时双击画面任意位置都是暂停或继续播放. 时长未知 (例如直播流) 时两侧也是暂停或继续播放.
      *

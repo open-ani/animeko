@@ -32,9 +32,11 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import kotlin.time.Duration
 
-internal actual val PlatformSsdpTransport: SsdpTransport get() = JvmSsdpTransport
+private val logger = logger<JvmSsdpTransport>()
 
-internal actual suspend fun localAddressFor(remoteHost: String): String? = withContext(Dispatchers.IO) {
+internal actual val PlatformSsdpTransport: SsdpTransport = JvmSsdpTransport()
+
+internal actual suspend fun routedLocalAddress(remoteHost: String): String? = withContext(Dispatchers.IO) {
     try {
         // UDP 的 connect 不发包, 只让系统按路由表选出本地地址
         DatagramSocket().use { socket ->
@@ -46,22 +48,65 @@ internal actual suspend fun localAddressFor(remoteHost: String): String? = withC
     }
 }
 
+internal actual fun localIpv4Networks(): List<Ipv4Network> = lanAddresses().map { it.network }
+
+private class LanAddress(val networkInterface: NetworkInterface, val address: Inet4Address, val network: Ipv4Network)
+
+/**
+ * 本机在各张局域网网卡上的 IPv4 地址. 回环与点对点链路 (VPN, 蜂窝网络) 不算, 也不算不支持组播的网卡.
+ */
+private fun lanAddresses(): List<LanAddress> {
+    val interfaces = try {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+    } catch (e: SocketException) {
+        logger.warn(e) { "Failed to enumerate network interfaces" }
+        emptyList()
+    }
+    val addresses = ArrayList<LanAddress>()
+    for (networkInterface in interfaces) {
+        val usable = try {
+            networkInterface.isUp && !networkInterface.isLoopback && !networkInterface.isPointToPoint &&
+                    networkInterface.supportsMulticast()
+        } catch (_: SocketException) {
+            false
+        }
+        if (!usable) continue
+        for (interfaceAddress in networkInterface.interfaceAddresses) {
+            val address = interfaceAddress.address as? Inet4Address ?: continue
+            val network = Ipv4Network(address.hostAddress, interfaceAddress.networkPrefixLength.toInt())
+            addresses += LanAddress(networkInterface, address, network)
+        }
+    }
+    return addresses
+}
+
 /**
  * 基于 [MulticastSocket] 的实现: 每个可用的 IPv4 网卡各开一个 socket, 并把它设为该 socket 的组播出口.
  *
  * 组播报文默认从系统默认路由所在的网卡发出. 开着 VPN, 或同时有虚拟网卡时, 默认路由往往不是连着电视的那张网卡,
- * 所以逐个网卡发送.
+ * 所以逐个网卡发送. 逐个发给网段内各地址的报文也从各自网卡的 socket 发出.
+ *
+ * 每个 socket 绑定在网卡的地址上, 收到的报文据此带上 [SsdpMessage.localAddress].
+ *
+ * @param port 设备接收搜索的端口. 只有测试会改.
+ * @param multicast 是否发组播. 只有测试会关, 用来单独验证逐个地址发送这条途径.
  */
-internal object JvmSsdpTransport : SsdpTransport {
-    private val logger = logger<JvmSsdpTransport>()
-    private const val RECEIVE_TIMEOUT_MILLIS = 1000
-    private const val MAX_DATAGRAM_SIZE = 8 * 1024
+internal class JvmSsdpTransport(
+    private val port: Int = Ssdp.PORT,
+    private val multicast: Boolean = true,
+) : SsdpTransport {
 
-    override fun search(requests: List<String>, resendInterval: Duration): Flow<String> = channelFlow {
-        val sockets = openSockets()
-        if (sockets.isEmpty()) throw IOException("No network interface available for SSDP")
+    override fun search(
+        requests: List<String>,
+        resendInterval: Duration,
+        knownHosts: () -> List<String>,
+    ): Flow<SsdpMessage> = channelFlow {
+        val interfaces = openSockets()
+        if (interfaces.isEmpty()) throw IOException("No network interface available for SSDP")
+        val sockets = interfaces.map { it.socket }
         try {
-            for (socket in sockets) {
+            for (networkSocket in interfaces) {
+                val socket = networkSocket.socket
                 launch {
                     val buffer = ByteArray(MAX_DATAGRAM_SIZE)
                     while (currentCoroutineContext().isActive) {
@@ -77,15 +122,22 @@ internal object JvmSsdpTransport : SsdpTransport {
                             logger.warn(e) { "Failed to receive SSDP response on ${socket.localAddress}" }
                             break
                         }
-                        send(String(packet.data, packet.offset, packet.length, Charsets.UTF_8))
+                        send(
+                            SsdpMessage(
+                                String(packet.data, packet.offset, packet.length, Charsets.UTF_8),
+                                localAddress = networkSocket.network.address,
+                            ),
+                        )
                     }
                 }
             }
 
-            val target = InetSocketAddress(InetAddress.getByName(Ssdp.MULTICAST_ADDRESS), Ssdp.PORT)
+            val target = InetSocketAddress(InetAddress.getByName(Ssdp.MULTICAST_ADDRESS), port)
             val payloads = requests.map { it.toByteArray(Charsets.UTF_8) }
+            var roundsUntilSweep = 0
+            var sweepFailureLogged = false
             while (currentCoroutineContext().isActive) {
-                for (socket in sockets) {
+                for (socket in if (multicast) sockets else emptyList()) {
                     for (payload in payloads) {
                         try {
                             socket.send(DatagramPacket(payload, payload.size, target))
@@ -95,6 +147,30 @@ internal object JvmSsdpTransport : SsdpTransport {
                         }
                     }
                 }
+                val sweeping = roundsUntilSweep-- <= 0
+                val knownHostsNow = knownHosts()
+                var sent = 0
+                var attempted = false
+                for (networkSocket in interfaces) {
+                    // 从设备所在网段的那张网卡问它, 应答才回得来
+                    val known = knownHostsNow.filter { it in networkSocket.network }
+                    val targets = if (sweeping) (known + networkSocket.network.sweepTargets()).distinct() else known
+                    attempted = attempted || targets.isNotEmpty()
+                    sent += sendToEach(targets, payloads.size) { host, payloadIndex ->
+                        val payload = payloads[payloadIndex]
+                        networkSocket.socket.send(
+                            DatagramPacket(payload, payload.size, InetSocketAddress(InetAddress.getByName(host), port)),
+                        )
+                    }
+                }
+                if (sweeping) {
+                    // 一个都没发出去 (例如系统还没有允许访问局域网) 就下一轮再试
+                    roundsUntilSweep = if (sent > 0) SWEEP_EVERY_ROUNDS - 1 else 0
+                    if (sent == 0 && attempted && !sweepFailureLogged) {
+                        sweepFailureLogged = true
+                        logger.warn { "Failed to send SSDP search to any address of the local network" }
+                    }
+                }
                 delay(resendInterval)
             }
         } finally {
@@ -102,35 +178,27 @@ internal object JvmSsdpTransport : SsdpTransport {
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun openSockets(): List<MulticastSocket> {
-        val sockets = ArrayList<MulticastSocket>()
-        val interfaces = try {
-            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        } catch (e: SocketException) {
-            logger.warn(e) { "Failed to enumerate network interfaces" }
-            emptyList()
-        }
-        for (networkInterface in interfaces) {
-            val usable = try {
-                networkInterface.isUp && !networkInterface.isLoopback && !networkInterface.isPointToPoint &&
-                        networkInterface.supportsMulticast()
-            } catch (_: SocketException) {
-                false
-            }
-            if (!usable) continue
-            for (address in networkInterface.inetAddresses) {
-                if (address !is Inet4Address) continue
-                try {
-                    sockets += MulticastSocket(InetSocketAddress(address, 0)).apply {
-                        setNetworkInterface(networkInterface)
-                        timeToLive = 4
-                        soTimeout = RECEIVE_TIMEOUT_MILLIS
-                    }
-                } catch (e: IOException) {
-                    logger.warn(e) { "Failed to open SSDP socket on $address" }
+    private class NetworkSocket(val socket: MulticastSocket, val network: Ipv4Network)
+
+    private fun openSockets(): List<NetworkSocket> {
+        val sockets = ArrayList<NetworkSocket>()
+        for (lanAddress in lanAddresses()) {
+            try {
+                val socket = MulticastSocket(InetSocketAddress(lanAddress.address, 0)).apply {
+                    setNetworkInterface(lanAddress.networkInterface)
+                    timeToLive = 4
+                    soTimeout = RECEIVE_TIMEOUT_MILLIS
                 }
+                sockets += NetworkSocket(socket, lanAddress.network)
+            } catch (e: IOException) {
+                logger.warn(e) { "Failed to open SSDP socket on ${lanAddress.address}" }
             }
         }
         return sockets
+    }
+
+    private companion object {
+        const val RECEIVE_TIMEOUT_MILLIS = 1000
+        const val MAX_DATAGRAM_SIZE = 8 * 1024
     }
 }

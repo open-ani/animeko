@@ -66,6 +66,7 @@ import org.openani.mediamp.test.TestMediampPlayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * 播放器上的投屏入口, 选择设备的界面, 以及投屏期间的状态显示.
@@ -78,6 +79,7 @@ class EpisodeVideoCastTest {
     ) : CastMediampPlayer, MediampPlayer by backend {
         override var mediaOptions: CastMediaOptions = CastMediaOptions()
         override val isRelaying = MutableStateFlow(false)
+        override val hasDanmaku = MutableStateFlow(false)
         override val volume = MutableStateFlow<Int?>(null)
         val volumeRequests = ArrayList<Int>()
         override fun setVolume(volume: Int) {
@@ -100,13 +102,19 @@ class EpisodeVideoCastTest {
     private val discoveredDevices = MutableStateFlow<List<CastDevice>>(emptyList())
     private val castPlayer = MutableStateFlow<CastMediampPlayer?>(null)
     private val alwaysRelay = MutableStateFlow(false)
+    private val danmaku = MutableStateFlow(false)
+    private val danmakuSupported = MutableStateFlow(true)
 
     /** 每次投屏或退出投屏的请求. */
     private val castRequests = ArrayList<CastDevice?>()
     private var permissionGranted = true
     private var permissionRequestCount = 0
     private var openSettingsCount = 0
+
+    /** 像 iOS 那样由系统自己询问权限, 不告诉应用结果. */
+    private var permissionOpaque = false
     private val permissionManager = object : PermissionManager by GrantedPermissionManager {
+        override val isLocalNetworkPermissionOpaque: Boolean get() = permissionOpaque
         override fun checkLocalNetworkPermission(context: ContextMP): Boolean = permissionGranted
         override suspend fun requestLocalNetworkPermission(context: ContextMP): Boolean {
             permissionRequestCount++
@@ -128,11 +136,14 @@ class EpisodeVideoCastTest {
         discoveredDevices = discoveredDevices,
         castPlayer = castPlayer,
         alwaysRelay = alwaysRelay,
+        danmaku = danmaku,
+        danmakuSupported = danmakuSupported,
         onCast = {
             castRequests += it
             castingDevice.value = it
         },
         onSetAlwaysRelay = { alwaysRelay.value = it },
+        onSetDanmaku = { danmaku.value = it },
         permissionManager = permissionManager,
     )
 
@@ -325,6 +336,24 @@ class EpisodeVideoCastTest {
     }
 
     @Test
+    fun `status tells when this device is drawing the danmaku into the video`() = runAniComposeUiTest {
+        setContent { Player() }
+        val player = runOnIdle { startCasting() }
+        waitUntil { castStatus.exists() }
+        val hint = "This device is drawing the danmaku into the video"
+        assertTrue(onNodeWithText(hint, substring = true).doesNotExist())
+
+        runOnIdle {
+            player.isRelaying.value = true
+            player.hasDanmaku.value = true
+        }
+
+        waitUntil { onNodeWithText(hint, substring = true).exists() }
+        // 转码也是由本机提供视频, 但只显示更具体的那一条提示
+        assertTrue(onNodeWithText("This device is relaying the video", substring = true).doesNotExist())
+    }
+
+    @Test
     fun `status can stop casting`() = runAniComposeUiTest {
         setContent { Player() }
         runOnIdle { startCasting() }
@@ -417,6 +446,34 @@ class EpisodeVideoCastTest {
     }
 
     @Test
+    fun `danmaku switch updates the setting`() = runAniComposeUiTest {
+        setContent { Player() }
+        castButton.performClick()
+        waitUntil { castSheet.exists() }
+        waitUntil { onNodeWithTag(TAG_CAST_DANMAKU, useUnmergedTree = true).exists() }
+        // 电视上可以有弹幕, 只说明没有外挂字幕
+        assertTrue(onNodeWithText("External subtitles are not shown on the TV.").exists())
+
+        onNodeWithTag(TAG_CAST_DANMAKU, useUnmergedTree = true).performClick()
+        waitUntil { danmaku.value }
+
+        onNodeWithTag(TAG_CAST_DANMAKU, useUnmergedTree = true).performClick()
+        waitUntil { !danmaku.value }
+    }
+
+    @Test
+    fun `danmaku switch is not offered when this device cannot draw them`() = runAniComposeUiTest {
+        danmakuSupported.value = false
+        setContent { Player() }
+        castButton.performClick()
+        waitUntil { castSheet.exists() }
+        waitUntil { onNodeWithTag(TAG_CAST_ALWAYS_RELAY, useUnmergedTree = true).exists() }
+
+        assertTrue(onNodeWithTag(TAG_CAST_DANMAKU, useUnmergedTree = true).doesNotExist())
+        assertTrue(onNodeWithText("Danmaku and external subtitles are not shown on the TV.").exists())
+    }
+
+    @Test
     fun `devices are not searched until local network access is granted`() = runAniComposeUiTest {
         permissionGranted = false
         discoveredDevices.value = listOf(tv)
@@ -443,5 +500,36 @@ class EpisodeVideoCastTest {
         waitUntil { onNodeWithText("Living room TV").exists() }
         assertTrue(onNodeWithTag(TAG_CAST_GRANT_PERMISSION, useUnmergedTree = true).doesNotExist())
         assertEquals(1, permissionRequestCount)
+    }
+
+    @Test
+    fun `settings are offered when the system hides whether local network access was allowed`() = runAniComposeUiTest {
+        permissionOpaque = true
+        setContent { Player() }
+        castButton.performClick()
+        waitUntil { castSheet.exists() }
+
+        // 系统说有权限, 所以照常搜索; 搜了一会儿仍然没有设备时给出去系统设置检查的途径
+        mainClock.advanceTimeBy((CAST_PERMISSION_HINT_DELAY + 1.seconds).inWholeMilliseconds)
+        waitUntil { onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).exists() }
+        assertEquals(1, discoveredDevices.subscriptionCount.value)
+        onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).performClick()
+        waitUntil { openSettingsCount == 1 }
+
+        runOnIdle { discoveredDevices.value = listOf(tv) }
+
+        waitUntil { onNodeWithText("Living room TV").exists() }
+        assertTrue(onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).doesNotExist())
+    }
+
+    @Test
+    fun `settings are not offered when the system reports local network access`() = runAniComposeUiTest {
+        setContent { Player() }
+        castButton.performClick()
+        waitUntil { castSheet.exists() }
+        mainClock.advanceTimeBy((CAST_PERMISSION_HINT_DELAY + 1.seconds).inWholeMilliseconds)
+        waitForIdle()
+
+        assertTrue(onNodeWithTag(TAG_CAST_CHECK_PERMISSION, useUnmergedTree = true).doesNotExist())
     }
 }

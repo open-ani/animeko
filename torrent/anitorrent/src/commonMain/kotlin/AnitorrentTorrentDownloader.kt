@@ -98,7 +98,10 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
     var extraTrackers: List<String> = emptyList()
 
     companion object {
-        private const val FAST_RESUME_FILENAME = "fastresume"
+        /**
+         * 种子保存目录中 libtorrent 恢复数据的文件名.
+         */
+        const val FAST_RESUME_FILENAME = "fastresume"
 
         /**
          * `internal` since used by [createAnitorrentTorrentDownloader]

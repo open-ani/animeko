@@ -465,9 +465,11 @@ internal fun EpisodeVideoImpl(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (castState != null && castingDevice != null) {
                         val isRelaying by castState.isRelaying.collectAsStateWithLifecycle(false)
+                        val hasDanmaku by castState.hasDanmaku.collectAsStateWithLifecycle(false)
                         CastStatus(
                             deviceName = castingDevice.name,
                             isRelaying = isRelaying,
+                            hasDanmaku = hasDanmaku,
                             onClickSwitchDevice = { sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
                             onClickStop = { castState.stopCasting() },
                         )

@@ -901,7 +901,12 @@
     <string name="video_player_cast_always_relay">由本机转发视频</string>
     <string name="video_player_cast_always_relay_description">电视无法自行播放时开启. 开启后投屏期间需保持应用运行</string>
     <string name="video_player_cast_limitations">投屏时电视上不显示弹幕和外挂字幕</string>
+    <string name="video_player_cast_limitations_subtitles">投屏时电视上不显示外挂字幕</string>
+    <string name="video_player_cast_danmaku">在电视上显示弹幕</string>
+    <string name="video_player_cast_danmaku_description">由本机把弹幕实时画进视频. 较耗电, 投屏期间需保持应用运行</string>
+    <string name="video_player_cast_danmaku_hint">弹幕由本机画进视频, 投屏期间请保持应用运行</string>
     <string name="video_player_cast_permission_required">需要允许访问本地网络中的设备, 才能找到电视</string>
+    <string name="video_player_cast_check_permission">如果一直找不到设备, 请在系统设置中允许 Animeko 访问本地网络</string>
     <string name="video_player_cast_open_settings">去设置</string>
     <string name="video_player_pip_action_play">播放</string>
     <string name="video_player_pip_action_pause">暂停</string>
@@ -1103,6 +1108,7 @@
     <string name="cache_details_peers_none">没有已连接的节点，找到节点前无法下载</string>
     <string name="cache_details_segments">已下载 %1$d / %2$d 个分片</string>
     <string name="cache_details_error">错误</string>
+    <string name="cache_details_error_unplayable">下载到的文件无法播放</string>
     <string name="cache_details_external_subtitle">外挂字幕 %1$d</string>
     <string name="settings_account_not_logged_in">未登录</string>
     <string name="settings_account_edit_profile">编辑个人资料</string>

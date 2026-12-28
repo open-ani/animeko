@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.him188.ani.app.data.models.comment.CommentReportTargetType
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
 import me.him188.ani.app.data.models.episode.EpisodeInfo
 import me.him188.ani.app.data.models.episode.displayName
@@ -82,8 +83,10 @@ import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
 import me.him188.ani.app.data.repository.player.EpisodePlayHistoryRepository
 import me.him188.ani.app.data.repository.subject.SetSubjectCollectionTypeOrDeleteUseCase
 import me.him188.ani.app.data.repository.user.SettingsRepository
+import me.him188.ani.app.domain.cast.CastDanmakuSupport
 import me.him188.ani.app.domain.cast.CastDeviceDiscovery
 import me.him188.ani.app.domain.cast.CastMediampPlayer
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
 import me.him188.ani.app.domain.cast.supportsCasting
 import me.him188.ani.app.domain.comment.PostCommentUseCase
 import me.him188.ani.app.domain.comment.GetCommentImageStatusUseCase
@@ -156,6 +159,7 @@ import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
 import me.him188.ani.app.navigation.EpisodeNavigationGuardRegistry
 import me.him188.ani.app.platform.Context
+import me.him188.ani.app.tools.MonoTasker
 import me.him188.ani.app.ui.comment.BangumiCommentSticker
 import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
@@ -488,9 +492,14 @@ open class EpisodeViewModel(
                 .map { it as? CastMediampPlayer }
                 .stateIn(backgroundScope, SharingStarted.Eagerly, null),
             alwaysRelay = settingsRepository.videoScaffoldConfig.flow.map { it.castAlwaysRelay }.distinctUntilChanged(),
+            danmaku = settingsRepository.videoScaffoldConfig.flow.map { it.castDanmaku }.distinctUntilChanged(),
+            danmakuSupported = flow { emit(koin.getOrNull<CastDanmakuSupport>()?.isSupported() == true) },
             onCast = fetchPlayState::castTo,
             onSetAlwaysRelay = { value ->
                 launchInBackground { settingsRepository.videoScaffoldConfig.update { copy(castAlwaysRelay = value) } }
+            },
+            onSetDanmaku = { value ->
+                launchInBackground { settingsRepository.videoScaffoldConfig.update { copy(castDanmaku = value) } }
             },
             permissionManager = permissionManager,
         )
@@ -834,6 +843,18 @@ open class EpisodeViewModel(
         )
     }
 
+    val danmakuQualityFilterFlow = settingsRepository.danmakuFilterConfig.flow
+        .map { it.qualityFilter }
+        .distinctUntilChanged()
+
+    private val danmakuFilterWrites = MonoTasker(backgroundScope)
+
+    fun setDanmakuQualityFilter(filter: DanmakuQualityFilter) {
+        danmakuFilterWrites.launchNext {
+            settingsRepository.danmakuFilterConfig.update { copy(qualityFilter = filter) }
+        }
+    }
+
     fun setDanmakuTextConversionOverride(serviceId: DanmakuServiceId, target: DanmakuTextConversion?) {
         launchInBackground {
             settingsRepository.danmakuTextConversionOverrides.update {
@@ -875,9 +896,16 @@ open class EpisodeViewModel(
         danmakuRepository = danmakuRepository,
         getDanmakuRegexFilterListFlowUseCase = getDanmakuRegexFilterListFlowUseCase,
         danmakuTextConversion = danmakuTextConversionFlow,
+        qualityFilter = danmakuQualityFilterFlow,
         backgroundScope = backgroundScope,
         sharingStarted = SharingStarted.WhileSubscribed(5_000),
     )
+
+    /**
+     * 投屏时画进画面的弹幕. 不缓存最近的值: 换到下一集后, 收集方不应先拿到上一集的弹幕.
+     */
+    private val castDanmakuFlow: Flow<CastDanmaku?> =
+        episodeDanmakuLoader.castDanmakuFlow(settingsRepository.danmakuConfig.flow)
 
     /**
      * Danmaku event flow to be processed by UI DanmakuHost.
@@ -907,6 +935,7 @@ open class EpisodeViewModel(
                         withContext(Dispatchers.Main) {
                             player.currentPositionMillis.value
                         },
+                        replaceExisting = event.replaceExisting,
                     )
                 }
             }
@@ -916,31 +945,14 @@ open class EpisodeViewModel(
         replay = 1,
     ) // This is lazy. If user puts app into background, queries will abort.
 
-    val allDanmakuListFlow = combine(
-        episodeDanmakuLoader.allDanmakuFlow,
-        danmakuRepository.selfId,
-    ) { danmakuList, selfId ->
-        danmakuList.map {
-            DanmakuPresentation(it, isSelf = selfId == it.senderId)
-        }
-    }.shareInBackground(
+    val danmakuListState = DanmakuListStateProducer(
+        displayFlow = episodeDanmakuLoader.displayFlow,
+        selfId = danmakuRepository.selfId,
+    ).stateFlow.stateIn(
+        backgroundScope,
         started = SharingStarted.WhileSubscribed(5000),
-        replay = 1,
+        initialValue = DanmakuListState.Loading,
     )
-
-    val danmakuListStateProducer = DanmakuListStateProducer(
-        danmakuFlow = allDanmakuListFlow,
-        fetchResultsFlow = episodeDanmakuLoader.fetchResults,
-        textConversion = danmakuTextConversionFlow,
-    )
-
-    val danmakuListState = danmakuListStateProducer.stateFlow
-        .stateIn(
-            backgroundScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = DanmakuListState.Loading,
-        )
-
 
     private val commentStateRestarter = FlowRestarter()
     private val commentLoadFailureChannel = Channel<Throwable>(Channel.BUFFERED)
@@ -1507,6 +1519,18 @@ open class EpisodeViewModel(
                     VideoEnhancementDefaultMode.QUALITY -> VideoEnhancementMode.QUALITY
                 },
             )
+        }
+
+        // 投屏时是否带上弹幕: 用户打开了 "在电视上显示弹幕", 并且没有关掉弹幕
+        if (castState != null) {
+            launchInBackground {
+                combine(
+                    settingsRepository.videoScaffoldConfig.flow.map { it.castDanmaku },
+                    settingsRepository.danmakuEnabled.flow,
+                ) { castDanmaku, danmakuEnabled -> castDanmaku && danmakuEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled -> fetchPlayState.setCastDanmaku(if (enabled) castDanmakuFlow else null) }
+            }
         }
 
         // 跳过 OP 和 ED

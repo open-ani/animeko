@@ -23,6 +23,8 @@ import me.him188.ani.app.domain.mediasource.MediaListFilter
 import me.him188.ani.app.domain.mediasource.MediaListFilterContext
 import me.him188.ani.app.domain.mediasource.MediaListFilters
 import me.him188.ani.app.domain.mediasource.MediaSourceEngineHelpers
+import me.him188.ani.app.domain.mediasource.SourceNameResolver
+import me.him188.ani.app.domain.mediasource.SourceNameSearch
 import me.him188.ani.app.domain.mediasource.asCandidate
 import me.him188.ani.app.domain.mediasource.codec.DefaultMediaSourceCodec
 import me.him188.ani.app.domain.mediasource.codec.DontForgetToRegisterCodec
@@ -60,6 +62,8 @@ import me.him188.ani.datasources.api.source.MediaSourceInfo
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.datasources.api.source.MediaSourceLocation
 import me.him188.ani.datasources.api.source.deserializeArgumentsOrNull
+import me.him188.ani.datasources.api.topic.contains
+import me.him188.ani.datasources.api.topic.titles.LabelFirstRawTitleParser
 import me.him188.ani.utils.ktor.ScopedHttpClient
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.currentTimeMillis
@@ -303,6 +307,7 @@ class SelectorMediaSource(
         query: SelectorSearchQuery,
         mediaSourceId: String,
         subjectId: Int?,
+        sourceNames: SourceNameResolver?,
     ): List<DefaultMedia>? {
         val caches = try {
             repository.getCache(subjectId, mediaSourceId, query.subjectName)
@@ -318,21 +323,58 @@ class SelectorMediaSource(
             ?: SelectorEpisodeProbe(query.episodeSort, query.episodeEp, query.episodeName)
         return buildList {
             for (cache in caches) {
-                val episodes = cache.webEpisodeInfos
-                if (episodes.findMatchingEpisodeOrNull(probe.episodeSort, probe.episodeEp, probe.episodeName) == null) {
-                    continue
-                }
-                addAll(
-                    selectMedia(
-                        episodes.asSequence(),
-                        searchConfig,
-                        query,
-                        mediaSourceId,
-                        subjectName = cache.webSubjectInfo.name,
-                    ).originalList,
-                )
+                val page = selectPageMedia(cache.webSubjectInfo.name, cache.webEpisodeInfos, searchConfig, query, mediaSourceId, sourceNames)
+                if (!page.contains(probe)) continue
+                addAll(page.media)
             }
         }.takeIf(List<DefaultMedia>::isNotEmpty)
+    }
+
+    /**
+     * 一个条目页面上的资源.
+     *
+     * @param assigned 页面的集是否由 [SourceNameResolver] 对到了条目的剧集上. 这样的资源的 [DefaultMedia.episodeRange] 是条目的序号,
+     * 而不是站点上的集号.
+     */
+    private class PageMedia(
+        val episodes: List<WebSearchEpisodeInfo>,
+        val media: List<DefaultMedia>,
+        val assigned: Boolean,
+    ) {
+        /**
+         * 页面上是否有 [probe] 这一集.
+         */
+        fun contains(probe: SelectorEpisodeProbe): Boolean {
+            if (assigned) return media.any { it.episodeRange?.contains(probe.episodeSort) == true }
+            return episodes.findMatchingEpisodeOrNull(probe.episodeSort, probe.episodeEp, probe.episodeName) != null
+        }
+    }
+
+    /**
+     * 把一个条目页面的全部剧集转换为资源. 页名是服务端下发的名字时由 [sourceNames] 决定每一集对应条目的哪一集,
+     * 否则按集号解析.
+     */
+    private fun EngineType.selectPageMedia(
+        pageName: String,
+        episodes: List<WebSearchEpisodeInfo>,
+        searchConfig: SelectorSearchConfig,
+        query: SelectorSearchQuery,
+        mediaSourceId: String,
+        sourceNames: SourceNameResolver?,
+    ): PageMedia {
+        val assigned = sourceNames?.assignEpisodes(pageName, episodes, toInfo = { it }) {
+            it.matchingEpisodeSort(query.episodeSort, query.episodeEp)
+        } ?: return PageMedia(
+            episodes,
+            selectMedia(episodes.asSequence(), searchConfig, query, mediaSourceId, subjectName = pageName).originalList,
+            assigned = false,
+        )
+        val parser = LabelFirstRawTitleParser()
+        return PageMedia(
+            episodes,
+            assigned.map { (info, sort) -> createMedia(info, sort, searchConfig, mediaSourceId, pageName, parser) },
+            assigned = true,
+        )
     }
 
     /**
@@ -343,21 +385,36 @@ class SelectorMediaSource(
 
     /**
      * 向站点搜索一个关键词, 返回搜到的所有条目的全部剧集. 不读搜索缓存, 调用方先查 [searchFromCacheOrNull].
+     *
+     * @param sourceKeywordFilter 不为 `null` 时 [SelectorSearchQuery.subjectName] 是服务端下发的关键词: 原样搜索,
+     * 并且只打开页名是下发名字的页面, 以及名字能对上请求条目的页面 (站点在共用页面之外还有一个按条目名收录的页面,
+     * 或者用了没收录的名字). 按条目名搜索时关键字是条目名的开头一段, 搜到的是整个系列, 哪些页面有用要看过内容才知道, 所以全部打开.
      */
     private suspend fun EngineType.searchOnline(
         searchConfig: SelectorSearchConfig,
         query: SelectorSearchQuery,
         mediaSourceId: String,
         subjectId: Int?,
+        sourceNames: SourceNameResolver?,
+        sourceKeywordFilter: MediaListFilterContext? = null,
     ): List<DefaultMedia> = withContext(Dispatchers.Default) {
         delayUntilNextAllowedSearch()
 
-        val searchUrl = buildSearchUrl(defaultSearchKeyword(query.subjectName))
+        val searchUrl = buildSearchUrl(
+            if (sourceKeywordFilter != null) query.subjectName else defaultSearchKeyword(query.subjectName),
+        )
 
         val originalSubjects = fetchPageOrThrow(searchUrl, PageExpectation.SearchResults(searchConfig))
             ?: return@withContext emptyList()
 
-        val subjects = searchConfig.orderSubjectsForAutoMatch(originalSubjects)
+        val subjects = searchConfig.orderSubjectsForAutoMatch(originalSubjects).let { subjects ->
+            if (sourceKeywordFilter == null || sourceNames == null) return@let subjects
+            with(sourceKeywordFilter) {
+                subjects.filter {
+                    sourceNames.find(it.name) != null || MediaListFilters.ContainsSubjectName.applyOn(it.asCandidate())
+                }
+            }
+        }
 
         buildList {
             for (subjectInfo in subjects) {
@@ -379,15 +436,7 @@ class SelectorMediaSource(
                     subjectId, mediaSourceId, query.subjectName, subjectInfo, episodes,
                     sourceCacheTtl = searchConfig.searchCacheTtl,
                 )
-                addAll(
-                    selectMedia(
-                        episodes.asSequence(),
-                        searchConfig,
-                        query,
-                        mediaSourceId,
-                        subjectName = subjectInfo.name,
-                    ).originalList,
-                )
+                addAll(selectPageMedia(subjectInfo.name, episodes, searchConfig, query, mediaSourceId, sourceNames).media)
             }
         }
     }
@@ -399,6 +448,7 @@ class SelectorMediaSource(
         }
         if (!isSupportedByPlatformPlayer()) return emptySizedSource()
 
+        val sourceNames = SourceNameResolver.createOrNull(query)
         val allSubjectNames = query.subjectNames.toSet()
         val freshnessProbe = query.latestAiredEpisode()?.let {
             SelectorEpisodeProbe(episodeSort = it.sort, episodeEp = it.ep, episodeName = it.name)
@@ -425,16 +475,29 @@ class SelectorMediaSource(
         return keywordSearchChain(
             primary, fallback, remembered,
             requestInterval = searchConfig.requestInterval,
-            matches = { media -> media.anySubjectNameMatches(filterContext) },
+            matches = { media -> media.anySubjectNameMatches(filterContext, sourceNames) },
+            sourceNameSearch = sourceNames?.let {
+                SourceNameSearch(sourceNames.searchKeywords) { keyword ->
+                    val searchQuery = searchQuery(keyword)
+                    engine.searchFromCacheOrNull(searchConfig, searchQuery, mediaSourceId, subjectId, sourceNames)
+                        ?: run {
+                            beforeOnlineSearch()
+                            engine.searchOnline(
+                                searchConfig, searchQuery, mediaSourceId, subjectId, sourceNames,
+                                sourceKeywordFilter = filterContext,
+                            )
+                        }
+                }
+            },
         ) { name ->
             val searchQuery = searchQuery(name)
             // 搜索缓存: 上一次真实搜索已把条目页面的全部剧集写入缓存 (addCache).
             // 若缓存的剧集列表包含当前请求的剧集 (典型场景: 切集), 直接从缓存构建结果, 不发起任何网络请求.
             // 缓存按 TTL 过期, 也会在该条目手动重新查询时被清除.
-            engine.searchFromCacheOrNull(searchConfig, searchQuery, mediaSourceId, subjectId)
+            engine.searchFromCacheOrNull(searchConfig, searchQuery, mediaSourceId, subjectId, sourceNames)
                 ?: run {
                     beforeOnlineSearch()
-                    engine.searchOnline(searchConfig, searchQuery, mediaSourceId, subjectId)
+                    engine.searchOnline(searchConfig, searchQuery, mediaSourceId, subjectId, sourceNames)
                 }
         }.map { MediaMatch(it, MatchKind.FUZZY) }
     }
@@ -511,9 +574,13 @@ class SelectorMediaSource(
  * 结果里是否有条目名能对上请求条目的. 判据与选择器过滤 WEB 资源的一致 ([MediaListFilters.ContainsSubjectName]),
  * 所以这里认为对上的, 选择器不会以名字不符为由排除.
  */
-private fun List<DefaultMedia>.anySubjectNameMatches(context: MediaListFilterContext): Boolean = with(context) {
+private fun List<DefaultMedia>.anySubjectNameMatches(
+    context: MediaListFilterContext,
+    sourceNames: SourceNameResolver?,
+): Boolean = with(context) {
     any { media ->
-        MediaListFilters.ContainsSubjectName.applyOn(
+        // 页名是服务端下发的名字的, 选择器同样直接放行
+        sourceNames?.find(media.properties.subjectName ?: media.originalTitle) != null || MediaListFilters.ContainsSubjectName.applyOn(
             object : MediaListFilter.Candidate by media.asCandidate() {
                 override val subjectName: String get() = media.properties.subjectName ?: media.originalTitle
             },
