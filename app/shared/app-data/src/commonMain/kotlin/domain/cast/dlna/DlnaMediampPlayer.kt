@@ -99,6 +99,9 @@ internal class DlnaMediampPlayer(
     private val _isRelaying = MutableStateFlow(false)
     override val isRelaying: StateFlow<Boolean> = _isRelaying.asStateFlow()
 
+    private val _hasDanmaku = MutableStateFlow(false)
+    override val hasDanmaku: StateFlow<Boolean> = _hasDanmaku.asStateFlow()
+
     private val _volume = MutableStateFlow<Int?>(null)
     override val volume: StateFlow<Int?> = _volume.asStateFlow()
 
@@ -141,13 +144,16 @@ internal class DlnaMediampPlayer(
         }
         try {
             val newSession = Session(session, media, title, playWhenReady)
-            logger.info { "Casting to ${device.name}: ${media.uri} (relayed=${media.isRelayed})" }
+            logger.info {
+                "Casting to ${device.name}: ${media.uri} (relayed=${media.isRelayed}, danmaku=${media.hasDanmaku})"
+            }
             rendererLock.withLock {
                 loadedOnDevice = true
                 newSession.load(startPositionMillis, playWhenReady)
                 refreshVolume()
             }
             _isRelaying.value = media.isRelayed
+            _hasDanmaku.value = media.hasDanmaku
             this@DlnaMediampPlayer.session = newSession
             newSession.job = scope.launch { newSession.loop() }
             OpenResult(
@@ -198,6 +204,7 @@ internal class DlnaMediampPlayer(
     override fun stopImpl() {
         session = null
         _isRelaying.value = false
+        _hasDanmaku.value = false
         if (!loadedOnDevice) return
         loadedOnDevice = false
         // UNDISPATCHED: 在返回前就排进 rendererLock 的队列, 之后发起的打开一定排在它后面

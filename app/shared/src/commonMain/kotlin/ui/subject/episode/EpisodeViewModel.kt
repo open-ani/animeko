@@ -83,8 +83,10 @@ import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
 import me.him188.ani.app.data.repository.player.EpisodePlayHistoryRepository
 import me.him188.ani.app.data.repository.subject.SetSubjectCollectionTypeOrDeleteUseCase
 import me.him188.ani.app.data.repository.user.SettingsRepository
+import me.him188.ani.app.domain.cast.CastDanmakuSupport
 import me.him188.ani.app.domain.cast.CastDeviceDiscovery
 import me.him188.ani.app.domain.cast.CastMediampPlayer
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
 import me.him188.ani.app.domain.cast.supportsCasting
 import me.him188.ani.app.domain.comment.PostCommentUseCase
 import me.him188.ani.app.domain.comment.GetCommentImageStatusUseCase
@@ -490,9 +492,14 @@ open class EpisodeViewModel(
                 .map { it as? CastMediampPlayer }
                 .stateIn(backgroundScope, SharingStarted.Eagerly, null),
             alwaysRelay = settingsRepository.videoScaffoldConfig.flow.map { it.castAlwaysRelay }.distinctUntilChanged(),
+            danmaku = settingsRepository.videoScaffoldConfig.flow.map { it.castDanmaku }.distinctUntilChanged(),
+            danmakuSupported = flow { emit(koin.getOrNull<CastDanmakuSupport>()?.isSupported() == true) },
             onCast = fetchPlayState::castTo,
             onSetAlwaysRelay = { value ->
                 launchInBackground { settingsRepository.videoScaffoldConfig.update { copy(castAlwaysRelay = value) } }
+            },
+            onSetDanmaku = { value ->
+                launchInBackground { settingsRepository.videoScaffoldConfig.update { copy(castDanmaku = value) } }
             },
             permissionManager = permissionManager,
         )
@@ -893,6 +900,12 @@ open class EpisodeViewModel(
         backgroundScope = backgroundScope,
         sharingStarted = SharingStarted.WhileSubscribed(5_000),
     )
+
+    /**
+     * 投屏时画进画面的弹幕. 不缓存最近的值: 换到下一集后, 收集方不应先拿到上一集的弹幕.
+     */
+    private val castDanmakuFlow: Flow<CastDanmaku?> =
+        episodeDanmakuLoader.castDanmakuFlow(settingsRepository.danmakuConfig.flow)
 
     /**
      * Danmaku event flow to be processed by UI DanmakuHost.
@@ -1506,6 +1519,18 @@ open class EpisodeViewModel(
                     VideoEnhancementDefaultMode.QUALITY -> VideoEnhancementMode.QUALITY
                 },
             )
+        }
+
+        // 投屏时是否带上弹幕: 用户打开了 "在电视上显示弹幕", 并且没有关掉弹幕
+        if (castState != null) {
+            launchInBackground {
+                combine(
+                    settingsRepository.videoScaffoldConfig.flow.map { it.castDanmaku },
+                    settingsRepository.danmakuEnabled.flow,
+                ) { castDanmaku, danmakuEnabled -> castDanmaku && danmakuEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled -> fetchPlayState.setCastDanmaku(if (enabled) castDanmakuFlow else null) }
+            }
         }
 
         // 跳过 OP 和 ED

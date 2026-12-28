@@ -35,6 +35,11 @@ interface CastMediampPlayer : MediampPlayer {
     val isRelaying: StateFlow<Boolean>
 
     /**
+     * 当前媒体的画面里是否画进了弹幕 ([CastMediaOptions.danmaku]). 此时媒体由本机转码, [isRelaying] 也为 `true`.
+     */
+    val hasDanmaku: StateFlow<Boolean>
+
+    /**
      * 设备的音量, 范围 `0..100`. 设备不支持调节音量或尚未取得时为 `null`.
      */
     val volume: StateFlow<Int?>
@@ -43,6 +48,16 @@ interface CastMediampPlayer : MediampPlayer {
      * 设置设备的音量, 超出 `0..100` 的值会被限制到范围内. 设备不支持时什么也不做.
      */
     fun setVolume(volume: Int)
+}
+
+/**
+ * 本机能否在投屏时把弹幕画进画面.
+ */
+fun interface CastDanmakuSupport {
+    /**
+     * 第一次调用时要实际试一次转码, 可能需要一两秒.
+     */
+    suspend fun isSupported(): Boolean
 }
 
 fun interface CastPlayerFactory {

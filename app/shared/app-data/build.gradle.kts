@@ -7,6 +7,9 @@
  * https://github.com/open-ani/ani/blob/main/LICENSE
  */
 
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable
+
 plugins {
     id("ani.kmp-compose")
     alias(libs.plugins.kotlin.plugin.serialization)
@@ -124,6 +127,25 @@ kotlin {
     }
 }
 
+// 投屏转码用的 FFmpeg (mediamp) 在 iOS 上是一个动态 framework. 应用由 :app:shared:application 链接并内嵌它;
+// 这个模块的测试可执行文件没有 bundle, 自己链接, 并从解压目录加载.
+if (enableIos) {
+    val ffmpegRuntime = project(":utils:http-downloader").layout.buildDirectory
+        .dir("mediamp-ffmpeg/apple-runtime/MediampFFmpegKit.xcframework")
+    kotlin.targets.withType<KotlinNativeTarget>().configureEach {
+        val sliceName = when (name) {
+            "iosArm64" -> "ios-arm64"
+            "iosSimulatorArm64" -> "ios-arm64-simulator"
+            else -> return@configureEach
+        }
+        val frameworkSearchPath = ffmpegRuntime.get().dir(sliceName).asFile.absolutePath
+        binaries.withType<TestExecutable>().configureEach {
+            linkerOpts("-F$frameworkSearchPath", "-framework", "MediampFFmpegKit", "-rpath", frameworkSearchPath)
+            linkTaskProvider.configure { dependsOn(":utils:http-downloader:extractMediampFfmpegAppleRuntime") }
+        }
+    }
+}
+
 compose.resources {
     packageOfResClass = "me.him188.ani.app.data"
     generateResClass = always
@@ -144,6 +166,14 @@ ksp {
 }
 
 dependencies {
+    // 投屏转码的测试实际运行应用内置的 FFmpeg (CastTranscodingFFmpegTest)
+    when (getOsTriple()) {
+        "windows-x64" -> desktopTestRuntimeOnly(libs.mediamp.ffmpeg.runtime.windows.x64)
+        "linux-x64" -> desktopTestRuntimeOnly(libs.mediamp.ffmpeg.runtime.linux.x64)
+        "macos-arm64" -> desktopTestRuntimeOnly(libs.mediamp.ffmpeg.runtime.macos.arm64)
+        "windows-arm64" -> desktopTestRuntimeOnly(libs.mediamp.ffmpeg.runtime.windows.arm64)
+    }
+
     kspDesktop(libs.androidx.room.compiler)
     kspAndroid(libs.androidx.room.compiler)
     if (enableIos) {

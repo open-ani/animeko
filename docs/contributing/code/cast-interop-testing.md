@@ -104,6 +104,10 @@ ANI_CAST_INTEROP_MPV_SOCKET=/tmp/macast_mpvsocket1234 \
 
 每个用例每秒往标准输出记一行播放器与设备的状态, 失败时在测试报告里按时间还原经过.
 
+把弹幕画进画面的用例用应用内置的 FFmpeg 实际转码, 本机没有可用的 H.264 编码器时跳过.
+画面上的弹幕对不对只能由人来看: 设备是 Macast 时再给一个 `ANI_CAST_INTEROP_SCREENSHOTS=/path/to/directory`,
+这些用例把 mpv 当时的画面存到那个目录.
+
 播不了的媒体那个用例在 gmrender-resurrect 上要等约 45 秒: 它遇到播不了的媒体既不停止也不报错.
 
 ## iOS 模拟器

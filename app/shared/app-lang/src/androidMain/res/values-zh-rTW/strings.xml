@@ -851,6 +851,10 @@
     <string name="video_player_cast_always_relay">由本機轉送影片</string>
     <string name="video_player_cast_always_relay_description">電視無法自行播放時開啟. 開啟後投放期間需保持應用程式執行</string>
     <string name="video_player_cast_limitations">投放時電視上不顯示彈幕和外掛字幕</string>
+    <string name="video_player_cast_limitations_subtitles">投放時電視上不顯示外掛字幕</string>
+    <string name="video_player_cast_danmaku">在電視上顯示彈幕</string>
+    <string name="video_player_cast_danmaku_description">由本機將彈幕即時畫進影片. 較耗電, 投放期間需保持應用程式執行</string>
+    <string name="video_player_cast_danmaku_hint">彈幕由本機畫進影片, 投放期間請保持應用程式執行</string>
     <string name="video_player_cast_permission_required">需要允許存取區域網路中的裝置, 才能找到電視</string>
     <string name="video_player_cast_check_permission">如果一直找不到裝置, 請在系統設定中允許 Animeko 存取區域網路</string>
     <string name="video_player_cast_open_settings">前往設定</string>
