@@ -10,6 +10,7 @@
 package me.him188.ani.app.desktop
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.him188.ani.app.domain.foundation.HttpClientProvider
 import me.him188.ani.app.domain.foundation.ScopedHttpClientUserAgent
@@ -36,6 +37,8 @@ import me.him188.ani.utils.platform.isLinux
 import org.koin.core.context.GlobalContext
 import org.koin.mp.KoinPlatform
 import org.openani.mediamp.ffmpeg.FFmpegKit
+import org.openani.mediamp.mpv.MPVHandle
+import org.openani.mediamp.mpv.MpvMediampPlayer
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -53,6 +56,11 @@ object TestTasks {
 
             "mediamp-ffmpeg-smoke-test" -> {
                 checkMediampFfmpeg()
+                exitProcess(0)
+            }
+
+            "mediamp-mpv-load-test" -> {
+                checkMediampMpv()
                 exitProcess(0)
             }
 
@@ -113,6 +121,20 @@ object TestTasks {
             FFmpegKit().execute(listOf("-version"))
         }
         check(result.isSuccess) { "FFmpeg smoke test failed: $result" }
+    }
+
+    /**
+     * Loads libmpv and the FFmpeg libraries it links from the packaged runtime and creates a player,
+     * as playback does. The app only logs a native load failure at startup, so a library the running
+     * OS cannot load, for example one that links a system library newer than this macOS, is caught here.
+     */
+    private fun checkMediampMpv() {
+        val runtimeDirectory = File(System.getProperty("compose.application.resources.dir"))
+            .parentFile.absolutePath
+        MPVHandle.setRuntimeLibraryDirectory(runtimeDirectory, false)
+        val dispatcher = Dispatchers.Default.limitedParallelism(1)
+        MpvMediampPlayer(Any(), dispatcher, mainDispatcher = dispatcher).close()
+        logger.info { "mpv load check succeeded." }
     }
 
     // Asserts that JCEF can reach the INITIALIZED state under the same X11-fallback path
