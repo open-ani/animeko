@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.video_player_screenshot
+import me.him188.ani.app.videoplayer.ui.PlayerTooltip
 import org.jetbrains.compose.resources.stringResource
 
 /** 全屏时右侧按钮栏里的截图按钮, 与手势锁同款的悬浮样式. */
@@ -31,9 +32,12 @@ fun ScreenshotButton(
     PlayerFloatingButtonBox(
         modifier = modifier,
         content = {
-            IconButton(onClick) {
-                CompositionLocalProvider(LocalContentColor provides Color.White) {
-                    Icon(Icons.Rounded.PhotoCamera, contentDescription = stringResource(Lang.video_player_screenshot))
+            val text = stringResource(Lang.video_player_screenshot)
+            PlayerTooltip(text) {
+                IconButton(onClick) {
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        Icon(Icons.Rounded.PhotoCamera, contentDescription = text)
+                    }
                 }
             }
         },
