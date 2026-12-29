@@ -178,6 +178,18 @@ class KtorHttpDownloaderTest {
                             )
                         }
 
+                        "https://example.com/expired-key.m3u8" -> {
+                            respond(
+                                content = ENCRYPTED_MEDIA_PLAYLIST.replace("key.bin", "expired-key.bin"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        "https://example.com/expired-key.bin" -> {
+                            respond("sign expired", HttpStatusCode.Unauthorized)
+                        }
+
                         "https://example.com/key.bin" -> {
                             respond(
                                 content = HLS_ENCRYPTION_KEY,
@@ -238,6 +250,28 @@ class KtorHttpDownloaderTest {
                         "https://example.com/error.mkv" -> {
                             // 404 response for MKV
                             respond("Not found", HttpStatusCode.NotFound)
+                        }
+
+                        // 签名在分片创建后过期: Range 探测成功, 分片请求返回 401.
+                        "https://example.com/expired-sign.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            if (rangeHeader == "bytes=0-0") {
+                                handleMp4(rangeHeader)
+                            } else {
+                                countRangeAttempt(urlString, rangeHeader)
+                                respond("sign expired", HttpStatusCode.Unauthorized)
+                            }
+                        }
+
+                        // 分片请求被拒绝访问: Range 探测成功, 分片请求返回 403.
+                        "https://example.com/forbidden.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            if (rangeHeader == "bytes=0-0") {
+                                handleMp4(rangeHeader)
+                            } else {
+                                countRangeAttempt(urlString, rangeHeader)
+                                respond("Forbidden", HttpStatusCode.Forbidden)
+                            }
                         }
 
                         "https://example.com/no-range-support.mp4" -> {
@@ -646,6 +680,26 @@ class KtorHttpDownloaderTest {
 
         val header = fileSystem.read(outputPath) { readByteArray(8) }
         assertEquals("ftyp", header.decodeToString(startIndex = 4, endIndex = 8))
+    }
+
+    @Test
+    fun `download - HLS key answered with 401 is not retried and ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("expired-key")
+        downloader.downloadWithId(
+            url = "https://example.com/expired-key.m3u8",
+            downloadId = downloadId,
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(
+            1,
+            attempts["https://example.com/expired-key.bin"],
+            "An HLS key answered with 401 must be requested only once.",
+        )
+        assertTrue(state.error?.technicalMessage.orEmpty().contains("401"), state.error.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/expired-key.mp4")), "No output may be produced.")
     }
 
     @Test
@@ -1379,6 +1433,51 @@ class KtorHttpDownloaderTest {
         assertFalse(state.segments.single { it.rangeStart == SEGMENT_SIZE }.isDownloaded)
         assertTrue(state.error?.technicalMessage.orEmpty().contains("incomplete"), state.error.toString())
         assertFalse(fileSystem.exists(Path("$tempDir/always-truncated.mp4")), "No output may be produced.")
+    }
+
+    @Test
+    fun `download - segment answered with 401 is not retried and ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("expired-sign")
+        downloader.downloadWithId(
+            url = "https://example.com/expired-sign.mp4",
+            downloadId = downloadId,
+            // 默认 maxRetriesPerSegment = 100: 401 若进入重试, 同一分片会被请求 100 次.
+            options = DownloadOptions(maxConcurrentSegments = 1),
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(
+            1,
+            rangeAttempts.value["https://example.com/expired-sign.mp4#bytes=0-${SEGMENT_SIZE - 1}"],
+            "A segment answered with 401 must be requested only once.",
+        )
+        assertTrue(state.segments.none { it.isDownloaded }, state.segments.toString())
+        assertTrue(state.error?.technicalMessage.orEmpty().contains("401"), state.error.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/expired-sign.mp4")), "No output may be produced.")
+    }
+
+    @Test
+    fun `download - segment answered with 403 is not retried and ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("forbidden")
+        downloader.downloadWithId(
+            url = "https://example.com/forbidden.mp4",
+            downloadId = downloadId,
+            options = DownloadOptions(maxConcurrentSegments = 1),
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(
+            1,
+            rangeAttempts.value["https://example.com/forbidden.mp4#bytes=0-${SEGMENT_SIZE - 1}"],
+            "A segment answered with 403 must be requested only once.",
+        )
+        assertTrue(state.segments.none { it.isDownloaded }, state.segments.toString())
+        assertTrue(state.error?.technicalMessage.orEmpty().contains("403"), state.error.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/forbidden.mp4")), "No output may be produced.")
     }
 
     @Test
