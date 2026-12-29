@@ -201,6 +201,7 @@ class EpisodeSortTest {
             "int" to listOf(ep(1), ep(2), ep(3)),
             "float" to listOf(ep(1), ep("1.5"), ep("2"), ep(3)),
             "sp" to listOf(ep("SP1"), ep("SP2")),
+            "sp with no number" to listOf(ep("SP"), ep("SP0"), ep("SP1")),
             "int with sp" to listOf(ep(1), ep(3), ep("SP1")),
             "float with sp" to listOf(ep("1.5"), ep(3), ep("SP1")),
             "Normal lt Special" to listOf(ep(3), ep("SP2"), ep("SP3")),
@@ -246,6 +247,9 @@ class EpisodeSortTest {
             // Special and Normal
             Pair(ep("SP1"), ep("2")) to 1, // gt
             // Special and Special
+            Pair(ep("SP"), ep("SP")) to 0,
+            Pair(ep("SP"), ep("SP1")) to -1,
+            Pair(ep("SP1"), ep("SP")) to 1,
             Pair(ep("SP1"), ep("SP2")) to -1, // lt
             Pair(ep("SP1"), ep(BigNum("1"), SP)) to 0, // eq
             Pair(ep("SP2"), ep("SP1")) to 1, // gt

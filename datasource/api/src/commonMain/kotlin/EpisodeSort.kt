@@ -134,9 +134,7 @@ sealed class EpisodeSort : Comparable<EpisodeSort> {
             if (other is Special) { // Special and Special
                 val typeCom = type.compareTo(other.type) // Compare by type
                 if (typeCom != 0) return typeCom
-                if (number == null) return -1 // null < not null
-                if (other.number == null) return 0 // null == null
-                val numCom = number.compareTo(other.number) // Compare by num
+                val numCom = compareValues(number, other.number)
                 if (numCom != 0) return numCom
                 return raw.compareTo(other.raw) // Compare by raw when type is eq
             }
