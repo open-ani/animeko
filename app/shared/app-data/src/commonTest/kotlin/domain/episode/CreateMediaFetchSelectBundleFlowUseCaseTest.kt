@@ -11,6 +11,7 @@ package me.him188.ani.app.domain.episode
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -33,6 +34,7 @@ import me.him188.ani.app.domain.media.fetch.MediaSourceMediaFetcher
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.source.MediaFetchRequest
+import me.him188.ani.datasources.api.source.SubjectSourceNames
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
@@ -90,6 +92,20 @@ class CreateMediaFetchSelectBundleFlowUseCaseTest {
     }
 
     @Test
+    fun `source names change before any media is selected rebuilds the bundle with a new query`() = runBundleTest {
+        val first = assertNotNull(bundles.last())
+
+        info.value = infoWithSourceNames
+        testScope.runCurrent()
+
+        val second = assertNotNull(bundles.last())
+        assertNotSame(first, second)
+        assertEquals(2, fetcher.sessions.size)
+        assertSame(fetcher.sessions[1], second.mediaFetchSession)
+        assertEquals(sourceNames, second.mediaFetchSession.request.first().sourceNames)
+    }
+
+    @Test
     fun `info reload before any media is selected rebuilds the selector on the same query`() = runBundleTest {
         val first = assertNotNull(bundles.last())
 
@@ -125,6 +141,9 @@ class CreateMediaFetchSelectBundleFlowUseCaseTest {
         val initialInfo: SubjectEpisodeInfoBundle,
         /** 与 [initialInfo] 是同一集, 条目多了一集: 查询请求随之变化. */
         val infoWithNewEpisode: SubjectEpisodeInfoBundle,
+        /** 与 [initialInfo] 相同, 多了服务端下发的 [sourceNames]: 查询请求随之变化. */
+        val infoWithSourceNames: SubjectEpisodeInfoBundle,
+        val sourceNames: SubjectSourceNames,
         /** 用例发出的全部 bundle, 按发出顺序. */
         val bundles: List<MediaFetchSelectBundle?>,
         val fetcher: RecordingMediaFetcher,
@@ -166,6 +185,10 @@ class CreateMediaFetchSelectBundleFlowUseCaseTest {
             val newEpisode = collection.episodes.last().run {
                 copy(episodeInfo = episodeInfo.copy(episodeId = 99999, sort = EpisodeSort(99), ep = EpisodeSort(99)))
             }
+            val sourceNames = SubjectSourceNames(
+                searchKeywords = listOf("站点上的名字"),
+                names = listOf(SubjectSourceNames.SourceName("站点上的名字")),
+            )
             val info = MutableStateFlow<SubjectEpisodeInfoBundle?>(initialInfo)
             val bundles = mutableListOf<MediaFetchSelectBundle?>()
             backgroundScope.launch { useCase(info).collect { bundles += it } }
@@ -176,6 +199,8 @@ class CreateMediaFetchSelectBundleFlowUseCaseTest {
                 info = info,
                 initialInfo = initialInfo,
                 infoWithNewEpisode = createInfoBundle(collection.episodes + newEpisode),
+                infoWithSourceNames = createInfoBundle(collection.episodes, sourceNames),
+                sourceNames = sourceNames,
                 bundles = bundles,
                 fetcher = fetcher,
                 media = TestMediaList[0],
@@ -187,8 +212,13 @@ class CreateMediaFetchSelectBundleFlowUseCaseTest {
 
     private fun createInfoBundle(
         episodes: List<EpisodeCollectionInfo>,
+        sourceNames: SubjectSourceNames? = null,
     ): SubjectEpisodeInfoBundle {
-        val collection = TestSubjectCollections[0].copy(episodes = episodes)
+        val base = TestSubjectCollections[0]
+        val collection = base.copy(
+            subjectInfo = base.subjectInfo.copy(sourceNames = sourceNames),
+            episodes = episodes,
+        )
         val episode = collection.episodes[0]
         return SubjectEpisodeInfoBundle(
             collection.subjectInfo.subjectId,
