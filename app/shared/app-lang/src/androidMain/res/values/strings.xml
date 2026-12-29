@@ -1877,6 +1877,11 @@
     <string name="subject_episode_danmaku_text_conversion_reset_overrides">Reset overrides</string>
     <string name="subject_episode_danmaku_sources_empty">No danmaku sources available</string>
     <string name="video_player_screenshot">Screenshot</string>
+    <string name="video_player_back">Back</string>
+    <string name="video_player_enter_fullscreen">Fullscreen</string>
+    <string name="video_player_exit_fullscreen">Exit fullscreen</string>
+    <string name="video_player_lock_screen">Lock screen</string>
+    <string name="video_player_unlock_screen">Unlock screen</string>
     <string name="video_player_screenshot_share">Share</string>
     <string name="video_player_screenshot_copy">Copy</string>
     <string name="video_player_screenshot_copy_failed">Could not copy the screenshot</string>

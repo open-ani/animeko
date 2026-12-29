@@ -1870,6 +1870,11 @@
     <string name="subject_episode_danmaku_text_conversion_reset_overrides">重設個別設定</string>
     <string name="subject_episode_danmaku_sources_empty">暫無可用彈幕來源</string>
     <string name="video_player_screenshot">截圖</string>
+    <string name="video_player_back">返回</string>
+    <string name="video_player_enter_fullscreen">全螢幕</string>
+    <string name="video_player_exit_fullscreen">結束全螢幕</string>
+    <string name="video_player_lock_screen">鎖定螢幕</string>
+    <string name="video_player_unlock_screen">解除鎖定螢幕</string>
     <string name="video_player_screenshot_share">分享</string>
     <string name="video_player_screenshot_copy">複製</string>
     <string name="video_player_screenshot_copy_failed">複製截圖失敗</string>
