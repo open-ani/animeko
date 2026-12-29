@@ -7,18 +7,7 @@
  * https://github.com/open-ani/ani/blob/main/LICENSE
  */
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.ClientRequestException
-import io.ktor.client.request.header
-import io.ktor.client.request.parameter
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
-import io.ktor.http.content.OutgoingContent
-import io.ktor.http.contentType
-import io.ktor.util.cio.readChannel
-import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.runBlocking
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -43,7 +32,6 @@ import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import java.io.File
 import java.net.URI
-import java.security.MessageDigest
 import javax.inject.Inject
 
 /**
@@ -229,27 +217,16 @@ abstract class ReleaseUploadTask : DefaultTask() {
 
         try {
             runBlocking {
-                HttpClient(OkHttp) {
-                    expectSuccess = true
-                }.use { client ->
-                    uploadFileToGitHub(
+                createReleaseUploadHttpClient().use { client ->
+                    val uploader = GitHubReleaseAssetUploader(
                         client = client,
                         repository = repository,
                         releaseId = releaseId,
                         token = token,
-                        file = file,
-                        fileName = name,
-                        contentType = ContentType.parse(contentType),
+                        log = { logger.lifecycle(it) },
                     )
-                    uploadFileToGitHub(
-                        client = client,
-                        repository = repository,
-                        releaseId = releaseId,
-                        token = token,
-                        file = sha1File,
-                        fileName = sha1FileName,
-                        contentType = ContentType.Text.Plain,
-                    )
+                    uploader.upload(file, name, ContentType.parse(contentType))
+                    uploader.upload(sha1File, sha1FileName, ContentType.Text.Plain)
 
                     if (uploadToS3.get()) {
                         putS3Object(tag, name, file, contentType)
@@ -259,44 +236,6 @@ abstract class ReleaseUploadTask : DefaultTask() {
             }
         } finally {
             sha1File.delete()
-        }
-    }
-
-    private suspend fun uploadFileToGitHub(
-        client: HttpClient,
-        repository: String,
-        releaseId: String,
-        token: String,
-        file: File,
-        fileName: String,
-        contentType: ContentType,
-    ): Boolean {
-        return try {
-            client.post("https://uploads.github.com/repos/$repository/releases/$releaseId/assets") {
-                header("Authorization", "Bearer $token")
-                header("Accept", "application/vnd.github+json")
-                parameter("name", fileName)
-                contentType(contentType)
-                setBody(
-                    object : OutgoingContent.ReadChannelContent() {
-                        override val contentType: ContentType
-                            get() = contentType
-
-                        override val contentLength: Long
-                            get() = file.length()
-
-                        override fun readFrom(): ByteReadChannel = file.readChannel()
-                    },
-                )
-            }
-            true
-        } catch (e: ClientRequestException) {
-            if (e.response.status.value == 422) {
-                logger.lifecycle("Asset already exists: $fileName")
-                false
-            } else {
-                throw e
-            }
         }
     }
 
@@ -339,18 +278,7 @@ abstract class ReleaseUploadTask : DefaultTask() {
                 "Required property '$name' is missing. Configure it as a task input from the build script.",
             )
 
-    private fun computeSha1Checksum(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-1")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var bytesRead = input.read(buffer)
-            while (bytesRead != -1) {
-                digest.update(buffer, 0, bytesRead)
-                bytesRead = input.read(buffer)
-            }
-        }
-        return digest.digest().joinToString(separator = "") { "%02x".format(it) }
-    }
+    private fun computeSha1Checksum(file: File): String = file.hexDigest("SHA-1")
 }
 
 @DisableCachingByDefault(because = "Uploads release artifacts to external services")
