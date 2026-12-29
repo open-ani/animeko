@@ -178,6 +178,18 @@ class KtorHttpDownloaderTest {
                             )
                         }
 
+                        "https://example.com/expired-key.m3u8" -> {
+                            respond(
+                                content = ENCRYPTED_MEDIA_PLAYLIST.replace("key.bin", "expired-key.bin"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        "https://example.com/expired-key.bin" -> {
+                            respond("sign expired", HttpStatusCode.Unauthorized)
+                        }
+
                         "https://example.com/key.bin" -> {
                             respond(
                                 content = HLS_ENCRYPTION_KEY,
@@ -668,6 +680,26 @@ class KtorHttpDownloaderTest {
 
         val header = fileSystem.read(outputPath) { readByteArray(8) }
         assertEquals("ftyp", header.decodeToString(startIndex = 4, endIndex = 8))
+    }
+
+    @Test
+    fun `download - HLS key answered with 401 is not retried and ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("expired-key")
+        downloader.downloadWithId(
+            url = "https://example.com/expired-key.m3u8",
+            downloadId = downloadId,
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(
+            1,
+            attempts["https://example.com/expired-key.bin"],
+            "An HLS key answered with 401 must be requested only once.",
+        )
+        assertTrue(state.error?.technicalMessage.orEmpty().contains("401"), state.error.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/expired-key.mp4")), "No output may be produced.")
     }
 
     @Test
