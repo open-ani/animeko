@@ -133,6 +133,7 @@ import me.him188.ani.app.domain.session.SessionManager
 import me.him188.ani.app.domain.session.SessionStateProvider
 import me.him188.ani.app.domain.settings.ProxyProvider
 import me.him188.ani.app.domain.settings.SettingsBasedProxyProvider
+import me.him188.ani.app.domain.settings.SystemProxyProvider
 import me.him188.ani.app.domain.torrent.TorrentManager
 import me.him188.ani.app.domain.update.UpdateManager
 import me.him188.ani.app.domain.watchtogether.LocalPlaybackBridge
@@ -178,7 +179,8 @@ private fun KoinApplication.otherModules(
     enableMediaCache: Boolean,
 ) = module {
     // Application services
-    single<ProxyProvider> { SettingsBasedProxyProvider(get(), coroutineScope) }
+    single { SystemProxyProvider(coroutineScope) }
+    single<ProxyProvider> { SettingsBasedProxyProvider(get(), coroutineScope, get()) }
     single<SessionManager> {
         SessionManager(
             tokenRepository = get(),

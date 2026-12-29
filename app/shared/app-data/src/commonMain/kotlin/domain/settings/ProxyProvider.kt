@@ -11,19 +11,17 @@ package me.him188.ani.app.domain.settings
 
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.isActive
 import me.him188.ani.app.data.models.preference.ProxyConfig
 import me.him188.ani.app.data.models.preference.ProxyMode
@@ -61,46 +59,45 @@ data class FlowProxyProvider(
 
 class SystemProxyProvider(
     backgroundScope: CoroutineScope,
-    private val detector: SystemProxyDetector = SystemProxyDetector.instance,
+    detector: SystemProxyDetector? = null,
 ) : ProxyProvider {
     private val logger = logger<SystemProxyDetector>()
 
     override val proxy: Flow<ProxyConfig?> = flow {
+        val platformDetector = detector ?: SystemProxyDetector.instance
         while (currentCoroutineContext().isActive) {
-            emit(detector.detect()?.let { ProxyConfig(url = it.url.toString()) })
-            delay(detector.refreshInterval)
+            emit(platformDetector.detect()?.let { ProxyConfig(url = it.url.toString()) })
+            delay(platformDetector.refreshInterval)
         }
     }.distinctUntilChanged()
         .onEach {
             logger.info { "Detected system proxy: $it" }
         }
-        .shareIn(backgroundScope, started = SharingStarted.WhileSubscribed(), replay = 1)
+        .shareIn(backgroundScope, started = SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
 }
 
 
 class SettingsBasedProxyProvider(
     private val settingsRepository: SettingsRepository,
     backgroundScope: CoroutineScope,
+    systemProxyProvider: SystemProxyProvider = SystemProxyProvider(backgroundScope),
 ) : ProxyProvider by ProxySettingsFlowProxyProvider(
-    settingsRepository.proxySettings.flow, backgroundScope,
+    settingsRepository.proxySettings.flow, backgroundScope, systemProxyProvider,
 )
 
 class ProxySettingsFlowProxyProvider(
     private val flow: Flow<ProxySettings>,
     backgroundScope: CoroutineScope,
+    private val systemProxyProvider: SystemProxyProvider = SystemProxyProvider(backgroundScope),
 ) : ProxyProvider {
     override val proxy: Flow<ProxyConfig?> by lazy {
         flow.map { it.default }
             .distinctUntilChanged()
-            .transformLatest { settings ->
-                coroutineScope {
-                    val provider = when (settings.mode) {
-                        ProxyMode.DISABLED -> NoProxyProvider
-                        ProxyMode.SYSTEM -> SystemProxyProvider(this)
-                        ProxyMode.CUSTOM -> ConstantProxyProvider(settings.customConfig)
-                    }
-
-                    emitAll(provider.proxy)
+            .flatMapLatest { settings ->
+                when (settings.mode) {
+                    ProxyMode.DISABLED -> NoProxyProvider.proxy
+                    ProxyMode.SYSTEM -> systemProxyProvider.proxy
+                    ProxyMode.CUSTOM -> ConstantProxyProvider(settings.customConfig).proxy
                 }
             }
             .shareIn(backgroundScope, started = SharingStarted.WhileSubscribed(), replay = 1)
