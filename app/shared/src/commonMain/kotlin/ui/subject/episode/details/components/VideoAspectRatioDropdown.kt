@@ -9,14 +9,8 @@
 
 package me.him188.ani.app.ui.subject.episode.details.components
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.video_player_aspect_ratio
 import me.him188.ani.app.videoplayer.ui.VideoAspectRatioControllerState
@@ -33,19 +27,15 @@ fun VideoAspectRatioDropdown(
         expanded = showDropdown,
         onDismissRequest = onDismissRequest,
     ) {
-        Text(
-            stringResource(Lang.video_player_aspect_ratio),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.titleSmall,
-        )
+        PlayerOptionMenuTitle(stringResource(Lang.video_player_aspect_ratio))
         VideoAspectRatioControllerState.Entries.forEach { item ->
-            DropdownMenuItem(
-                text = { Text(renderAspectRatioMode(item)) },
+            PlayerOptionMenuItem(
+                text = renderAspectRatioMode(item),
+                selected = item == videoAspectRatioControllerState.currentMode,
                 onClick = {
                     videoAspectRatioControllerState.setMode(item)
                     onDismissRequest()
                 },
-                enabled = item != videoAspectRatioControllerState.currentMode,
             )
         }
     }

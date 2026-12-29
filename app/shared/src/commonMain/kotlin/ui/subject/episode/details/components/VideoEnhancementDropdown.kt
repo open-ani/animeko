@@ -10,11 +10,7 @@
 package me.him188.ani.app.ui.subject.episode.details.components
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,31 +44,23 @@ fun VideoEnhancementDropdown(
         // Popup hosts can measure with unbounded height; the menu's scroll viewport must be finite.
         modifier = modifier.heightIn(max = 320.dp),
     ) {
-        Text(
-            title,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.titleSmall,
-        )
+        PlayerOptionMenuTitle(title)
         listOf(
             VideoEnhancementMode.PERFORMANCE,
             VideoEnhancementMode.QUALITY,
             VideoEnhancementMode.OFF,
         ).forEach { item ->
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        when (item) {
-                            VideoEnhancementMode.OFF -> offText
-                            VideoEnhancementMode.PERFORMANCE -> performanceText
-                            VideoEnhancementMode.QUALITY -> qualityText
-                        },
-                    )
+            PlayerOptionMenuItem(
+                text = when (item) {
+                    VideoEnhancementMode.OFF -> offText
+                    VideoEnhancementMode.PERFORMANCE -> performanceText
+                    VideoEnhancementMode.QUALITY -> qualityText
                 },
+                selected = item == mode,
                 onClick = {
                     videoEnhancement.setMode(item)
                     onDismissRequest()
                 },
-                enabled = item != mode,
             )
         }
     }
