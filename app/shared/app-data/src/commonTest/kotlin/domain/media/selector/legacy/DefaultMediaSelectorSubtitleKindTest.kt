@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -22,6 +22,7 @@ import me.him188.ani.utils.platform.Arch
 import me.him188.ani.utils.platform.Platform
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /**
  * @suppress 已弃用, 新的 test 使用 [me.him188.ani.app.domain.media.selector.testFramework.TestMediaFetchSessionBuilder].
@@ -114,43 +115,51 @@ class DefaultMediaSelectorSubtitleKindTest : AbstractDefaultMediaSelectorTest() 
 sealed class DefaultMediaSelectorSubtitleKindPlatformTest(
     platform: Platform
 ) : AbstractDefaultMediaSelectorTest() {
-    class MacOS : DefaultMediaSelectorSubtitleKindPlatformTest(Platform.MacOS(Arch.AARCH64)) {
-        @Test
-        fun `does not select CLOSED_OR_EXTERNAL_DISCOVER`() = runTest {
-            val target: DefaultMedia
-            addMedia(
-                media(alliance = "字幕组1", subtitleKind = SubtitleKind.CLOSED_OR_EXTERNAL_DISCOVER),
-                media(alliance = "字幕组2").also { target = it },
-                media(alliance = "字幕组3"),
-                media(alliance = "字幕组4"),
-                media(alliance = "字幕组5"),
-            )
-            savedDefaultPreference.value = DEFAULT_PREFERENCE
-            assertEquals(target, selector.trySelectDefault())
-        }
-
-        @Test
-        fun `does not select CLOSED`() = runTest {
-            val target: DefaultMedia
-            addMedia(
-                media(alliance = "字幕组1", subtitleKind = SubtitleKind.CLOSED),
-                media(alliance = "字幕组2").also { target = it },
-                media(alliance = "字幕组3"),
-                media(alliance = "字幕组4"),
-                media(alliance = "字幕组5"),
-            )
-            savedDefaultPreference.value = DEFAULT_PREFERENCE
-            assertEquals(target, selector.trySelectDefault())
-        }
-    }
-
+    class MacOS : DefaultMediaSelectorSubtitleKindPlatformTest(Platform.MacOS(Arch.AARCH64))
     class Windows : DefaultMediaSelectorSubtitleKindPlatformTest(Platform.Windows(Arch.X86_64))
+    class Linux : DefaultMediaSelectorSubtitleKindPlatformTest(Platform.Linux(Arch.X86_64))
     class Android : DefaultMediaSelectorSubtitleKindPlatformTest(Platform.Android(Arch.ARMV8A))
 
     // TODO: Test DefaultMediaSelectorSubtitleKindPlatformTest for iOS
 
     init {
         setSubtitlePreferences(MediaSelectorSubtitlePreferences.Companion.forPlatform(platform))
+    }
+
+    @Test
+    fun `selects CLOSED`() = runTest {
+        val target: DefaultMedia
+        addMedia(
+            media(alliance = "字幕组1", subtitleKind = SubtitleKind.CLOSED).also { target = it },
+            media(alliance = "字幕组2"),
+        )
+        savedDefaultPreference.value = DEFAULT_PREFERENCE
+        assertEquals(target, selector.trySelectDefault())
+    }
+
+    @Test
+    fun `CLOSED only media is not excluded`() = runTest { // #2877
+        val target: DefaultMedia
+        addMedia(
+            media(alliance = "LoliHouse", subtitleKind = SubtitleKind.CLOSED).also { target = it },
+        )
+        selector.filteredCandidates.first().single().run {
+            assertEquals(target, result)
+            assertNull(exclusionReason)
+        }
+        savedDefaultPreference.value = DEFAULT_PREFERENCE
+        assertEquals(target, selector.trySelectDefault())
+    }
+
+    @Test
+    fun `selects CLOSED_OR_EXTERNAL_DISCOVER`() = runTest {
+        val target: DefaultMedia
+        addMedia(
+            media(alliance = "字幕组1", subtitleKind = SubtitleKind.CLOSED_OR_EXTERNAL_DISCOVER).also { target = it },
+            media(alliance = "字幕组2"),
+        )
+        savedDefaultPreference.value = DEFAULT_PREFERENCE
+        assertEquals(target, selector.trySelectDefault())
     }
 
     @Test
