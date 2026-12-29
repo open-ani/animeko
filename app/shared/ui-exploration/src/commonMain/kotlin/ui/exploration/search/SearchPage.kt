@@ -211,11 +211,13 @@ fun SearchPage(
                         )
 
                         coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            val shouldAnimateScroll = didSwitchLayout &&
+                            val shouldScroll = didSwitchLayout &&
                                     navigator.currentDestination?.pane != ListDetailPaneScaffoldRole.Detail
                             navigator.navigateTo(ListDetailPaneScaffoldRole.Detail)
-                            if (shouldAnimateScroll) {
-                                gridState.animateScrollToItem(index)
+                            if (shouldScroll) {
+                                // 进入分栏时列表窗格的宽度还在动画中, 网格会以不同的列数测量.
+                                // 此时滚动会让 LazyGrid 预取时用到不一致的列数而越界 (#3779), 所以只请求位置, 在下一次测量时生效.
+                                gridState.requestScrollToItem(index)
                             }
                         }
                     },
