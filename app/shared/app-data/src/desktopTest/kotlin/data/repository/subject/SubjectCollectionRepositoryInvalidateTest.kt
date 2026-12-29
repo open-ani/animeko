@@ -14,6 +14,7 @@ import androidx.paging.PagingDataPresenter
 import app.cash.turbine.test
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -84,7 +85,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * 覆盖: 服务端没有该条目时删除 / 保留其他条目并重置 lastFetched / 剧集级联删除 / 空列表与未知 id / 全部失效 /
  * 失效后条目页重新拉取 / 服务端仍有收藏时重新拉取覆盖 / 未收藏时删除 / 网络失败保留 / 已在展示的分页器跟着更新 / 失效事件 /
- * 重新拉取的并行度上限与首次失败后不再发起新的拉取.
+ * 重新拉取的并行度上限与首次失败后不再发起新的拉取 / 保存过程中取消时仍保存剧集.
  */
 class SubjectCollectionRepositoryInvalidateTest {
 
@@ -213,10 +214,25 @@ class SubjectCollectionRepositoryInvalidateTest {
         override val eventFlow: Flow<SessionEvent> = emptyFlow()
     }
 
+    /**
+     * 保存单个条目后调用 [onUpserted], 用于在保存条目与保存剧集之间取消.
+     */
+    private class HookedSubjectCollectionDao(
+        private val delegate: SubjectCollectionDao,
+    ) : SubjectCollectionDao by delegate {
+        var onUpserted: () -> Unit = {}
+
+        override suspend fun upsert(item: SubjectCollectionEntity) {
+            delegate.upsert(item)
+            onUpserted()
+        }
+    }
+
     private class Fixture(
         val database: AniDatabase,
         val service: FakeSubjectService,
         val repository: SubjectCollectionRepository,
+        val repositoryDao: HookedSubjectCollectionDao,
     ) {
         val dao: SubjectCollectionDao get() = database.subjectCollection()
     }
@@ -228,6 +244,7 @@ class SubjectCollectionRepositoryInvalidateTest {
             val episodeService = EpisodeServiceImpl(UnusedSubjectsApi, UnusedBangumiClient)
             val animeScheduleRepository = AnimeScheduleRepository(AnimeScheduleService(UnusedScheduleApi))
             val getEpisodeTypeFiltersUseCase = GetEpisodeTypeFiltersUseCase { flowOf(EpisodeType.entries) }
+            val repositoryDao = HookedSubjectCollectionDao(database.subjectCollection())
             lateinit var repository: SubjectCollectionRepositoryImpl
             val episodeCollectionRepository = EpisodeCollectionRepository(
                 subjectDao = database.subjectCollection(),
@@ -240,7 +257,7 @@ class SubjectCollectionRepositoryInvalidateTest {
             )
             repository = SubjectCollectionRepositoryImpl(
                 subjectService = service,
-                subjectCollectionDao = database.subjectCollection(),
+                subjectCollectionDao = repositoryDao,
                 subjectRelationsDao = database.subjectRelations(),
                 episodeCollectionRepository = episodeCollectionRepository,
                 animeScheduleRepository = animeScheduleRepository,
@@ -250,7 +267,7 @@ class SubjectCollectionRepositoryInvalidateTest {
                 nsfwModeSettingsFlow = flowOf(NsfwMode.DISPLAY),
                 getEpisodeTypeFiltersUseCase = getEpisodeTypeFiltersUseCase,
             )
-            Fixture(database, service, repository).block()
+            Fixture(database, service, repository, repositoryDao).block()
         } finally {
             database.close()
         }
@@ -845,6 +862,22 @@ class SubjectCollectionRepositoryInvalidateTest {
         // 行保留, lastFetched 已置 0
         assertEquals(0, assertNotNull(dao.findById(1).first()).lastFetched)
         assertEquals(0, dao.lastFetched(null))
+    }
+
+    @Test
+    fun `INV-21 保存条目后立即取消时仍保存剧集`() = runRepositoryTest {
+        service.serverSubjects[1] = serverSubject(1, episodeIds = listOf(11, 12))
+
+        val job = CoroutineScope(coroutineContext).launch(start = CoroutineStart.LAZY) {
+            repository.subjectCollectionFlow(1).collect { }
+        }
+        repositoryDao.onUpserted = { job.cancel() }
+        job.start()
+        withTimeout(10.seconds) { job.join() }
+
+        // 条目已视为最新, 缓存过期前不会重新拉取, 因此必须有剧集
+        assertTrue(assertNotNull(dao.findById(1).first()).lastFetched > 0)
+        assertEquals(listOf(11, 12), database.episodeCollection().listIdBySubjectId(1).first())
     }
 
     // endregion
