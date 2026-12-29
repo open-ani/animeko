@@ -832,6 +832,7 @@
     <string name="video_player_off">關閉</string>
     <string name="video_player_on">開啟</string>
     <string name="video_player_performance">效能優先</string>
+    <string name="video_player_balanced">均衡</string>
     <string name="video_player_quality">最高品質</string>
     <string name="video_player_video_enhancement">畫質增強</string>
     <string name="video_player_subtitle">字幕</string>

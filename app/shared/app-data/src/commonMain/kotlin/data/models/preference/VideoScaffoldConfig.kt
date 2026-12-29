@@ -36,11 +36,33 @@ enum class FullscreenSwitchMode {
     ONLY_IN_CONTROLLER
 }
 
+/**
+ * [VideoScaffoldConfig.videoEnhancementDefaultMode] 的类型, 已经发布并持久化. 不要再加常量: 旧版本解码到不认识的常量会失败,
+ * 整个 [VideoScaffoldConfig] 回退为默认值, 设置备份也无法导入. 新的档位加到 [VideoEnhancementTier].
+ */
 @Serializable
 enum class VideoEnhancementDefaultMode {
     OFF,
     PERFORMANCE,
     QUALITY,
+}
+
+/**
+ * 默认画质增强档位, 从轻到重. 用 [VideoScaffoldConfig.videoEnhancementDefaultTier] 读,
+ * 用 [VideoScaffoldConfig.withVideoEnhancementDefaultTier] 写. 播放器运行时的档位是 video-player 的 `VideoEnhancementMode`.
+ *
+ * @property legacyMode 同时写入 [VideoScaffoldConfig.videoEnhancementDefaultMode] 的最接近的已发布档位,
+ * 不认识这个档位的版本使用它. 新增档位时要为它选一个.
+ */
+enum class VideoEnhancementTier(val legacyMode: VideoEnhancementDefaultMode) {
+    OFF(VideoEnhancementDefaultMode.OFF),
+    PERFORMANCE(VideoEnhancementDefaultMode.PERFORMANCE),
+
+    /**
+     * 只有桌面端提供单独的均衡档位. 其他平台进入播放器时使用 [QUALITY].
+     */
+    BALANCED(VideoEnhancementDefaultMode.QUALITY),
+    QUALITY(VideoEnhancementDefaultMode.QUALITY),
 }
 
 /**
@@ -103,7 +125,10 @@ data class VideoScaffoldConfig @SerializationOnly constructor(
      * 悬浮或拖动播放进度条时显示视频帧预览.
      */
     val enableFramePreview: Boolean = true,
-    /** 进入播放器时使用的默认超分档位. */
+    /**
+     * 进入播放器时使用的默认画质增强档位中旧版本认识的部分. 读写用 [videoEnhancementDefaultTier] 和
+     * [withVideoEnhancementDefaultTier].
+     */
     val videoEnhancementDefaultMode: VideoEnhancementDefaultMode = VideoEnhancementDefaultMode.OFF,
     /**
      * 在编辑弹幕时暂停视频.
@@ -235,6 +260,15 @@ data class VideoScaffoldConfig @SerializationOnly constructor(
      * @since 6.6
      */
     val castDanmaku: Boolean = false,
+    /**
+     * 默认画质增强档位 ([VideoEnhancementTier.name]), 细化 [videoEnhancementDefaultMode]. `null` 表示由旧版本写入.
+     *
+     * 存为字符串而不是枚举: 旧版本会忽略这个键, 以后新增的档位在本版本读出时回退到 [videoEnhancementDefaultMode],
+     * 都不会解码失败. 读写用 [videoEnhancementDefaultTier] 和 [withVideoEnhancementDefaultTier].
+     *
+     * @since 6.6
+     */
+    val videoEnhancementDefaultTierName: String? = null,
     // WARNING: if you add new property here, review Companion properties.
     @Suppress("PropertyName") @Transient val _placeholder: Int = 0,
 ) {
@@ -245,6 +279,27 @@ data class VideoScaffoldConfig @SerializationOnly constructor(
     val effectiveHlsAdFilteringMode: HlsAdFilteringMode
         get() = hlsAdFilteringMode
             ?: if (enableHlsAdFiltering) HlsAdFilteringMode.SMART else HlsAdFilteringMode.OFF
+
+    /**
+     * 进入播放器时使用的默认画质增强档位. 使用 [videoEnhancementDefaultTierName], 除非本版本不认识它,
+     * 或者它与 [videoEnhancementDefaultMode] 不一致 (旧字段之后被单独改过); 这两种情况使用 [videoEnhancementDefaultMode].
+     */
+    val videoEnhancementDefaultTier: VideoEnhancementTier
+        get() = VideoEnhancementTier.entries.firstOrNull {
+            it.name == videoEnhancementDefaultTierName && it.legacyMode == videoEnhancementDefaultMode
+        } ?: when (videoEnhancementDefaultMode) {
+            VideoEnhancementDefaultMode.OFF -> VideoEnhancementTier.OFF
+            VideoEnhancementDefaultMode.PERFORMANCE -> VideoEnhancementTier.PERFORMANCE
+            VideoEnhancementDefaultMode.QUALITY -> VideoEnhancementTier.QUALITY
+        }
+
+    /**
+     * 设置默认画质增强档位, 同时把 [VideoEnhancementTier.legacyMode] 写入 [videoEnhancementDefaultMode] 供旧版本使用.
+     */
+    fun withVideoEnhancementDefaultTier(tier: VideoEnhancementTier): VideoScaffoldConfig = copy(
+        videoEnhancementDefaultMode = tier.legacyMode,
+        videoEnhancementDefaultTierName = tier.name,
+    )
 
     /**
      * 应用新的可调倍速范围，并将依赖该范围的值限制在其中。

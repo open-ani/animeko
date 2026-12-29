@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.video_player_balanced
 import me.him188.ani.app.ui.lang.video_player_off
 import me.him188.ani.app.ui.lang.video_player_performance
 import me.him188.ani.app.ui.lang.video_player_quality
@@ -35,6 +36,7 @@ fun VideoEnhancementDropdown(
     val mode by videoEnhancement.mode.collectAsState()
     val title = stringResource(Lang.video_player_video_enhancement)
     val performanceText = stringResource(Lang.video_player_performance)
+    val balancedText = stringResource(Lang.video_player_balanced)
     val qualityText = stringResource(Lang.video_player_quality)
     val offText = stringResource(Lang.video_player_off)
 
@@ -47,13 +49,15 @@ fun VideoEnhancementDropdown(
         PlayerOptionMenuTitle(title)
         listOf(
             VideoEnhancementMode.PERFORMANCE,
+            VideoEnhancementMode.BALANCED,
             VideoEnhancementMode.QUALITY,
             VideoEnhancementMode.OFF,
-        ).forEach { item ->
+        ).filter { it in videoEnhancement.supportedModes }.forEach { item ->
             PlayerOptionMenuItem(
                 text = when (item) {
                     VideoEnhancementMode.OFF -> offText
                     VideoEnhancementMode.PERFORMANCE -> performanceText
+                    VideoEnhancementMode.BALANCED -> balancedText
                     VideoEnhancementMode.QUALITY -> qualityText
                 },
                 selected = item == mode,
