@@ -89,6 +89,10 @@ import me.him188.ani.app.ui.subject.episode.video.sidesheet.MediaSelectorSheet
 import me.him188.ani.app.ui.subject.episode.video.sidesheet.rememberTestEpisodeSelectorState
 import me.him188.ani.app.ui.watchtogether.LocalWatchTogetherPlayerController
 import me.him188.ani.app.ui.watchtogether.WatchTogetherPlayerController
+import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.subject_episode_more_options
+import me.him188.ani.app.videoplayer.media.BoostLevel
+import me.him188.ani.app.videoplayer.media.VolumeBoost
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.NoOpPlaybackSpeedController
 import me.him188.ani.app.videoplayer.ui.NoOpVideoAspectRatio
@@ -128,6 +132,7 @@ import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.source.UriMediaData
 import org.openani.mediamp.test.TestMediampPlayer
 import kotlin.test.Test
+import org.jetbrains.compose.resources.stringResource
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -236,6 +241,7 @@ class EpisodeVideoControllerTest {
         playerControllerState: PlayerControllerState = controllerState,
         onToggleDanmaku: () -> Unit = {},
         audioController: LevelController = NoOpLevelController,
+        volumeBoost: VolumeBoost? = null,
         playbackSpeed: PlaybackSpeed = NoOpPlaybackSpeedController,
         onCommitPlaybackSpeed: (Float) -> Unit = {},
         opEdSkipDuration: Duration = 85.seconds,
@@ -321,6 +327,7 @@ class EpisodeVideoControllerTest {
                     cacheProgressInfoFlow = cacheProgressInfoFlow,
                     framePreview = framePreview,
                     audioController = audioController,
+                    volumeBoost = volumeBoost,
                     brightnessController = NoOpLevelController,
                     playbackSpeedControllerState = remember(playbackSpeed) {
                         PlaybackSpeedControllerState(
@@ -562,6 +569,31 @@ class EpisodeVideoControllerTest {
                 assertEquals((durationSeconds + 5) * 1_000L, playerState.currentPositionMillis.value)
             }
         }
+    }
+
+    @Test
+    fun `touch player menu applies local volume boost`() = runAniComposeUiTest {
+        val boost = object : VolumeBoost {
+            override val boostLevel = MutableStateFlow(BoostLevel.OFF)
+            override fun setBoostLevel(level: BoostLevel) {
+                boostLevel.value = level
+            }
+        }
+        val visible = PlayerControllerState(NORMAL_VISIBLE)
+        lateinit var moreOptions: String
+        setContent {
+            moreOptions = stringResource(Lang.subject_episode_more_options)
+            Player(GestureFamily.TOUCH, playerControllerState = visible, volumeBoost = boost)
+        }
+
+        onNodeWithContentDescription(moreOptions).performTouchInput { click() }
+        val menu = onNodeWithTag("volume-boost")
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { menu.exists() }
+        menu.performTouchInput { click() }
+        val high = onNodeWithText("+6 dB")
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { high.exists() }
+        high.performTouchInput { click() }
+        runOnIdle { assertEquals(BoostLevel.HIGH, boost.boostLevel.value) }
     }
 
     @Test

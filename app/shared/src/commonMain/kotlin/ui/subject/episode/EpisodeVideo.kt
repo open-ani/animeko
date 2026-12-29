@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -110,6 +111,7 @@ import me.him188.ani.app.ui.lang.video_player_cast
 import me.him188.ani.app.ui.lang.video_player_stats_title_hide
 import me.him188.ani.app.ui.lang.video_player_stats_title_show
 import me.him188.ani.app.ui.lang.video_player_video_enhancement
+import me.him188.ani.app.ui.lang.video_player_volume_boost
 import me.him188.ani.app.ui.lang.watch_together_title
 import me.him188.ani.app.ui.mediafetch.TestMediaSourceResultListPresentation
 import me.him188.ani.app.ui.mediaselect.MediaSelectorMode
@@ -133,6 +135,9 @@ import me.him188.ani.app.ui.subject.episode.video.sidesheet.MediaSelectorSheet
 import me.him188.ani.app.ui.subject.episode.video.sidesheet.rememberTestEpisodeSelectorState
 import me.him188.ani.app.ui.subject.episode.video.topbar.EpisodePlayerTitle
 import me.him188.ani.app.ui.watchtogether.LocalWatchTogetherPlayerController
+import me.him188.ani.app.videoplayer.media.BoostLevel
+import me.him188.ani.app.videoplayer.media.VolumeBoost
+import me.him188.ani.app.videoplayer.ui.label
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.MutablePlayerFullscreenState
 import me.him188.ani.app.videoplayer.ui.NoOpVideoAspectRatio
@@ -251,6 +256,7 @@ internal fun EpisodeVideoImpl(
     playbackSpeedControllerState: PlaybackSpeedControllerState?,
     videoAspectRatioControllerState: VideoAspectRatioControllerState?,
     videoEnhancement: VideoEnhancementController? = null,
+    volumeBoost: VolumeBoost? = null,
     leftBottomTips: @Composable () -> Unit,
     fullscreenSwitchButton: @Composable () -> Unit,
     sideSheets: @Composable (controller: VideoSideSheetsController<EpisodeVideoSideSheetPage>) -> Unit,
@@ -325,6 +331,7 @@ internal fun EpisodeVideoImpl(
                 onClickWatchTogether = watchTogetherPlayerController::toggle,
                 playerControllerState = playerControllerState,
                 videoEnhancement = videoEnhancement.takeUnless { isCasting },
+                volumeBoost = volumeBoost.takeUnless { isCasting },
                 videoAspectRatioControllerState = videoAspectRatioControllerState.takeUnless { isCasting },
                 showCast = castState != null,
                 isCasting = isCasting,
@@ -721,6 +728,7 @@ private fun EpisodeVideoTopBarActions(
     onClickWatchTogether: () -> Unit,
     playerControllerState: PlayerControllerState,
     videoEnhancement: VideoEnhancementController?,
+    volumeBoost: VolumeBoost?,
     videoAspectRatioControllerState: VideoAspectRatioControllerState?,
     showCast: Boolean,
     isCasting: Boolean,
@@ -733,12 +741,13 @@ private fun EpisodeVideoTopBarActions(
 ) {
     var showShareDropdown by rememberSaveable { mutableStateOf(false) }
     var showMoreDropdown by rememberSaveable { mutableStateOf(false) }
+    var showBoostDropdown by remember(volumeBoost) { mutableStateOf(false) }
     var showVideoEnhancementDropdown by rememberSaveable { mutableStateOf(false) }
     var showAspectRatioDropdown by rememberSaveable { mutableStateOf(false) }
 
     val dropdownAlwaysOnRequester = rememberAlwaysOnRequester(playerControllerState, "topBarExternalActions")
     val isExternalDropdownVisible =
-        showShareDropdown || showMoreDropdown || showVideoEnhancementDropdown || showAspectRatioDropdown
+        showShareDropdown || showMoreDropdown || showBoostDropdown || showVideoEnhancementDropdown || showAspectRatioDropdown
     val skipDurationSeconds = opEdSkipDuration.inWholeSeconds
 
     val fastForwardSecondsText = stringResource(Lang.subject_episode_fast_forward_seconds, skipDurationSeconds)
@@ -852,6 +861,26 @@ private fun EpisodeVideoTopBarActions(
                 Icon(Icons.Rounded.MoreVert, contentDescription = moreOptionsText)
             }
         }
+        if (volumeBoost != null && showBoostDropdown) {
+            val current by volumeBoost.boostLevel.collectAsState()
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { showBoostDropdown = false },
+            ) {
+                for (level in BoostLevel.entries) {
+                    if (level == BoostLevel.UNAVAILABLE) continue
+                    DropdownMenuItem(
+                        text = { Text(level.label()) },
+                        trailingIcon = { if (level == current) Text("✓") },
+                        onClick = {
+                            volumeBoost.setBoostLevel(level)
+                            showBoostDropdown = false
+                            showMoreDropdown = true
+                        },
+                    )
+                }
+            }
+        }
         DropdownMenu(
             expanded = showMoreDropdown,
             onDismissRequest = { showMoreDropdown = false },
@@ -865,6 +894,19 @@ private fun EpisodeVideoTopBarActions(
                 leadingIcon = { Icon(Icons.Rounded.Groups, null) },
                 modifier = Modifier.testTag(TAG_WATCH_TOGETHER_MENU_ITEM),
             )
+            if (volumeBoost != null) {
+                val level by volumeBoost.boostLevel.collectAsState()
+                DropdownMenuItem(
+                    text = { Text(stringResource(Lang.video_player_volume_boost)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, null) },
+                    trailingIcon = { Text(level.label()) },
+                    onClick = {
+                        showMoreDropdown = false
+                        showBoostDropdown = true
+                    },
+                    modifier = Modifier.testTag("volume-boost"),
+                )
+            }
             if (!expanded && videoEnhancement != null) {
                 val mode by videoEnhancement.mode.collectAsState()
                 DropdownMenuItem(

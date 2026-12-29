@@ -873,6 +873,8 @@
     <string name="video_player_pip_action_play">播放</string>
     <string name="video_player_pip_action_pause">暫停</string>
     <string name="video_player_mute">靜音</string>
+    <string name="video_player_volume_boost">音量增強</string>
+    <string name="video_player_volume_boost_unavailable">無法使用</string>
     <string name="video_player_volume">音量</string>
     <string name="video_player_next_episode">下一集</string>
     <string name="video_player_play">播放</string>

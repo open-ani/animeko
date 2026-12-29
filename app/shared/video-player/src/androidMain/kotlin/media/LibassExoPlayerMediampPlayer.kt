@@ -91,7 +91,11 @@ class LibassExoPlayerMediampPlayer private constructor(
     parentCoroutineContext: CoroutineContext,
     private val pipeline: LibassMediaSourcePipeline,
     internal val exoMediampPlayer: ExoPlayerMediampPlayer,
-) : MediampPlayer by exoMediampPlayer {
+) : MediampPlayer by exoMediampPlayer, VolumeBoost {
+    private val boost = AndroidVolumeBoost()
+    override val boostLevel get() = boost.boostLevel
+    override fun setBoostLevel(level: BoostLevel) = boost.setBoostLevel(level)
+
     /**
      * @param configurePlayerBuilder 在 [ExoPlayer.Builder] 构建前调用, 用于自定义原生播放器 (如缓冲策略).
      *   见 [ExoPlayerMediampPlayer] 的同名参数.
@@ -170,6 +174,8 @@ class LibassExoPlayerMediampPlayer private constructor(
     }
 
     init {
+        exoPlayer.addListener(boost)
+        boost.onAudioSessionIdChanged(exoPlayer.audioSessionId)
         assHandler.init(exoPlayer)
         exoPlayer.addAnalyticsListener(videoOutputTimeoutListener)
         backgroundScope.launch(Dispatchers.Main.immediate) {
@@ -254,6 +260,8 @@ class LibassExoPlayerMediampPlayer private constructor(
         currentMediaData = null
         backgroundScope.cancel()
         exoPlayer.removeAnalyticsListener(videoOutputTimeoutListener)
+        exoPlayer.removeListener(boost)
+        boost.close()
         exoPlayer.removeListener(assHandler)
         assHandler.release()
         exoMediampPlayer.close()

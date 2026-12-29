@@ -13,6 +13,7 @@ import me.him188.ani.app.domain.episode.EpisodeCollections
 import me.him188.ani.app.domain.episode.SubjectRecommendation
 import me.him188.ani.app.domain.media.player.MediaCacheProgressInfo
 import me.him188.ani.app.domain.player.VideoLoadingState
+import me.him188.ani.app.videoplayer.media.BoostLevel
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import me.him188.ani.danmaku.api.DanmakuServiceId
 import me.him188.ani.danmaku.api.provider.DanmakuProviderId
@@ -101,6 +102,7 @@ sealed interface TvEpisodeIntent {
     data class SetHoldSpeed(val speed: Float) : TvEpisodeIntent
     data object ToggleRememberSpeed : TvEpisodeIntent
     data class SelectSubtitle(val id: String?, val requestId: Long = 0) : TvEpisodeIntent
+    data class SetVolumeBoost(val level: BoostLevel) : TvEpisodeIntent
     data class SetEnhancement(val mode: VideoEnhancementMode) : TvEpisodeIntent
     data class ViewportChanged(val width: Int, val height: Int) : TvEpisodeIntent
     data class ForegroundChanged(val foreground: Boolean) : TvEpisodeIntent
