@@ -184,6 +184,9 @@ compose.desktop {
                 pkgPackageVersion = projectVersion
                 pkgPackageBuildVersion = projectVersion
                 setDockNameSameAsPackageName = false
+                // 写入 Info.plist 的 LSMinimumSystemVersion. 打包的 mpv runtime 中有库强链接 macOS 13.3 才有的
+                // libc++ 符号 (libplacebo 的浮点 std::to_chars, libshaderc 的 __libcpp_verbose_abort), 更低的系统上播放器无法加载.
+                minimumSystemVersion = "13.3"
                 iconFile.set(file("icons/a_512x512.icns"))
 //                iconFile.set(project(":app:shared").projectDir.resolve("androidRes/mipmap-xxxhdpi/a.png"))
                 infoPlist {
