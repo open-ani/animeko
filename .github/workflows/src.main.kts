@@ -363,6 +363,16 @@ sealed class Runner(
         labels = setOf("windows-11-arm"),
     )
 
+    // 用于验证较旧的 macOS: 打包的 native 库若强链接了比部署目标更新的系统库 (例如 macOS 15.4 才有的 libhvf),
+    // 只会在这类系统上加载失败, macOS 15 和 26 的 runner 发现不了.
+    object GithubMacOS14AppleSilicon : GithubHosted(
+        id = "github-macos-14-apple",
+        displayName = "macOS 14 AArch64 (GitHub)",
+        os = OS.MACOS,
+        arch = Arch.AARCH64,
+        labels = setOf("macos-14"),
+    )
+
     object GithubMacOS15AppleSilicon : GithubHosted(
         id = "github-macos-15-apple",
         displayName = "macOS 15 AArch64 (GitHub)",
@@ -813,12 +823,16 @@ fun getVerifyJobBody(
             step = "Check that Anitorrent can be loaded",
             disabledOn = listOf(Runner.GithubUbuntu2404, Runner.GithubWindows11Arm64),
         ),
-        // Windows ARM64 FFmpeg uses a new packaging path; verify it explicitly because
-        // startup only logs native load failures.
+        // The app only logs native load failures at startup, so a runtime library that the OS cannot
+        // load would otherwise ship unnoticed. Both tasks load the packaged mediamp natives: FFmpegKit,
+        // and libmpv with the FFmpeg libraries it links.
         VerifyTask(
             name = "mediamp-ffmpeg-smoke-test",
             step = "Check that MediaMP FFmpeg can run",
-            enabledOnlyOn = listOf(Runner.GithubWindows11Arm64),
+        ),
+        VerifyTask(
+            name = "mediamp-mpv-load-test",
+            step = "Check that MediaMP mpv can be loaded",
         ),
         VerifyTask(
             name = "dandanplay-app-id",
@@ -1157,6 +1171,7 @@ workflow(
             // 不在自托管 Mac 上验证: 它与 GithubMacOS15AppleSilicon 系统和架构相同, 验证的是同一个 DMG,
             // 而这台 Mac 是所有 run 共用的瓶颈.
             listOf(
+                Runner.GithubMacOS14AppleSilicon,
                 Runner.GithubMacOS15AppleSilicon,
                 Runner.GithubMacOS26,
             ).forEach { runner ->
