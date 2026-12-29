@@ -59,7 +59,7 @@ import me.him188.ani.app.domain.media.fetch.MediaSourceManager
 import me.him188.ani.app.domain.mediasource.codec.MediaSourceCodecManager
 import me.him188.ani.app.domain.mediasource.codec.serializeSubscriptionToString
 import me.him188.ani.app.domain.mediasource.subscription.MediaSourceSubscriptionUpdater
-import me.him188.ani.app.domain.settings.ProxySettingsFlowProxyProvider
+import me.him188.ani.app.domain.settings.ProxyProvider
 import me.him188.ani.app.domain.settings.ProxyTester
 import me.him188.ani.app.domain.settings.ServiceConnectionTester
 import me.him188.ani.app.domain.settings.ServiceConnectionTesters
@@ -114,7 +114,7 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
     private val tokenRepository: TokenRepository by inject()
     private val pikpakEngine: PikPakEngine by inject()
 
-    private val proxyProvider = ProxySettingsFlowProxyProvider(settingsRepository.proxySettings.flow, backgroundScope)
+    private val proxyProvider: ProxyProvider by inject()
 
     private val loopTasker = SingleTaskExecutor(backgroundScope.coroutineContext)
 

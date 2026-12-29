@@ -34,7 +34,6 @@ import me.him188.ani.app.platform.SystemProxyDetector
 import me.him188.ani.utils.ktor.setProxy
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
-import kotlin.time.Duration.Companion.hours
 
 interface ProxyProvider {
     val proxy: Flow<ProxyConfig?>
@@ -62,20 +61,14 @@ data class FlowProxyProvider(
 
 class SystemProxyProvider(
     backgroundScope: CoroutineScope,
+    private val detector: SystemProxyDetector = SystemProxyDetector.instance,
 ) : ProxyProvider {
     private val logger = logger<SystemProxyDetector>()
 
     override val proxy: Flow<ProxyConfig?> = flow {
         while (currentCoroutineContext().isActive) {
-            val defaultProxy = SystemProxyDetector.instance.detect()
-
-            if (defaultProxy == null) {
-                emit(null)
-            } else {
-                emit(ProxyConfig(url = defaultProxy.url.toString()))
-            }
-
-            delay(1.hours)
+            emit(detector.detect()?.let { ProxyConfig(url = it.url.toString()) })
+            delay(detector.refreshInterval)
         }
     }.distinctUntilChanged()
         .onEach {

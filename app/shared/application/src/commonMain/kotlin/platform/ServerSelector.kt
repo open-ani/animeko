@@ -110,10 +110,10 @@ class ServerSelector(
         }
     }
 
-    private inline fun <R> useHttpClient(action: (HttpClient) -> R): R {
+    private suspend inline fun <R> useHttpClient(action: (HttpClient) -> R): R {
         val myScope = scope.childScope()
         try {
-            return DefaultHttpClientProvider(
+            val provider = DefaultHttpClientProvider(
                 proxyProvider,
                 myScope,
                 featureHandlers = listOf(
@@ -121,10 +121,9 @@ class ServerSelector(
                     ConvertSendCountExceedExceptionFeatureHandler,
                     VersionExpiryFeatureHandler,
                 ),
-            ).get().use {
-                val client = this
-                action(client)
-            }
+            )
+            provider.startProxyListening(emptySequence())
+            return provider.get().use { action(this) }
         } finally {
             myScope.cancel()
         }

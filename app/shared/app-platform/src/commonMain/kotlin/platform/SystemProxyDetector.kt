@@ -10,12 +10,17 @@
 package me.him188.ani.app.platform
 
 import io.ktor.http.Url
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 
 data class SystemProxyInfo(
     val url: Url,
 )
 
 interface SystemProxyDetector {
+    /** 使用系统代理期间，两次检测之间的间隔。 */
+    val refreshInterval: Duration get() = 1.hours
+
     /**
      * Might block thread and throw.
      */
