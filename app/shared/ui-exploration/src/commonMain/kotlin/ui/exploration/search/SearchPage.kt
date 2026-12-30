@@ -203,6 +203,13 @@ fun SearchPage(
                         }
                         isSearchBarExpanded = false
 
+                        // 没有选中项时只显示列表栏 (见 SearchPageListDetailScaffold), 这次选择会打开详情栏.
+                        val opensDetailPane = !state.hasSelectedItem
+                        // 网格里结果前面还有 headers 和 summary, 所以滚动要用结果在网格里的位置. 被点击的结果正显示在网格里.
+                        val gridItemIndex = gridState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { it.key == searchResultKey(index, item.subjectId) }?.index
+                            ?: index
+
                         onIntent(
                             SearchPageIntent.SelectResult(
                                 index = index,
@@ -211,14 +218,16 @@ fun SearchPage(
                         )
 
                         coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            val shouldScroll = didSwitchLayout &&
+                            val shouldScroll = opensDetailPane || didSwitchLayout &&
                                     navigator.currentDestination?.pane != ListDetailPaneScaffoldRole.Detail
-                            navigator.navigateTo(ListDetailPaneScaffoldRole.Detail)
                             if (shouldScroll) {
                                 // 进入分栏时列表窗格的宽度还在动画中, 网格会以不同的列数测量.
                                 // 此时滚动会让 LazyGrid 预取时用到不一致的列数而越界 (#3779), 所以只请求位置, 在下一次测量时生效.
-                                gridState.requestScrollToItem(index)
+                                // requestScrollToItem 还会停止正在进行的滚动: 桌面端按下结果时它会获得焦点,
+                                // Compose 随即用动画把它滚动到可见, 这个滚动若持续到列表窗格的动画中也会越界 (#3846).
+                                gridState.requestScrollToItem(gridItemIndex)
                             }
+                            navigator.navigateTo(ListDetailPaneScaffoldRole.Detail)
                         }
                     },
                     onPlay = {
