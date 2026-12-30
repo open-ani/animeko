@@ -49,6 +49,7 @@ import me.him188.ani.app.domain.media.resolver.UnsupportedMediaException
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.mediasource.MediaSourceTags
 import me.him188.ani.app.domain.mediasource.instance.GetMediaSourceInstancesUseCase
+import me.him188.ani.app.domain.player.MediaLoadResult
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
 import me.him188.ani.app.videoplayer.RoutedMediampPlayer
@@ -128,6 +129,11 @@ class PlayerSession(
      */
     val videoLoadingState: StateFlow<VideoLoadingState> get() = _videoLoadingStateFlow.asStateFlow()
 
+    private val mutableMediaLoadResult = MutableStateFlow<MediaLoadResult?>(null)
+
+    /** 加载期间为 null，就绪或失败结果各自持有独立实例以区分重复错误。 */
+    val mediaLoadResult: StateFlow<MediaLoadResult?> = mutableMediaLoadResult.asStateFlow()
+
     init {
         backgroundScope.launch {
             // 打开失败由 loadMedia 记录, 这里记录媒体加载成功后播放过程中的错误
@@ -166,6 +172,7 @@ class PlayerSession(
         openDeadline: PlayerOpenDeadline? = null,
     ) = coroutineScope {
         val backgroundScope = this
+        mutableMediaLoadResult.value = null
         _videoLoadingStateFlow.value = VideoLoadingState.Initial // 避免一直显示已取消 (.Cancelled)
         stopPlayback()
         if (media == null) {
@@ -176,6 +183,7 @@ class PlayerSession(
         var phase = MediaLoadPhase.RESOLVE
         fun fail(state: VideoLoadingState.Failed) {
             _videoLoadingStateFlow.value = state
+            mutableMediaLoadResult.value = MediaLoadResult.Failed(media.mediaId, state)
             listener.onFailed(phase, state, start.elapsedNow())
         }
 
@@ -230,6 +238,7 @@ class PlayerSession(
             preparedHlsPlaybackProxySession = null
 
             _videoLoadingStateFlow.value = VideoLoadingState.Succeed(engineKey = openedEngineKey)
+            mutableMediaLoadResult.value = MediaLoadResult.Ready(media.mediaId)
             listener.onReady(start.elapsedNow())
         } catch (e: UnsupportedMediaException) {
             logger.warn { IllegalStateException("Failed to resolve video source, unsupported media", e) }

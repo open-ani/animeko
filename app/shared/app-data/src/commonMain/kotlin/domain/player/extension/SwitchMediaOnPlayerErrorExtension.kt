@@ -33,7 +33,9 @@ import me.him188.ani.app.domain.media.selector.MediaAutoSelectOutcome
 import me.him188.ani.app.domain.media.selector.MediaAutoSelector
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorSourceTiers
+import me.him188.ani.app.domain.media.selector.PlaybackSourceMemory
 import me.him188.ani.app.domain.media.selector.SelectTrigger
+import me.him188.ani.app.domain.player.MediaLoadResult
 import me.him188.ani.app.domain.player.analytics.PlayFlowEpisode
 import me.him188.ani.app.domain.player.analytics.PlayFlowStep
 import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
@@ -82,7 +84,7 @@ class SwitchMediaOnPlayerErrorExtension(
                 invoke(
                     session,
                     session.fetchSelectFlow,
-                    context.videoLoadingStateFlow,
+                    context.mediaLoadResultFlow,
                     context.player.state,
                     session.playFlowEpisode,
                 )
@@ -105,19 +107,20 @@ class SwitchMediaOnPlayerErrorExtension(
     /**
      * 启动播放失败处理逻辑。
      *
-     * 此函数监听当前播放会话流、视频加载状态和播放器状态，并在发生错误时触发自动切换。
-     * 同时也监听媒体选择事件，当用户手动切换媒体时，将先前选中的媒体加入黑名单，避免自动选择时回退。
+     * 此函数监听当前播放会话流、媒体加载结果和播放器状态，并在发生错误时触发自动切换。
+     * 同时也监听媒体选择事件，当用户手动切换媒体时，将先前选中的媒体加入本集避免回退名单。
      */
     private suspend fun invoke(
         session: EpisodeSession,
         mediaFetchSessionFlow: Flow<MediaFetchSelectBundle?>,
-        videoLoadingStateFlow: Flow<VideoLoadingState>,
+        mediaLoadResultFlow: Flow<MediaLoadResult?>,
         playerStateFlow: Flow<PlayerState>,
         episode: PlayFlowEpisode,
     ) {
         val handler = PlayerLoadErrorHandler(
             getPreferKind = { getMediaSelectorSettingsFlowUseCase().first().preferKind },
             getSourceTiers = { getSourceTiersUseCase().first() },
+            playbackSourceMemory = context.playbackSourceMemory,
         )
 
         // 播放失败时自动切换下一个 media.
@@ -142,7 +145,7 @@ class SwitchMediaOnPlayerErrorExtension(
                         launch {
                             handler.observeLoadErrorAndHandle(
                                 mediaFetchSessionFlow,
-                                videoLoadingStateFlow,
+                                mediaLoadResultFlow,
                                 playerStateFlow,
                                 episode,
                             )
@@ -156,7 +159,7 @@ class SwitchMediaOnPlayerErrorExtension(
 
     private suspend fun PlayerLoadErrorHandler.observeLoadErrorAndHandle(
         mediaFetchSessionFlow: Flow<MediaFetchSelectBundle?>,
-        videoLoadingStateFlow: Flow<VideoLoadingState>,
+        mediaLoadResultFlow: Flow<MediaLoadResult?>,
         playerStateFlow: Flow<PlayerState>,
         episode: PlayFlowEpisode,
     ) {
@@ -164,16 +167,18 @@ class SwitchMediaOnPlayerErrorExtension(
             if (bundle == null) return@collectLatest
 
             combine(
-                videoLoadingStateFlow, // 解析链接出错 (未匹配到链接)
-                playerStateFlow, // 解析成功, 但播放器出错 (无法链接到链接, 例如链接错误)
-            ) { videoLoadingState, playerState ->
-                PlayerLoadErrorHandler.errorTrigger(videoLoadingState, playerState)
+                mediaLoadResultFlow,
+                playerStateFlow,
+            ) { loadResult, playerState ->
+                if (loadResult == null) null
+                else PlayerLoadErrorHandler.errorTrigger(loadResult, playerState)?.let { ErrorSignal(it, loadResult) }
             }.distinctUntilChanged()
-                .collectLatest { trigger ->
-                    if (trigger != null) {
-                        val failedMedia = bundle.mediaSelector.selected.value
+                .collectLatest { signal ->
+                    if (signal != null) {
+                        val failedMedia = bundle.mediaSelector.selected.value ?: return@collectLatest
+                        if (failedMedia.mediaId != signal.loadResult.mediaId) return@collectLatest
                         val handling = handleError(bundle.mediaFetchSession, bundle.mediaSelector)
-                        recordAutoSwitch(episode, trigger, failedMedia, handling, blacklist.size)
+                        recordAutoSwitch(episode, signal.trigger, failedMedia, handling, blacklist.size)
                     } // else: cancel selection
                 }
         }
@@ -182,7 +187,7 @@ class SwitchMediaOnPlayerErrorExtension(
     private fun recordAutoSwitch(
         episode: PlayFlowEpisode,
         trigger: PlayerErrorTrigger,
-        failedMedia: Media?,
+        failedMedia: Media,
         handling: PlayerLoadErrorHandling,
         blacklistSize: Int,
     ) {
@@ -191,7 +196,7 @@ class SwitchMediaOnPlayerErrorExtension(
                 put("outcome", "skipped")
                 put("reason", reason)
             }
-            put("sel_no", failedMedia?.let { episode.selectionNoOf(it.mediaId) })
+            put("sel_no", episode.selectionNoOf(failedMedia.mediaId))
             put("trigger", trigger)
             when (handling) {
                 is PlayerLoadErrorHandling.Attempted -> when (val outcome = handling.outcome) {
@@ -225,11 +230,14 @@ class SwitchMediaOnPlayerErrorExtension(
             return SwitchMediaOnPlayerErrorExtension(context, koin)
         }
     }
+
+    private data class ErrorSignal(val trigger: PlayerErrorTrigger, val loadResult: MediaLoadResult)
 }
 
 internal class PlayerLoadErrorHandler(
     private val getPreferKind: suspend () -> MediaSourceKind?,
     private val getSourceTiers: suspend () -> MediaSelectorSourceTiers,
+    private val playbackSourceMemory: PlaybackSourceMemory? = null,
 ) {
     @Volatile // findReplacement 在另一个协程里读
     private var blacklistedMediaIds = persistentHashSetOf<String>()
@@ -247,7 +255,7 @@ internal class PlayerLoadErrorHandler(
     }
 
     /**
-     * 处理一次播放失败: 把失败的资源加入黑名单, 稍等后在 WEB 资源里自动选一个替代.
+     * 处理一次播放失败: 把失败的资源加入本集黑名单, 稍等后在 WEB 资源里自动选一个替代.
      *
      * @return 这次处理做了什么, 供埋点记录.
      */
@@ -267,7 +275,7 @@ internal class PlayerLoadErrorHandler(
 
         // 将当前播放的 mediaId 加入黑名单
         failedMedia?.let {
-            blacklistedMediaIds = blacklistedMediaIds.add(it.mediaId) // thread-safe
+            blacklistedMediaIds = blacklistedMediaIds.add(it.mediaId)
         }
 
         delay(1.seconds) // 稍等让用户看到播放出错
@@ -326,6 +334,7 @@ internal class PlayerLoadErrorHandler(
         trigger = SelectTrigger.AUTO_ERROR_SWITCH,
         selectCache = false,
         blacklist = blacklist,
+        playbackMemory = playbackSourceMemory?.snapshot() ?: PlaybackSourceMemory.Snapshot(),
         web = MediaAutoSelector.Web(
             sourceTiers = sourceTiers,
             // 错误切换不需要等太长时间。
@@ -342,10 +351,12 @@ internal class PlayerLoadErrorHandler(
          * 换到另一个 media 是否有可能解决这次失败.
          *
          * 网页引擎不可用是环境问题而不是资源问题, 换源只会让每个网页资源以同样的方式失败一遍,
-         * 并且把真正的原因藏在一串"自动切换"之后. 此时保留报错让用户看到. 投屏设备不可达同理.
+         * 并且把真正的原因藏在一串"自动切换"之后. 此时保留报错让用户看到. 投屏设备不可达和取消同理.
          */
         fun canRecoverBySwitching(state: VideoLoadingState.Failed): Boolean =
-            state !is VideoLoadingState.WebEngineUnavailable && state !is VideoLoadingState.CastDeviceUnreachable
+            state !is VideoLoadingState.WebEngineUnavailable &&
+                state !is VideoLoadingState.CastDeviceUnreachable &&
+                state !is VideoLoadingState.Cancelled
 
         /**
          * 当前的加载状态与播放器状态是否构成一次应当换源的失败, 是则返回失败的类型.
@@ -358,6 +369,19 @@ internal class PlayerLoadErrorHandler(
 
             playerState.errorOrNull?.isCastDeviceUnreachable == true -> null
             playerState.mediaStatus is MediaStatus.Error -> PlayerErrorTrigger.PLAYER_ERROR
+            else -> null
+        }
+
+        /** 按单次加载尝试判断错误类型，隔离上一资源的残留播放器错误。 */
+        fun errorTrigger(loadResult: MediaLoadResult, playerState: PlayerState): PlayerErrorTrigger? = when {
+            loadResult is MediaLoadResult.Failed && canRecoverBySwitching(loadResult.state) ->
+                PlayerErrorTrigger.LOAD_FAILED
+
+            loadResult is MediaLoadResult.Ready ->
+                if (playerState.errorOrNull?.isCastDeviceUnreachable == true) null
+                else if (playerState.mediaStatus is MediaStatus.Error) PlayerErrorTrigger.PLAYER_ERROR
+                else null
+
             else -> null
         }
     }

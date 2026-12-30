@@ -45,6 +45,7 @@ import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.MediaProperties
 import me.him188.ani.datasources.api.SubtitleKind
+import me.him188.ani.datasources.api.WebMediaRoute
 import me.him188.ani.datasources.api.matcher.WebVideo
 import me.him188.ani.datasources.api.matcher.WebVideoMatcher
 import me.him188.ani.datasources.api.source.MediaSourceKind
@@ -223,11 +224,28 @@ abstract class SelectorMediaSourceEngine {
         query: SelectorSearchQuery,
         mediaSourceId: String,
         subjectName: String,
+        subjectUrl: String? = null,
+        configurationId: String = MediaSourceEngineHelpers.playbackConfigurationId(
+            Json.encodeToString(SelectorSearchConfig.serializer(), config),
+        ),
+        ambiguousChannels: Set<String?> = emptySet(),
     ): SelectMediaResult {
         val parser = LabelFirstRawTitleParser()
-        val originalMediaList = episodes.mapNotNull { info ->
+        val episodeList = episodes.toList()
+        // 同一归一化线路名下同一集出现多个地址或名称碰撞时，停用跨集线路身份。
+        val ambiguous = ambiguousChannels + episodeList.ambiguousChannelNames()
+        val originalMediaList = episodeList.mapNotNull { info ->
             val episodeSort = info.matchingEpisodeSort(query.episodeSort, query.episodeEp) ?: return@mapNotNull null
-            createMedia(info, episodeSort, config, mediaSourceId, subjectName, parser)
+            createMedia(
+                info,
+                episodeSort,
+                config,
+                mediaSourceId,
+                subjectName,
+                parser,
+                subjectUrl.takeUnless { info.channel in ambiguous },
+                configurationId,
+            )
         }.toList()
 
         return with(query.toFilterContext()) {
@@ -251,6 +269,10 @@ abstract class SelectorMediaSourceEngine {
         mediaSourceId: String,
         subjectName: String,
         parser: LabelFirstRawTitleParser = LabelFirstRawTitleParser(),
+        subjectUrl: String? = null,
+        configurationId: String = MediaSourceEngineHelpers.playbackConfigurationId(
+            Json.encodeToString(SelectorSearchConfig.serializer(), config),
+        ),
     ): DefaultMedia {
         val subtitleLanguages = guessSubtitleLanguageIds(info.channel, info.name, parser)
         return DefaultMedia(
@@ -288,6 +310,7 @@ abstract class SelectorMediaSourceEngine {
                 alliance = info.channel ?: "",
                 size = FileSize.Unspecified,
                 subtitleKind = SubtitleKind.EMBEDDED,
+                webRoute = subjectUrl?.let { WebMediaRoute(it, info.channel.orEmpty(), configurationId) },
             ),
             episodeRange = episodeSort?.let { EpisodeRange.single(it) },
             location = MediaSourceLocation.Online,

@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.runTest
 import me.him188.ani.app.data.models.episode.EpisodeInfo
 import me.him188.ani.app.data.models.preference.MediaPreference
 import me.him188.ani.app.data.models.preference.MediaSelectorSettings
+import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.domain.episode.CreateMediaFetchSelectBundleFlowUseCase
 import me.him188.ani.app.domain.episode.EpisodeFetchSelectPlayState
 import me.him188.ani.app.domain.episode.EpisodePlayerTestSuite
@@ -36,30 +37,42 @@ import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
 import me.him188.ani.app.domain.episode.mediaFetchSessionFlow
 import me.him188.ani.app.domain.episode.mediaSelectorFlow
 import me.him188.ani.app.domain.media.fetch.MediaFetchSession
+import me.him188.ani.app.domain.media.player.data.MediaDataProvider
+import me.him188.ani.app.domain.media.resolver.EpisodeMetadata
+import me.him188.ani.app.domain.media.resolver.MediaResolutionException
 import me.him188.ani.app.domain.media.resolver.MediaResolver
-import me.him188.ani.app.domain.media.selector.MediaSelector
+import me.him188.ani.app.domain.media.resolver.ResolutionFailures
 import me.him188.ani.app.domain.media.resolver.TestUniversalMediaResolver
 import me.him188.ani.app.domain.media.selector.MediaAutoSelectOutcome
+import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorAutoSelectUseCase
 import me.him188.ani.app.domain.media.selector.MediaSelectorAutoSelectUseCaseImpl
 import me.him188.ani.app.domain.media.selector.MediaSelectorSourceTiers
+import me.him188.ani.app.domain.media.selector.PlaybackSourceMemory
 import me.him188.ani.app.domain.media.selector.ReplayBrowseMemoryUseCase
 import me.him188.ani.app.domain.media.selector.ReplayMissReason
 import me.him188.ani.app.domain.media.selector.ReplayResult
 import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
 import me.him188.ani.app.domain.mediasource.GetPreferredWebMediaSourceUseCase
 import me.him188.ani.app.domain.settings.GetMediaSelectorSettingsFlowUseCase
+import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
+import me.him188.ani.app.platform.NetworkEnvironment
 import me.him188.ani.datasources.api.CachedMedia
 import me.him188.ani.datasources.api.Media
+import me.him188.ani.datasources.api.WebMediaRoute
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.utils.coroutines.childScope
+import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.source.UriMediaData
 import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
     private val defaultSettings = MediaSelectorSettings.AllVisible.copy(
@@ -87,6 +100,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
     )
 
     private fun TestScope.createCase(
+        extensions: List<EpisodePlayerExtensionFactory<*>> = listOf(AutoSelectExtension),
         config: (scope: CoroutineScope, suite: EpisodePlayerTestSuite) -> Unit = { _, _ -> },
     ): Context {
         contract {
@@ -102,9 +116,13 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         suite.registerComponent<MediaSelectorAutoSelectUseCase> {
             val impl = MediaSelectorAutoSelectUseCaseImpl(koin)
             object : MediaSelectorAutoSelectUseCase {
-                override suspend fun invoke(session: MediaFetchSession, mediaSelector: MediaSelector): MediaAutoSelectOutcome {
+                override suspend fun invoke(
+                    session: MediaFetchSession,
+                    mediaSelector: MediaSelector,
+                    playbackMemory: PlaybackSourceMemory.Snapshot,
+                ): MediaAutoSelectOutcome {
                     autoSelectCalls++
-                    return impl(session, mediaSelector)
+                    return impl(session, mediaSelector, playbackMemory)
                 }
             }
         }
@@ -120,7 +138,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
             GetPreferredWebMediaSourceUseCase { preferredWebMediaSource }
         }
         suite.registerComponent<ReplayBrowseMemoryUseCase> {
-            ReplayBrowseMemoryUseCase { _, _, _ -> ReplayResult.NotFound(ReplayMissReason.NO_MEMORY) }
+            ReplayBrowseMemoryUseCase { _, _, _, _ -> ReplayResult.NotFound(ReplayMissReason.NO_MEMORY) }
         }
         // 与生产的 CreateMediaFetchSelectBundleFlowUseCaseImpl 同形: bundle 由 infoBundleFlow 派生,
         // 因此扩展拿到 bundle 时 infoBundleFlow.replayCache 已有本集信息, 回放才会被调用.
@@ -138,14 +156,44 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         config(testScope, suite)
 
 
-        val state = suite.createState(
-            listOf(
-                AutoSelectExtension,
-            ),
-        )
+        val state = suite.createState(extensions)
         state.onUIReady()
         advanceUntilIdle()
         return Context(testScope, suite, state)
+    }
+
+    @Test
+    fun `browse replay receives current route failures when the next episode starts`() = runTest {
+        mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB)
+        val received = mutableListOf<PlaybackSourceMemory.Snapshot>()
+        val (testScope, suite, state) = createCase { _, suite ->
+            suite.registerComponent<ReplayBrowseMemoryUseCase> {
+                ReplayBrowseMemoryUseCase { _, _, _, memory ->
+                    received += memory
+                    ReplayResult.NotFound(ReplayMissReason.NO_MEMORY)
+                }
+            }
+            suite.mediaSelectorTestBuilder.delayedMediaSource("web", kind = MediaSourceKind.WEB)
+                .complete(listOf(suite.mediaSelectorTestBuilder.createMedia("web", kind = MediaSourceKind.WEB)))
+        }
+        assertTrue(received.single().failures.isEmpty())
+        val original = suite.mediaSelectorTestBuilder.createMedia("failed", kind = MediaSourceKind.WEB)
+        val failed = original.copy(properties = original.properties.copy(
+            webRoute = WebMediaRoute("https://site/subject/1", "line", "config"),
+        ))
+        state.playbackSourceMemory.updateEnvironment(NetworkEnvironment("wifi", true))
+        val attempt = state.playbackSourceMemory.beginAttempt(initialEpisodeId, failed)
+        state.playbackSourceMemory.recordFailure(attempt, PlaybackSourceMemory.FailureReason.RESOLUTION)
+        state.playbackSourceMemory.finishAttempt(attempt)
+        val expected = state.playbackSourceMemory.snapshot()
+
+        state.switchEpisode(initialEpisodeId + 1)
+        advanceUntilIdle()
+
+        assertEquals(2, received.size)
+        assertEquals(expected, received.last())
+        assertEquals(1, received.last().failures.size)
+        testScope.cancel()
     }
 
     @Test
@@ -346,7 +394,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
             suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
             memoryMedia = suite.mediaSelectorTestBuilder.createMedia("web-memory")
             suite.registerComponent<ReplayBrowseMemoryUseCase> {
-                ReplayBrowseMemoryUseCase { _, _, mediaSelector ->
+                ReplayBrowseMemoryUseCase { _, _, mediaSelector, _ ->
                     mediaSelector.select(memoryMedia)
                     ReplayResult.Selected
                 }
@@ -375,7 +423,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         val context = createCase { _, suite ->
             web1 = suite.mediaSelectorTestBuilder.delayedMediaSource("web1")
             suite.registerComponent<ReplayBrowseMemoryUseCase> {
-                ReplayBrowseMemoryUseCase { subjectId, episodeInfo, mediaSelector ->
+                ReplayBrowseMemoryUseCase { subjectId, episodeInfo, mediaSelector, _ ->
                     replayCalls += subjectId to episodeInfo
                     selectedAtReplay = mediaSelector.selected.value
                     ReplayResult.NotFound(ReplayMissReason.NO_MEMORY)
@@ -412,7 +460,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
             web1 = suite.mediaSelectorTestBuilder.delayedMediaSource("web1")
             suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
             suite.registerComponent<ReplayBrowseMemoryUseCase> {
-                ReplayBrowseMemoryUseCase { _, _, _ ->
+                ReplayBrowseMemoryUseCase { _, _, _, _ ->
                     replayCalls++
                     ReplayResult.NotFound(ReplayMissReason.NO_MEMORY)
                 }
@@ -431,6 +479,38 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         state.assertSelected(cachedMedia, suite) // 本地缓存由自动选择选中
         assertEquals(0, replayCalls, "有本集的本地缓存时不回放")
 
+        testScope.cancel()
+    }
+
+    @Test
+    fun `consecutive immediate identical load failures continue to the next candidate`() = runTest {
+        mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB)
+        val attempted = mutableListOf<String>()
+        val (testScope, suite, state) = createCase(listOf(AutoSelectExtension, SwitchMediaOnPlayerErrorExtension)) { _, suite ->
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+            suite.registerComponent<GetVideoScaffoldConfigUseCase> {
+                GetVideoScaffoldConfigUseCase { flowOf(VideoScaffoldConfig.AllDisabled.copy(autoSwitchMediaOnPlayerError = true)) }
+            }
+            suite.registerComponent<MediaResolver> {
+                object : MediaResolver {
+                    override fun supports(media: Media) = true
+                    override suspend fun resolve(media: Media, episode: EpisodeMetadata): MediaDataProvider<*> {
+                        attempted += media.mediaSourceId
+                        if (attempted.size < 3) throw MediaResolutionException(ResolutionFailures.NO_MATCHING_RESOURCE)
+                        return TestUniversalMediaResolver.resolve(media, episode)
+                    }
+                }
+            }
+            for (name in listOf("web-a", "web-b", "web-c")) {
+                suite.mediaSelectorTestBuilder.delayedMediaSource(name, kind = MediaSourceKind.WEB)
+                    .complete(listOf(suite.mediaSelectorTestBuilder.createMedia(name, kind = MediaSourceKind.WEB)))
+            }
+        }
+
+        assertEquals(3, attempted.size)
+        assertEquals(3, attempted.distinct().size)
+        assertEquals(attempted.last(), state.mediaSelectorFlow.filterNotNull().first().selected.value?.mediaSourceId)
+        assertEquals(MediaStatus.Ready, suite.player.state.value.mediaStatus)
         testScope.cancel()
     }
 

@@ -49,6 +49,42 @@ data class WebSearchEpisodeInfo(
 )
 
 /**
+ * 同一归一化线路标识下同一集有不同地址，或多个不同原始名称归一化后重名且剧集重叠时，
+ * 无法仅凭名称建立跨集线路身份。返回所有受影响的原始线路名称。
+ */
+internal fun List<WebSearchEpisodeInfo>.ambiguousChannelNames(): Set<String?> {
+    val byNormalized = groupBy { normalizeChannelIdentity(it.channel) }
+    return buildSet {
+        for (entries in byNormalized.values) {
+            val byEpisode = entries.groupBy { it.episodeCollisionKey() }
+            val hasDuplicateEpisodeUrl = byEpisode.values.any { group ->
+                group.map { it.playUrl }.distinct().size > 1
+            }
+            val hasNormalizedNameCollision = entries.map { it.channel }.distinct().size > 1 &&
+                byEpisode.values.any { group -> group.map { it.channel }.distinct().size > 1 }
+            if (hasDuplicateEpisodeUrl || hasNormalizedNameCollision) {
+                entries.forEach { add(it.channel) }
+            }
+        }
+    }
+}
+
+/** 多个分组归一化（去除空白字符）后重名时，返回所有受影响的原始名称。 */
+internal fun duplicateNormalizedChannelNames(names: Iterable<String?>): Set<String?> =
+    names.groupBy { normalizeChannelIdentity(it) }
+        .filterValues { it.size > 1 }
+        .values
+        .flatten()
+        .toSet()
+
+private fun normalizeChannelIdentity(channel: String?): String =
+    channel?.filterNot { it.isWhitespace() || it.category == CharCategory.FORMAT }.orEmpty()
+
+private fun WebSearchEpisodeInfo.episodeCollisionKey(): String =
+    (episodeSortOrEp as? EpisodeSort.Normal)?.toString()
+        ?: normalizeChannelIdentity(name).ifEmpty { episodeSortOrEp?.toString().orEmpty() }.lowercase()
+
+/**
  * 从剧集列表中找到正在播放的剧集.
  *
  * 匹配优先级 (与按当前集过滤 media 的语义一致, 见 `MediaListFilters.ContainsAnyEpisodeInfo`):

@@ -21,6 +21,7 @@ import me.him188.ani.app.data.repository.RepositoryRateLimitedException
 import me.him188.ani.app.domain.mediasource.web.InMemoryWebSearchSessionCacheDao
 import me.him188.ani.datasources.api.DefaultMedia
 import me.him188.ani.datasources.api.EpisodeSort
+import me.him188.ani.datasources.api.WebMediaRoute
 import me.him188.ani.datasources.api.source.BrowseChannel
 import me.him188.ani.datasources.api.source.BrowseEpisode
 import me.him188.ani.datasources.api.source.BrowseSubject
@@ -168,12 +169,13 @@ class JsonApiMediaSourceTest {
         assertEquals(listOf("线路A", "线路B", "备用", "线路D"), channels.map { it.name })
         assertEquals(channels.map { it.name }, channels.map { it.label })
         val first = channels.first()
+        val expectedRoute = WebMediaRoute(subject.url, first.name.orEmpty(), source.playbackConfigurationId)
         assertEquals(
-            BrowseEpisode("01 那我们走吧", "https://example.com/play/47463", EpisodeSort(1)),
+            BrowseEpisode("01 那我们走吧", "https://example.com/play/47463", EpisodeSort(1), webRoute = expectedRoute),
             first.episodes.first(),
         )
         assertEquals(
-            BrowseEpisode("SP01 SP01", "https://example.com/play/14369", EpisodeSort("SP1")),
+            BrowseEpisode("SP01 SP01", "https://example.com/play/14369", EpisodeSort("SP1"), webRoute = expectedRoute),
             first.episodes[3],
         )
     }
@@ -241,6 +243,103 @@ class JsonApiMediaSourceTest {
                 BrowseEpisode("x", "https://example.com/play/1", null), null,
             )
         }
+    }
+
+    @Test
+    fun `createMedia only preserves webRoute for matching verified BrowseEpisode`() = runTest {
+        val (source, _) = createSource()
+        val channel = source.browseSubject(subject).first { it.name == SampleSite.LINE_A }
+        val episode = channel.episodes.first()
+        val fetched = source.fetchMedia(request(episode = 1)).first { it.properties.alliance == SampleSite.LINE_A }
+
+        val verified = source.createMedia(subject, channel.name, episode, EpisodeSort(1))
+        val detached = source.createMedia(subject, channel.name, episode.copy(webRoute = null), EpisodeSort(1))
+        val wrongChannel = source.createMedia(
+            subject,
+            channel.name,
+            episode.copy(webRoute = WebMediaRoute(subject.url, SampleSite.LINE_B, source.playbackConfigurationId)),
+            EpisodeSort(1),
+        )
+        val wrongSubject = source.createMedia(
+            subject,
+            channel.name,
+            episode.copy(webRoute = WebMediaRoute("https://example.com/anime/9999", channel.name.orEmpty(), source.playbackConfigurationId)),
+            EpisodeSort(1),
+        )
+
+        assertEquals(fetched.properties.webRoute, verified.properties.webRoute)
+        assertNotNull(verified.properties.webRoute)
+        assertNull(detached.properties.webRoute)
+        assertNull(wrongChannel.properties.webRoute)
+        assertNull(wrongSubject.properties.webRoute)
+    }
+
+    @Test
+    fun `whitespace normalized colliding channel names have no webRoute in browseSubject or fetchMedia`() = runTest {
+        val collidingConfig = config.copy(
+            subject = config.subject.copy(
+                channelFormatDeclared = JsonApiChannelFormatDeclared.Config(
+                    listOf(
+                        JsonApiDeclaredChannel("线路A", "A"),
+                        JsonApiDeclaredChannel(" 线路 A ", "A2"),
+                        JsonApiDeclaredChannel("备用", "C"),
+                    ),
+                ),
+            ),
+        )
+        val (source, _) = createSource(collidingConfig)
+
+        val channels = source.browseSubject(subject)
+        val lineA = channels.first { it.name == "线路A" }
+        val lineAColliding = channels.first { it.name == " 线路 A " }
+        val distinct = channels.first { it.name == "备用" }
+        assertNull(lineA.episodes.first().webRoute)
+        assertNull(lineAColliding.episodes.first().webRoute)
+        assertNotNull(distinct.episodes.first().webRoute)
+
+        val fetched = source.fetchMedia(request(episode = 1))
+        assertNull(fetched.first { it.properties.alliance == "线路A" }.properties.webRoute)
+        assertNull(fetched.first { it.properties.alliance == " 线路 A " }.properties.webRoute)
+        assertNotNull(fetched.first { it.properties.alliance == "备用" }.properties.webRoute)
+    }
+
+    @Test
+    fun `empty duplicate channel does not invalidate populated channel webRoute in browseSubject or fetchMedia`() = runTest {
+        val site = Site().apply {
+            episodesResponse = """
+                {
+                  "lines": [
+                    {
+                      "name": "线路A",
+                      "episodes": [
+                        {"id": 47463, "episode_number": 1.0, "title": "那我们走吧", "kind": "main"}
+                      ]
+                    },
+                    {
+                      "name": "线路 A",
+                      "episodes": []
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
+        val groupedConfig = config.copy(
+            subject = config.subject.copy(
+                channelFormatId = JsonApiChannelFormatGrouped.id,
+                channelFormatGrouped = JsonApiChannelFormatGrouped.Config(
+                    selectChannels = "$.lines[*]",
+                    selectChannelName = "$.name",
+                ),
+                episodes = config.subject.episodes.copy(selectEpisodes = "$.episodes[*]"),
+            ),
+        )
+        val (source, _) = createSource(groupedConfig, site)
+        val browsed = source.browseSubject(subject)
+        val fetched = source.fetchMedia(request(episode = 1))
+
+        assertEquals(1, browsed.size)
+        assertNotNull(browsed.single().episodes.first().webRoute)
+        assertEquals(browsed.single().episodes.first().webRoute, fetched.single().properties.webRoute)
     }
 
     // endregion

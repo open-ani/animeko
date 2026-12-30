@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,9 +52,11 @@ import me.him188.ani.app.domain.media.fetch.createFetchFetchSession
 import me.him188.ani.app.domain.media.resolver.toEpisodeMetadata
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorSourceTiers
+import me.him188.ani.app.domain.media.selector.PlaybackSourceMemory
 import me.him188.ani.app.domain.media.selector.SelectOrigin
 import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
 import me.him188.ani.app.domain.player.ExtensionException
+import me.him188.ani.app.domain.player.PlaybackSourceObserver
 import me.him188.ani.app.domain.player.PlayerExtensionManager
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.player.analytics.EpisodeFlowExtension
@@ -69,6 +72,7 @@ import me.him188.ani.app.domain.player.extension.PlayerExtensionEvent
 import me.him188.ani.app.domain.player.extension.SwitchMediaOnPlayerErrorExtension
 import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
+import me.him188.ani.app.platform.MeteredNetworkDetector
 import me.him188.ani.app.videoplayer.RoutedMediampPlayer
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.utils.analytics.Analytics
@@ -84,6 +88,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 
 /**
@@ -127,7 +132,11 @@ class EpisodeFetchSelectPlayState(
      * 见 [shouldGiveUpOpening]. 只有页面装有 [SwitchMediaOnPlayerErrorExtension] 时才会放弃, 由它在超时后换源.
      */
     private val playerOpenTimeout: () -> Duration? = { null },
+    private val playbackTimeSource: TimeSource = TimeSource.Monotonic,
 ) {
+    /** 本播放页共享的在线线路运行记录，生命周期长于单集会话。 */
+    val playbackSourceMemory = PlaybackSourceMemory()
+
     interface AnalyticsContext {
         suspend fun isFullscreen(): Boolean? = false
     }
@@ -362,6 +371,11 @@ class EpisodeFetchSelectPlayState(
 
     fun onUIReady() {
         if (uiReady.complete(Unit)) {
+            koin.getOrNull<MeteredNetworkDetector>()?.let { detector ->
+                backgroundScope.launch {
+                    detector.networkEnvironmentFlow.collect(playbackSourceMemory::updateEnvironment)
+                }
+            }
             getSourceTiers?.let { useCase ->
                 backgroundScope.launch {
                     useCase().collect { latestSourceTiers.value = it }
@@ -390,6 +404,7 @@ class EpisodeFetchSelectPlayState(
      * Called when view model is cleared
      */
     suspend fun onClose() {
+        playbackSourceMemory.clear()
         extensionManager.call { it.onClose() }
         playerSession.stopPlayback()
         fetchObserver.close()
@@ -484,30 +499,43 @@ class EpisodeFetchSelectPlayState(
                             if (routeChanged) {
                                 applyCastRoute(route)
                             }
-                            playerSession.loadMedia(
-                                media,
-                                episodeInfo.toEpisodeMetadata(),
-                                handoffPositionMillis ?: startPositionMillis(episodeInfo.episodeId),
-                                reuseResolved = routeChanged,
-                                displayTitle = listOf(
-                                    infoBundle.subjectInfo.displayName,
-                                    episodeInfo.sort.toString(),
-                                    episodeInfo.displayName,
-                                ).filter { it.isNotBlank() }.joinToString(" "),
-                                castDanmaku = castDanmaku,
-                                openDeadline = openDeadlineFor(episodeSession, fetchSelect, media, previousLoadOpenTimedOut),
-                                listener = PlayFlowMediaLoadListener(playFlow, episodeSession.playFlowEpisode, media) {
-                                    // 切集时第 1 步就取消 session scope, 此时 episodeSessionFlow 里还是旧 session; 用户换源只取消内层的收集, scope 仍然活着
-                                    when {
-                                        !backgroundScope.isActive -> "left_page"
-                                        !episodeSession.sessionScope.isActive -> "episode_switched"
-                                        else -> "user_switched"
+                            val attempt = playbackSourceMemory.beginAttempt(episodeInfo.episodeId, media)
+                            val observer = PlaybackSourceObserver(playbackSourceMemory, playbackTimeSource)
+                            val ready = CompletableDeferred<Boolean>()
+                            try {
+                                coroutineScope {
+                                    launch {
+                                        if (ready.await()) observer.observe(player, attempt)
                                     }
-                                },
-                            )
-                            previousLoadOpenTimedOut =
-                                playerSession.videoLoadingState.value is VideoLoadingState.OpenTimedOut
-                            onMediaLoaded(episodeInfo.episodeId)
+                                    val analytics = PlayFlowMediaLoadListener(playFlow, episodeSession.playFlowEpisode, media) {
+                                        // 切集时第 1 步就取消 session scope, 此时 episodeSessionFlow 里还是旧 session; 用户换源只取消内层的收集, scope 仍然活着
+                                        when {
+                                            !backgroundScope.isActive -> "left_page"
+                                            !episodeSession.sessionScope.isActive -> "episode_switched"
+                                            else -> "user_switched"
+                                        }
+                                    }
+                                    playerSession.loadMedia(
+                                        media,
+                                        episodeInfo.toEpisodeMetadata(),
+                                        handoffPositionMillis ?: startPositionMillis(episodeInfo.episodeId),
+                                        reuseResolved = routeChanged,
+                                        displayTitle = listOf(
+                                            infoBundle.subjectInfo.displayName,
+                                            episodeInfo.sort.toString(),
+                                            episodeInfo.displayName,
+                                        ).filter { it.isNotBlank() }.joinToString(" "),
+                                        castDanmaku = castDanmaku,
+                                        openDeadline = openDeadlineFor(episodeSession, fetchSelect, media, previousLoadOpenTimedOut),
+                                        listener = observer.loadListener(analytics, attempt, ready),
+                                    )
+                                    previousLoadOpenTimedOut =
+                                        playerSession.videoLoadingState.value is VideoLoadingState.OpenTimedOut
+                                    onMediaLoaded(episodeInfo.episodeId)
+                                }
+                            } finally {
+                                playbackSourceMemory.finishAttempt(attempt)
+                            }
                         }
                     }
                 }

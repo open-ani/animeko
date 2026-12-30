@@ -15,8 +15,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.preference.MediaPreference.Companion.ANY_FILTER
 import me.him188.ani.app.domain.media.fetch.MediaFetchSession
@@ -45,6 +49,8 @@ internal class MediaAutoSelector(
         /** Select available local caches first; otherwise wait for their lookups before considering network media. */
         val selectCache: Boolean = true,
         val blacklist: Set<String> = emptySet(),
+        /** 播放页的本次观看经验；读取快照不会修改手动偏好或数据源启用状态。 */
+        val playbackMemory: PlaybackSourceMemory.Snapshot = PlaybackSourceMemory.Snapshot(),
         /** Null waits for the preferred source kind to complete, using the existing BT preference rules. */
         val web: Web? = null,
         /** Startup may fall back to another kind; player-error replacement stays within WEB. */
@@ -55,6 +61,7 @@ internal class MediaAutoSelector(
      * Web deadlines start only after the remembered source has finished without a selection.
      * Deadlines only wait for pending sources: once every Web source has settled, the selection is the one the
      * last reachable stage would make. An infinite deadline is never reached, so its stages stay closed.
+     * 存在播放页运行记录时，优先线路的有限等待与这些阶段共用起点。
      */
     data class Web(
         val sourceTiers: MediaSelectorSourceTiers,
@@ -88,27 +95,57 @@ internal class MediaAutoSelector(
         if (mediaSelector.selected.value != expectedSelection) {
             return@coroutineScope MediaAutoSelectOutcome.Exhausted(MediaAutoSelectExhaustCause.PRECONDITION_SELECTED)
         }
-        val stage = MutableStateFlow(MediaAutoSelectStage.PREFERRED_SOURCE)
+        val initialFallbackStage =
+            if (config.web?.fastSelect != false) MediaAutoSelectStage.INSTANT else MediaAutoSelectStage.EXACT
+        val phaseState = MutableStateFlow(PhaseState(MediaAutoSelectStage.PREFERRED_SOURCE, initialFallbackStage))
+        val priorityExpired = MutableStateFlow(false)
         var outcome: MediaAutoSelectOutcome = MediaAutoSelectOutcome.Cancelled
         var deadlines: Job? = null
+        val sharedDeadlines = config.playbackMemory.recentSuccess != null || config.playbackMemory.failures.isNotEmpty()
+        fun advanceFallbackStage(target: MediaAutoSelectStage) {
+            phaseState.update { current ->
+                val nextFallback = if (current.fallbackStage < target) target else current.fallbackStage
+                current.copy(
+                    stage = if (current.stage == MediaAutoSelectStage.PREFERRED_SOURCE) current.stage else nextFallback,
+                    fallbackStage = nextFallback,
+                )
+            }
+        }
+        fun startDeadlines(web: Web): Job = launch {
+            delay(web.exactStageAfter)
+            advanceFallbackStage(MediaAutoSelectStage.EXACT)
+            delay((web.fuzzyMatchAfter - web.exactStageAfter).coerceAtLeast(Duration.ZERO))
+            advanceFallbackStage(MediaAutoSelectStage.FUZZY)
+        }
+        // 运行记录的优先等待与 tier 阶段共用时间预算，优先线路超时后沿用已经推进的阶段。
+        val priorityDeadline = config.web?.takeIf { sharedDeadlines }?.let { web ->
+            deadlines = startDeadlines(web)
+            launch {
+                delay(5.seconds.coerceAtMost(web.fuzzyMatchAfter))
+                priorityExpired.value = true
+            }
+        }
         try {
             combine(
-                mediaSelector.autoSelectSnapshots(sourceSnapshots(session)), stage, mediaSelector.selected,
-            ) { snapshot, phase, currentSelection ->
+                mediaSelector.autoSelectSnapshots(sourceSnapshots(session)),
+                phaseState.map { it.stage }.distinctUntilChanged(),
+                mediaSelector.selected,
+                priorityExpired,
+            ) { snapshot, phase, currentSelection, expired ->
                 if (currentSelection != expectedSelection) Decision.Exhausted(MediaAutoSelectExhaustCause.PREEMPTED)
-                else decide(snapshot, config, phase)
+                else decide(snapshot, config, phase, expired)
             }.first { decision ->
                 when (decision) {
                     Decision.StartFallback -> {
-                        if (stage.value == MediaAutoSelectStage.PREFERRED_SOURCE) {
-                            val web = checkNotNull(config.web)
-                            stage.value = if (web.fastSelect) MediaAutoSelectStage.INSTANT else MediaAutoSelectStage.EXACT
-                            deadlines = launch {
-                                delay(web.exactStageAfter)
-                                stage.value = MediaAutoSelectStage.EXACT
-                                delay((web.fuzzyMatchAfter - web.exactStageAfter).coerceAtLeast(Duration.ZERO))
-                                stage.value = MediaAutoSelectStage.FUZZY
+                        val transitioned = phaseState.getAndUpdate { current ->
+                            if (current.stage == MediaAutoSelectStage.PREFERRED_SOURCE) {
+                                current.copy(stage = current.fallbackStage)
+                            } else {
+                                current
                             }
+                        }.stage == MediaAutoSelectStage.PREFERRED_SOURCE
+                        if (transitioned && !sharedDeadlines && deadlines == null) {
+                            deadlines = startDeadlines(checkNotNull(config.web))
                         }
                         false
                     }
@@ -118,13 +155,14 @@ internal class MediaAutoSelector(
                         true
                     }
                     is Decision.Select -> {
+                        val currentStage = phaseState.value.stage
                         logger.info {
-                            "Auto select: reason=${decision.reason}, stage=${stage.value}, source=${decision.media.mediaSourceId}, media=${decision.media.mediaId}"
+                            "Auto select: reason=${decision.reason}, stage=$currentStage, source=${decision.media.mediaSourceId}, media=${decision.media.mediaId}"
                         }
                         val written = mediaSelector.selectAutomatically(decision.media, expectedSelection, config.trigger)
                         outcome = if (written != null) {
                             MediaAutoSelectOutcome.Selected(
-                                decision.media, decision.reason, stage.value, decision.matchKind, decision.tier,
+                                decision.media, decision.reason, currentStage, decision.matchKind, decision.tier,
                             )
                         } else {
                             MediaAutoSelectOutcome.Rejected(decision.media, decision.reason)
@@ -135,6 +173,7 @@ internal class MediaAutoSelector(
             }
         } finally {
             deadlines?.cancel()
+            priorityDeadline?.cancel()
         }
         outcome
     }
@@ -149,8 +188,13 @@ internal class MediaAutoSelector(
     suspend fun peek(session: MediaFetchSession, config: Config): Media? {
         val snapshot = mediaSelector.autoSelectSnapshots(sourceSnapshots(session)).first()
         val stage = config.web?.lastStage ?: MediaAutoSelectStage.PREFERRED_SOURCE
-        return (decide(snapshot, config, stage) as? Decision.Select)?.media
+        return (decide(snapshot, config, stage, priorityExpired = true) as? Decision.Select)?.media
     }
+
+    private data class PhaseState(
+        val stage: MediaAutoSelectStage,
+        val fallbackStage: MediaAutoSelectStage,
+    )
 
     private fun sourceSnapshots(session: MediaFetchSession): Flow<List<MediaSourceSelectionSnapshot>> {
         if (session.mediaSourceResults.isEmpty()) return flowOf(emptyList())
@@ -185,12 +229,19 @@ internal class MediaAutoSelector(
     }
 
     /** Pure decision over a coherent snapshot. Only [select] advances time or writes selection. */
-    private fun decide(snapshot: MediaAutoSelectSnapshot, config: Config, stage: MediaAutoSelectStage): Decision {
+    private fun decide(
+        snapshot: MediaAutoSelectSnapshot,
+        config: Config,
+        stage: MediaAutoSelectStage,
+        priorityExpired: Boolean,
+    ): Decision {
         val preferredSource = snapshot.sources.firstOrNull {
             it.kind == MediaSourceKind.WEB && it.mediaSourceId == config.preferredSourceId
         }
         val candidates = snapshot.candidates.filter { it.result.mediaId !in config.blacklist }
         val preferred = snapshot.preferred.filter { it.result.mediaId !in config.blacklist }
+        val healthyCandidates = candidates.filter { config.playbackMemory.allows(it.result) }
+        val healthyPreferred = preferred.filter { config.playbackMemory.allows(it.result) }
 
         // A ready cache wins immediately, even over a completed remembered WEB source.
         if (config.selectCache) {
@@ -208,19 +259,48 @@ internal class MediaAutoSelector(
         if (stage == MediaAutoSelectStage.PREFERRED_SOURCE && preferredSource?.state?.isFinal == true &&
             snapshot.context.allFieldsLoaded()
         ) {
-            findWebCandidate(snapshot, preferred.filter { it.result.mediaSourceId == preferredSource.mediaSourceId })?.let {
+            findWebCandidate(snapshot, healthyPreferred.filter { it.result.mediaSourceId == preferredSource.mediaSourceId })?.let {
                 return Decision.Select(it, MediaAutoSelectReason.PREFERRED_SOURCE)
+            }
+            if (config.playbackMemory.failures.keys.any { it.sourceId == preferredSource.mediaSourceId }) {
+                // 手动优先源只跳过已失败线路，同源未失败的其他线路仍可参与选择。
+                findWebCandidate(snapshot, healthyCandidates.filter { it.result.mediaSourceId == preferredSource.mediaSourceId })?.let {
+                    return Decision.Select(it, MediaAutoSelectReason.PREFERRED_SOURCE)
+                }
             }
         }
 
         if (config.web == null) {
-            return decideOnCompletion(snapshot, preferred, MediaAutoSelectReason.PREFERRED_KIND_COMPLETED)
+            val healthyDecision = decideOnCompletion(snapshot, healthyPreferred, MediaAutoSelectReason.PREFERRED_KIND_COMPLETED)
+            val failedPreferred = preferred.filterNot { config.playbackMemory.allows(it.result) }
+            return if (healthyDecision is Decision.Exhausted && failedPreferred.isNotEmpty()) {
+                decideOnCompletion(snapshot, failedPreferred, MediaAutoSelectReason.PREFERRED_KIND_COMPLETED)
+            } else {
+                healthyDecision
+            }
         }
         if (stage == MediaAutoSelectStage.PREFERRED_SOURCE) {
-            if (preferredSource != null && !preferredSource.state.isFinal) return Decision.Wait
+            if (preferredSource != null && !preferredSource.state.isFinal && !priorityExpired) return Decision.Wait
             if (preferredSource != null && preferredSource.results.isNotEmpty() &&
                 !snapshot.context.allFieldsLoaded()
             ) return Decision.Wait
+            val recent = config.playbackMemory.recentSuccess
+            if (recent != null && snapshot.settings.preferKind == MediaSourceKind.WEB) {
+                val source = snapshot.sources.firstOrNull { it.mediaSourceId == recent.sourceId }
+                if (snapshot.context.allFieldsLoaded() && source?.state is MediaSourceFetchState.Succeed) {
+                    findWebCandidate(
+                        snapshot,
+                        healthyCandidates.filter {
+                            config.playbackMemory.isRecentSuccess(it.result) &&
+                                it.metadata.subjectMatchKind == SubjectMatchKind.EXACT
+                        },
+                        relax = true,
+                    )?.let {
+                        return Decision.Select(it, MediaAutoSelectReason.RECENT_PLAYBACK)
+                    }
+                }
+                if (source != null && !source.state.isFinal && !priorityExpired) return Decision.Wait
+            }
             return Decision.StartFallback
         }
         return decideWeb(snapshot, config, stage, candidates, preferred)
@@ -262,6 +342,46 @@ internal class MediaAutoSelector(
         val webCandidates = candidates.filter { it.result.kind == MediaSourceKind.WEB && it.result.mediaSourceId in succeededIds }
         if (webSources.any { it.results.isNotEmpty() } && !snapshot.context.allFieldsLoaded()) return Decision.Wait
 
+        val healthyWebCandidates = webCandidates.filter { config.playbackMemory.allows(it.result) }
+        val failedWebCandidates = webCandidates.filterNot { config.playbackMemory.allows(it.result) }
+
+        selectFromWebCandidates(snapshot, config, web, effectiveStage, healthyWebCandidates, preferred, includeRecent = true)?.let {
+            return it
+        }
+
+        // 跨集失败记录作为降级排序而非硬排除：没有未失败的在线候选可用时，回退到之前失败过的线路。
+        val canFallbackToFailed = failedWebCandidates.isNotEmpty() &&
+            effectiveStage == web.lastStage &&
+            (allCompleted || !web.waitForPendingSources || effectiveStage == MediaAutoSelectStage.FUZZY)
+        if (canFallbackToFailed) {
+            selectFromWebCandidates(snapshot, config, web, effectiveStage, failedWebCandidates, preferred, includeRecent = false)?.let {
+                return it
+            }
+        }
+
+        // Empty final results can finish early; candidates belonging to a later phase must wait.
+        if (allCompleted && webCandidates.isEmpty()) {
+            return if (config.fallbackToOtherKinds) {
+                decideOnCompletion(
+                    snapshot, preferred.filter { it.result.kind != MediaSourceKind.WEB }, MediaAutoSelectReason.BT_FALLBACK,
+                )
+            } else Decision.Exhausted(MediaAutoSelectExhaustCause.NO_WEB_CANDIDATES)
+        }
+        if (effectiveStage == MediaAutoSelectStage.FUZZY && (allCompleted || !web.waitForPendingSources)) {
+            return Decision.Exhausted(MediaAutoSelectExhaustCause.FUZZY_DEADLINE)
+        }
+        return Decision.Wait
+    }
+
+    private fun selectFromWebCandidates(
+        snapshot: MediaAutoSelectSnapshot,
+        config: Config,
+        web: Web,
+        effectiveStage: MediaAutoSelectStage,
+        webCandidates: List<MaybeExcludedMedia.Included>,
+        preferred: List<MaybeExcludedMedia.Included>,
+        includeRecent: Boolean,
+    ): Decision.Select? {
         val eligible = webCandidates.filter { candidate ->
             val exact = candidate.metadata.subjectMatchKind == SubjectMatchKind.EXACT
             when (effectiveStage) {
@@ -271,6 +391,22 @@ internal class MediaAutoSelector(
                 MediaAutoSelectStage.EXACT -> exact
                 MediaAutoSelectStage.FUZZY -> true
                 MediaAutoSelectStage.PREFERRED_SOURCE -> error("Handled before Web fallback")
+            }
+        }
+        if (includeRecent) {
+            val recent = eligible.filter { config.playbackMemory.isRecentSuccess(it.result) }
+                .filter { candidate ->
+                    candidate.metadata.subjectMatchKind == SubjectMatchKind.EXACT ||
+                        eligible.none { it.metadata.subjectMatchKind == SubjectMatchKind.EXACT }
+                }
+            findWebCandidate(snapshot, recent, relax = true)?.let { media ->
+                val candidate = recent.first { it.result == media }
+                return Decision.Select(
+                    media,
+                    MediaAutoSelectReason.RECENT_PLAYBACK,
+                    candidate.metadata.subjectMatchKind,
+                    web.sourceTiers.get(media.mediaSourceId, media.properties.alliance),
+                )
             }
         }
         // Preferences apply within each match/tier group, never ahead of match quality or tier.
@@ -299,19 +435,7 @@ internal class MediaAutoSelector(
                 )
             }
         }
-
-        // Empty final results can finish early; candidates belonging to a later phase must wait.
-        if (allCompleted && webCandidates.isEmpty()) {
-            return if (config.fallbackToOtherKinds) {
-                decideOnCompletion(
-                    snapshot, preferred.filter { it.result.kind != MediaSourceKind.WEB }, MediaAutoSelectReason.BT_FALLBACK,
-                )
-            } else Decision.Exhausted(MediaAutoSelectExhaustCause.NO_WEB_CANDIDATES)
-        }
-        if (effectiveStage == MediaAutoSelectStage.FUZZY && (allCompleted || !web.waitForPendingSources)) {
-            return Decision.Exhausted(MediaAutoSelectExhaustCause.FUZZY_DEADLINE)
-        }
-        return Decision.Wait
+        return null
     }
 
     /** Fast select disabled skips the instant stage. */
@@ -364,6 +488,9 @@ enum class MediaAutoSelectReason {
 
     /** 记忆的 Web 源返回了可用资源. */
     PREFERRED_SOURCE,
+
+    /** 本播放页最近验证成功的条目线路. */
+    RECENT_PLAYBACK,
 
     /** 偏好类型 (非 Web) 的数据源全部完成后按偏好选出. */
     PREFERRED_KIND_COMPLETED,

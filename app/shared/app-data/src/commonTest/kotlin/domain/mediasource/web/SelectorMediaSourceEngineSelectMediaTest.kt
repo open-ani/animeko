@@ -17,6 +17,9 @@ import me.him188.ani.datasources.api.topic.EpisodeRange
 import me.him188.ani.utils.ktor.asScopedHttpClient
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /**
  * 测试 [SelectorMediaSourceEngine.selectMedia] 把剧集转成 media 时使用的集号, 以及
@@ -50,6 +53,7 @@ class SelectorMediaSourceEngineSelectMediaTest {
     private fun selectMedia(
         episodes: List<WebSearchEpisodeInfo>,
         episodeSort: EpisodeSort = EpisodeSort(1),
+        subjectUrl: String? = null,
     ) = engine.selectMedia(
         episodes.asSequence(),
         SelectorSearchConfig.Empty,
@@ -62,7 +66,81 @@ class SelectorMediaSourceEngineSelectMediaTest {
         ),
         mediaSourceId = "test",
         subjectName = SUBJECT_NAME,
+        subjectUrl = subjectUrl,
     )
+
+    @Test
+    fun `route identity uses the subject and channel across episodes and isolates configurations`() {
+        val config = SelectorSearchConfig.Empty
+        val first = engine.createMedia(
+            numbered(1), EpisodeSort(1), config, "web", SUBJECT_NAME,
+            subjectUrl = "https://example.com/subject/1",
+        )
+        val next = engine.createMedia(
+            numbered(2), EpisodeSort(2), config, "web", SUBJECT_NAME,
+            subjectUrl = "https://example.com/subject/1",
+        )
+        val changed = engine.createMedia(
+            numbered(2), EpisodeSort(2), config.copy(rawBaseUrl = "https://other.example"), "web", SUBJECT_NAME,
+            subjectUrl = "https://example.com/subject/1",
+        )
+
+        assertNotEquals(first.originalUrl, next.originalUrl)
+        assertEquals(first.properties.webRoute, next.properties.webRoute)
+        assertNotEquals(next.properties.webRoute, changed.properties.webRoute)
+        val route = assertNotNull(first.properties.webRoute)
+        assertEquals("https://example.com/subject/1", route.subjectUrl)
+        assertEquals("线路1", route.channel)
+        assertEquals(64, route.configuration.length)
+    }
+
+    @Test
+    fun `ambiguous same named channels have no cross episode identity`() {
+        val episode = numbered(1)
+        val result = selectMedia(
+            listOf(episode, episode.copy(playUrl = "https://example.com/other/1")),
+            subjectUrl = "https://example.com/subject/1",
+        )
+        assertEquals(2, result.originalList.size)
+        result.originalList.forEach { assertNull(it.properties.webRoute) }
+    }
+
+    @Test
+    fun `whitespace normalized duplicate channel names have no cross episode identity`() {
+        val first = numbered(1).copy(channel = "线路 1")
+        val duplicate = numbered(1).copy(channel = " 线路1 ", playUrl = "https://example.com/other/1")
+        val nbspDuplicate = numbered(1).copy(channel = "线路\u00A01", playUrl = "https://example.com/nbsp/1")
+        val zwspDuplicate = numbered(1).copy(channel = "线路\u200B1", playUrl = "https://example.com/zwsp/1")
+        val distinct = numbered(1).copy(channel = "线路2", playUrl = "https://example.com/distinct/1")
+        val result = selectMedia(
+            listOf(first, duplicate, nbspDuplicate, zwspDuplicate, distinct),
+            subjectUrl = "https://example.com/subject/1",
+        )
+        assertEquals(5, result.originalList.size)
+        val byUrl = result.originalList.associateBy { it.originalUrl }
+        assertNull(byUrl.getValue(first.playUrl).properties.webRoute)
+        assertNull(byUrl.getValue(duplicate.playUrl).properties.webRoute)
+        assertNull(byUrl.getValue(nbspDuplicate.playUrl).properties.webRoute)
+        assertNull(byUrl.getValue(zwspDuplicate.playUrl).properties.webRoute)
+        assertNotNull(byUrl.getValue(distinct.playUrl).properties.webRoute)
+    }
+
+    @Test
+    fun `special episodes with spacing variants collide while distinct specials keep route identity`() {
+        val spCompact = WebSearchEpisodeInfo("线路1", "SP01", EpisodeSort("SP1"), "https://example.com/sp-a")
+        val spSpaced = WebSearchEpisodeInfo("线路1", "SP 01", EpisodeSort("SP1"), "https://example.com/sp-b")
+        val distinctSp = WebSearchEpisodeInfo("线路2", "SP01", EpisodeSort("SP1"), "https://example.com/sp-c")
+        val distinctEx = WebSearchEpisodeInfo("线路2", "EX01", EpisodeSort("SP1"), "https://example.com/ex-c")
+        val result = selectMedia(
+            listOf(spCompact, spSpaced, distinctSp, distinctEx),
+            subjectUrl = "https://example.com/subject/1",
+        )
+        val byUrl = result.originalList.associateBy { it.originalUrl }
+        assertNull(byUrl.getValue(spCompact.playUrl).properties.webRoute)
+        assertNull(byUrl.getValue(spSpaced.playUrl).properties.webRoute)
+        assertNotNull(byUrl.getValue(distinctSp.playUrl).properties.webRoute)
+        assertNotNull(byUrl.getValue(distinctEx.playUrl).properties.webRoute)
+    }
 
     @Test
     fun `whole work labels are matched as episode 01`() {

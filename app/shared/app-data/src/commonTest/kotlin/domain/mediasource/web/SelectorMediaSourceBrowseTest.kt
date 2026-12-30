@@ -242,6 +242,38 @@ class SelectorMediaSourceBrowseTest {
         assertEquals(2, source.searchSubjects("铃芽之旅").size)
     }
 
+    @Test
+    fun `empty duplicate channel tab does not invalidate populated channel webRoute in fetch or browse`() = runTest {
+        val site = object {
+            val engine = MockEngine { request ->
+                val url = request.url.toString()
+                val html = when {
+                    url.startsWith("https://example.com/search") -> SEARCH_PAGE
+                    url == "https://example.com/subject/1.html" -> EMPTY_DUPLICATE_CHANNEL_PAGE
+                    else -> return@MockEngine respondError(HttpStatusCode.NotFound)
+                }
+                respond(html, headers = headersOf(HttpHeaders.ContentType, ContentType.Text.Html.toString()))
+            }
+        }
+        val source = createTestSelectorMediaSource(indexGroupedConfig, site.engine, MEDIA_SOURCE_ID)
+        val subject = BrowseSubject("铃芽之旅", "https://example.com/subject/1.html")
+
+        val browsed = source.browseSubject(subject)
+        val browsedRoute = browsed.single().episodes.first().webRoute
+        val fetched = source.fetch(
+            MediaFetchRequest(
+                subjectId = "1",
+                episodeId = "1",
+                subjectNames = listOf("铃芽之旅"),
+                episodeSort = EpisodeSort(1),
+                episodeName = "",
+            ),
+        ).results.toList().map { it.media }
+
+        assertEquals(browsedRoute, fetched.single().properties.webRoute)
+        assertEquals("https://example.com/subject/1.html", fetched.single().properties.webRoute?.subjectUrl)
+    }
+
     private companion object {
         const val MEDIA_SOURCE_ID = "test-source"
 
@@ -258,6 +290,14 @@ class SelectorMediaSourceBrowseTest {
             <div class="tabs"><a>线路1</a><a>线路2</a></div>
             <div class="list"><a href="/play/1-1.html">第1集</a><a href="/play/1-2.html">第2集</a><a href="/play/1-ova.html">OVA</a></div>
             <div class="list"><a href="/play/2-1.html">第1集</a></div>
+            </body></html>
+        """.trimIndent()
+
+        val EMPTY_DUPLICATE_CHANNEL_PAGE = """
+            <html><body>
+            <div class="tabs"><a>线路1</a><a>线路2</a></div>
+            <div class="list"><a href="/play/1-1.html">第1集</a></div>
+            <div class="list"></div>
             </body></html>
         """.trimIndent()
 

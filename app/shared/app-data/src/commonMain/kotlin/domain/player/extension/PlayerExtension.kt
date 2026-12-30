@@ -18,6 +18,8 @@ import me.him188.ani.app.domain.episode.EpisodeFetchSelectPlayState
 import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.EpisodeSwitchTrigger
 import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
+import me.him188.ani.app.domain.media.selector.PlaybackSourceMemory
+import me.him188.ani.app.domain.player.MediaLoadResult
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.player.analytics.PlayFlowRecorder
 import org.koin.core.Koin
@@ -78,6 +80,9 @@ interface ExtensionBackgroundTaskScope {
 interface PlayerExtensionContext {
     val subjectId: Int
 
+    /** 本播放页共享的在线线路运行记录。 */
+    val playbackSourceMemory: PlaybackSourceMemory
+
     /**
      * 本播放页的加载流程埋点记录器. 事件应带 `EpisodeSession.playFlowEpisode`, 不读 [PlayFlowRecorder.currentEpisode].
      */
@@ -85,6 +90,7 @@ interface PlayerExtensionContext {
 
     val player: MediampPlayer
     val videoLoadingStateFlow: Flow<VideoLoadingState>
+    val mediaLoadResultFlow: Flow<MediaLoadResult?>
 
     val sessionFlow: Flow<EpisodeSession>
 

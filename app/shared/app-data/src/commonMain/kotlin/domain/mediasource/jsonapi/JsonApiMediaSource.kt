@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import me.him188.ani.app.data.models.ApiFailure
 import me.him188.ani.app.data.models.fold
 import me.him188.ani.app.data.models.runApiRequest
@@ -37,6 +38,8 @@ import me.him188.ani.app.domain.mediasource.rememberedKeywords
 import me.him188.ani.app.domain.mediasource.web.SelectorSearchConfig
 import me.him188.ani.app.domain.mediasource.web.WebSearchEpisodeInfo
 import me.him188.ani.app.domain.mediasource.web.WebSearchSubjectInfo
+import me.him188.ani.app.domain.mediasource.web.ambiguousChannelNames
+import me.him188.ani.app.domain.mediasource.web.duplicateNormalizedChannelNames
 import me.him188.ani.app.domain.mediasource.web.findMatchingEpisodeOrNull
 import me.him188.ani.app.domain.mediasource.web.guessSubtitleLanguageIds
 import me.him188.ani.app.domain.mediasource.web.matchingEpisodeSort
@@ -45,6 +48,7 @@ import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.MediaProperties
 import me.him188.ani.datasources.api.SubtitleKind
+import me.him188.ani.datasources.api.WebMediaRoute
 import me.him188.ani.datasources.api.matcher.ApiVideoResolver
 import me.him188.ani.datasources.api.matcher.WebVideo
 import me.him188.ani.datasources.api.paging.SizedSource
@@ -165,6 +169,11 @@ class JsonApiMediaSource(
     private val arguments = config.deserializeArgumentsOrNull(JsonApiMediaSourceArguments.serializer())
         ?: JsonApiMediaSourceArguments.Default
     val searchConfig: JsonApiSearchConfig get() = arguments.searchConfig
+    val playbackConfigurationId: String by lazy {
+        MediaSourceEngineHelpers.playbackConfigurationId(
+            Json.encodeToString(JsonApiSearchConfig.serializer(), searchConfig),
+        )
+    }
 
     override val kind: MediaSourceKind get() = MediaSourceKind.WEB
     override val location: MediaSourceLocation get() = MediaSourceLocation.Online
@@ -310,15 +319,25 @@ class JsonApiMediaSource(
             }
             return emptyList()
         }
-        return loadChannels(info)
-            .filter { it.episodes.isNotEmpty() }
-            .map { channel ->
-                BrowseChannel(
-                    name = channel.name,
-                    label = channel.name,
-                    episodes = channel.episodes.map { BrowseEpisode(name = it.name, url = it.url, episodeSort = it.episodeSortOrEp) },
-                )
-            }
+        val channels = loadChannels(info).filter { it.episodes.isNotEmpty() }
+        val ambiguous = duplicateNormalizedChannelNames(channels.map { it.name }) +
+            channels.flatMap { channel -> channel.episodes.map { it.toWebSearchEpisodeInfo() } }.ambiguousChannelNames()
+        return channels.map { channel ->
+            val route = if (channel.name in ambiguous) null
+            else WebMediaRoute(subject.url, channel.name.orEmpty(), playbackConfigurationId)
+            BrowseChannel(
+                name = channel.name,
+                label = channel.name,
+                episodes = channel.episodes.map {
+                    BrowseEpisode(
+                        name = it.name,
+                        url = it.url,
+                        episodeSort = it.episodeSortOrEp,
+                        webRoute = route,
+                    )
+                },
+            )
+        }
     }
 
     override fun createMedia(
@@ -335,6 +354,11 @@ class JsonApiMediaSource(
             ?: throw IllegalArgumentException(
                 "Episode url '${episode.url}' does not match template '${searchConfig.subject.episodes.episodeUrlTemplate}'",
             )
+        val hasVerifiedRoute = episode.webRoute?.let {
+            it.subjectUrl == subject.url &&
+                it.channel == channelName.orEmpty() &&
+                it.configuration == playbackConfigurationId
+        } == true
         return createMedia(
             subjectInfo,
             JsonApiEpisodeInfo(
@@ -346,6 +370,7 @@ class JsonApiMediaSource(
                 url = episode.url,
             ),
             episodeSort,
+            includeWebRoute = hasVerifiedRoute,
         )
     }
 
@@ -385,6 +410,7 @@ class JsonApiMediaSource(
         episode: JsonApiEpisodeInfo,
         episodeSort: EpisodeSort?,
         parser: LabelFirstRawTitleParser = LabelFirstRawTitleParser(),
+        includeWebRoute: Boolean = true,
     ): DefaultMedia {
         val apiParameters = JsonApiVariables.play(subject, episode)
         return DefaultMedia(
@@ -407,6 +433,11 @@ class JsonApiMediaSource(
                 alliance = episode.channel ?: "",
                 size = FileSize.Unspecified,
                 subtitleKind = SubtitleKind.EMBEDDED,
+                webRoute = if (includeWebRoute) {
+                    WebMediaRoute(subject.url, episode.channel.orEmpty(), playbackConfigurationId)
+                } else {
+                    null
+                },
             ),
             episodeRange = episodeSort?.let { EpisodeRange.single(it) },
             location = MediaSourceLocation.Online,
@@ -493,15 +524,18 @@ class JsonApiMediaSource(
                     logger.warn(e) { "JsonApiMediaSource '$mediaSourceId': failed to load subject ${subject.url}" }
                     continue
                 }
-                val episodes = channels.flatMap { it.episodes }
+                val nonEmptyChannels = channels.filter { it.episodes.isNotEmpty() }
+                val episodes = nonEmptyChannels.flatMap { it.episodes }
                 if (episodes.isEmpty()) continue
+                val ambiguous = duplicateNormalizedChannelNames(nonEmptyChannels.map { it.name }) +
+                    episodes.map { it.toWebSearchEpisodeInfo() }.ambiguousChannelNames()
                 repository.addCache(
                     subjectId, mediaSourceId, subjectName,
                     subject.toWebSearchSubjectInfo(),
                     episodes.map { it.toWebSearchEpisodeInfo() },
                     sourceCacheTtl = searchConfig.searchCacheTtl,
                 )
-                addAll(selectMedia(subject, episodes, filterContext, sourceNames))
+                addAll(selectMedia(subject, episodes, filterContext, sourceNames, ambiguous))
             }
         }
     }
@@ -556,7 +590,8 @@ class JsonApiMediaSource(
                         url = row.playUrl,
                     )
                 }
-                addAll(selectMedia(subject, episodes, filterContext, sourceNames))
+                val ambiguous = rows.ambiguousChannelNames()
+                addAll(selectMedia(subject, episodes, filterContext, sourceNames, ambiguous))
             }
         }.takeIf { it.isNotEmpty() }
     }
@@ -570,15 +605,18 @@ class JsonApiMediaSource(
         episodes: List<JsonApiEpisodeInfo>,
         filterContext: MediaListFilterContext,
         sourceNames: SourceNameResolver?,
+        ambiguousChannels: Set<String?> = emptySet(),
     ): List<DefaultMedia> {
+        val ambiguous = ambiguousChannels + episodes.map { it.toWebSearchEpisodeInfo() }.ambiguousChannelNames()
         val parser = LabelFirstRawTitleParser()
         fun defaultSort(info: WebSearchEpisodeInfo) = info.matchingEpisodeSort(filterContext.episodeSort, filterContext.episodeEp)
         val assigned = sourceNames?.assignEpisodes(subject.name, episodes, toInfo = { it.toWebSearchEpisodeInfo() }, ::defaultSort)
-        val list = assigned?.map { (episode, sort) -> createMedia(subject, episode, sort, parser) }
-            ?: episodes.mapNotNull { episode ->
-                val sort = defaultSort(episode.toWebSearchEpisodeInfo()) ?: return@mapNotNull null
-                createMedia(subject, episode, sort, parser)
-            }
+        val list = assigned?.map { (episode, sort) ->
+            createMedia(subject, episode, sort, parser, includeWebRoute = episode.channel !in ambiguous)
+        } ?: episodes.mapNotNull { episode ->
+            val sort = defaultSort(episode.toWebSearchEpisodeInfo()) ?: return@mapNotNull null
+            createMedia(subject, episode, sort, parser, includeWebRoute = episode.channel !in ambiguous)
+        }
         if (!searchConfig.autoMatch.filterByEpisodeSort) return list
         return with(filterContext) {
             list.filter { MediaListFilters.ContainsAnyEpisodeInfo.applyOn(it.asCandidate()) }
