@@ -27,13 +27,19 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.paging.PagingData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import me.him188.ani.app.data.models.preference.NsfwMode
 import me.him188.ani.app.data.models.subject.RatingCounts
 import me.him188.ani.app.data.models.subject.RatingInfo
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.framework.AniComposeUiTest
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
+import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.exploration_search_back_to_top
+import me.him188.ani.app.ui.lang.exploration_search_filter_year_all
+import me.him188.ani.app.ui.lang.exploration_search_results_shown
 import me.him188.ani.app.ui.search.TestSearchState
+import org.jetbrains.compose.resources.getString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -81,6 +87,12 @@ class SearchPageSelectResultTest {
 
         /** 结果列表当前有几列. */
         fun columnCount(): Int = visibleResults().values.map { it.column }.distinct().size
+
+        /** 列表底部有没有被截断的结果. */
+        fun hasResultCutOffAtBottom(): Boolean {
+            val viewportHeight = gridState.layoutInfo.viewportSize.height
+            return visibleResults().values.any { it.offset.y + it.size.height > viewportHeight }
+        }
 
         /**
          * 滚动结果列表, 让第一行没有完整显示的结果只露出上半部分, 返回这一行的最后一个结果.
@@ -147,6 +159,13 @@ class SearchPageSelectResultTest {
         fixture: Fixture,
         card: (subjectId: Int) -> SemanticsNodeInteraction = { previewCard(it) },
     ): Int {
+        runOnIdle {
+            // 列表底部正好是一个结果的下边缘时, 先滚动一点, 让下一行露出来
+            if (!fixture.hasResultCutOffAtBottom()) {
+                fixture.gridState.dispatchRawDelta(fixture.gridState.layoutInfo.viewportSize.height / 4f)
+            }
+        }
+        waitForIdle()
         val target = runOnIdle { fixture.cutOffRowAtBottom() }
         waitForIdle()
         val shown = runOnIdle { shownFraction(card(target)) }
@@ -169,6 +188,30 @@ class SearchPageSelectResultTest {
         }
     }
 
+    /**
+     * 列表没有移动, 停在顶部: 筛选栏和 summary (结果数, 切换布局, 排序) 完整显示, 也没有回到顶部的按钮.
+     */
+    private fun AniComposeUiTest.assertListStaysAtTop(fixture: Fixture) {
+        runOnIdle {
+            assertEquals(0, fixture.gridState.firstVisibleItemIndex)
+            assertEquals(0, fixture.gridState.firstVisibleItemScrollOffset)
+        }
+        val filterChip = runBlocking { getString(Lang.exploration_search_filter_year_all) }
+        val resultCount = runBlocking { getString(Lang.exploration_search_results_shown, results.size) }
+        runOnIdle {
+            assertEquals(1f, shownFraction(onNodeWithText(filterChip)), 0.01f, "Filter chips should be fully shown")
+            assertEquals(1f, shownFraction(onNodeWithText(resultCount)), 0.01f, "Summary should be fully shown")
+            assertEquals(
+                1f,
+                shownFraction(onNodeWithContentDescription(SearchResultLayoutKind.PREVIEW.name)),
+                0.01f,
+                "Layout button should be fully shown",
+            )
+        }
+        val backToTop = runBlocking { getString(Lang.exploration_search_back_to_top) }
+        onNodeWithContentDescription(backToTop).assertDoesNotExist()
+    }
+
     private fun AniComposeUiTest.clearSelection(fixture: Fixture) {
         // 详情栏的返回按钮: 清除选中项, 列表栏回到全宽, 布局仍然是 PREVIEW
         runOnIdle { fixture.onIntent(SearchPageIntent.ClearSelection) }
@@ -186,13 +229,54 @@ class SearchPageSelectResultTest {
         onNodeWithText("Detail of 3").assertIsDisplayed()
         onNodeWithText("Subject 3").assertIsDisplayed()
 
-        // 列表栏已经滚动到选中的结果, 再选它下面的一个
-        onNodeWithText("Subject 4").performClick()
+        onNodeWithText("Subject 2").performClick()
         waitForIdle()
 
-        runOnIdle { assertEquals(3, fixture.state.selectedItemIndex) }
-        onNodeWithText("Detail of 4").assertIsDisplayed()
+        runOnIdle { assertEquals(1, fixture.state.selectedItemIndex) }
+        onNodeWithText("Detail of 2").assertIsDisplayed()
     }
+
+    @Test
+    fun `selecting a cover result pushed below the list scrolls just enough to show it`() = runAniComposeUiTest {
+        val fixture = showSearchPage()
+
+        coverCard(3).performMouseInput { click() }
+        waitForIdle()
+
+        // 换成一列 PREVIEW 后, Subject 3 排在筛选栏, summary, Subject 1 和 2 下面, 被列表底部截断.
+        // 列表只滚动到它完整显示, 它上面的 Subject 1 和 2 仍然完整显示.
+        assertSelectionOpenedDetailPane(fixture, 3)
+        runOnIdle {
+            assertEquals(1f, shownFraction(1), 0.01f, "Subject 1 should still be fully shown")
+            assertEquals(1f, shownFraction(2), 0.01f, "Subject 2 should still be fully shown")
+        }
+    }
+
+    @Test
+    fun `selecting the first cover result keeps the filter chips and summary in view`() = runAniComposeUiTest {
+        val fixture = showSearchPage()
+
+        coverCard(1).performMouseInput { click() }
+        waitForIdle()
+
+        assertSelectionOpenedDetailPane(fixture, 1)
+        assertListStaysAtTop(fixture)
+    }
+
+    @Test
+    fun `selecting the first result in the preview layout keeps the filter chips and summary in view`() =
+        runAniComposeUiTest {
+            val fixture = showSearchPage()
+            onNodeWithContentDescription(SearchResultLayoutKind.COVER.name).performClick() // 切换布局的按钮
+            waitForIdle()
+            runOnIdle { assertTrue(fixture.columnCount() > 1) }
+
+            previewCard(1).performMouseInput { click() }
+            waitForIdle()
+
+            assertSelectionOpenedDetailPane(fixture, 1)
+            assertListStaysAtTop(fixture)
+        }
 
     @Test
     fun `selecting a cover result cut off at the bottom`() = runAniComposeUiTest {
@@ -238,12 +322,27 @@ class SearchPageSelectResultTest {
         onNodeWithContentDescription(SearchResultLayoutKind.COVER.name).performClick()
         waitForIdle()
 
-        // 完整显示的结果中最后一个. 列表变成一列后, 它会移到列表下方
+        // 完整显示的结果中最后一个. 列表变成一列后, 它会被挤到列表下方, 看不到
         val target = runOnIdle {
             assertTrue(fixture.columnCount() > 1)
             fixture.visibleResults().keys.filter { shownFraction(it) > 0.99f }.max()
         }
         previewCard(target).performMouseInput { click() }
+        waitForIdle()
+
+        assertSelectionOpenedDetailPane(fixture, target)
+    }
+
+    @Test
+    fun `selecting the last fully shown cover result`() = runAniComposeUiTest {
+        val fixture = showSearchPage()
+
+        // 完整显示的封面中最后一个. 换成一列 PREVIEW 后, 它会被挤到列表下方, 看不到
+        val target = runOnIdle {
+            assertTrue(fixture.columnCount() > 1)
+            fixture.visibleResults().keys.filter { shownFraction(coverCard(it)) > 0.99f }.max()
+        }
+        coverCard(target).performMouseInput { click() }
         waitForIdle()
 
         assertSelectionOpenedDetailPane(fixture, target)

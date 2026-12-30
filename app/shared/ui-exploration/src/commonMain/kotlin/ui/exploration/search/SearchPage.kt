@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
+import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
@@ -60,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
@@ -204,10 +207,12 @@ fun SearchPage(
                         isSearchBarExpanded = false
 
                         // 没有选中项时只显示列表栏 (见 SearchPageListDetailScaffold), 这次选择会打开详情栏.
-                        val opensDetailPane = !state.hasSelectedItem
+                        // 打开详情栏或切换布局都会改变网格的列数.
+                        val shouldScroll = !state.hasSelectedItem || didSwitchLayout
+                        val itemKey = searchResultKey(index, item.subjectId)
                         // 网格里结果前面还有 headers 和 summary, 所以滚动要用结果在网格里的位置. 被点击的结果正显示在网格里.
                         val gridItemIndex = gridState.layoutInfo.visibleItemsInfo
-                            .firstOrNull { it.key == searchResultKey(index, item.subjectId) }?.index
+                            .firstOrNull { it.key == itemKey }?.index
                             ?: index
 
                         onIntent(
@@ -217,16 +222,21 @@ fun SearchPage(
                             ),
                         )
 
-                        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            val shouldScroll = opensDetailPane || didSwitchLayout &&
-                                    navigator.currentDestination?.pane != ListDetailPaneScaffoldRole.Detail
-                            if (shouldScroll) {
-                                // 进入分栏时列表窗格的宽度还在动画中, 网格会以不同的列数测量.
-                                // 此时滚动会让 LazyGrid 预取时用到不一致的列数而越界 (#3779), 所以只请求位置, 在下一次测量时生效.
-                                // requestScrollToItem 还会停止正在进行的滚动: 桌面端按下结果时它会获得焦点,
-                                // Compose 随即用动画把它滚动到可见, 这个滚动若持续到列表窗格的动画中也会越界 (#3846).
-                                gridState.requestScrollToItem(gridItemIndex)
+                        if (shouldScroll) {
+                            // 进入分栏时列表窗格的宽度还在动画中, 网格会以不同的列数测量.
+                            // 此时滚动会让 LazyGrid 预取时用到不一致的列数而越界 (#3779), 所以只请求位置, 在下一次测量时生效.
+                            // requestScrollToItem 还会停止正在进行的滚动: 桌面端按下结果时它会获得焦点,
+                            // Compose 随即用动画把它滚动到可见, 这个滚动若持续到列表窗格的动画中也会越界 (#3846).
+                            // 请求的是当前的位置, 列表不动, 筛选栏和 summary 留在原处. 选中的结果看不全时, 等布局稳定后再定位.
+                            gridState.requestScrollToItem(
+                                gridState.firstVisibleItemIndex,
+                                gridState.firstVisibleItemScrollOffset,
+                            )
+                            coroutineScope.launch {
+                                gridState.scrollToSelectedResultWhenLayoutSettles(itemKey, gridItemIndex)
                             }
+                        }
+                        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             navigator.navigateTo(ListDetailPaneScaffoldRole.Detail)
                         }
                     },
@@ -334,6 +344,37 @@ fun SearchPage(
         },
         contentWindowInsets = contentWindowInsets,
     )
+}
+
+/**
+ * 选择结果后列表的布局稳定时, 若选中的结果 (key 为 [itemKey], 在网格里的位置为 [gridItemIndex]) 没有完整显示,
+ * 用最少的滚动让它完整显示. 它可能本来就被截断, 也可能在网格变成一列后被挤到下面.
+ *
+ * 列表栏的宽度这时还在动画中, 所以只用 [LazyGridState.requestScrollToItem] (#3779).
+ */
+private suspend fun LazyGridState.scrollToSelectedResultWhenLayoutSettles(itemKey: Any, gridItemIndex: Int) {
+    // layoutInfo 来自 lookahead, 选择后一两帧就是列表栏动画结束时的布局. 等它连续两帧不变.
+    var layoutInfo: LazyGridLayoutInfo
+    var selected: LazyGridItemInfo?
+    var lastLayout: Any? = null
+    var stableFrames = 0
+    do {
+        withFrameNanos { }
+        layoutInfo = this.layoutInfo
+        selected = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey }
+        val layout = Triple(layoutInfo.viewportSize, selected?.offset, selected?.size)
+        stableFrames = if (layout == lastLayout) stableFrames + 1 else 0
+        lastLayout = layout
+    } while (stableFrames < 2)
+
+    when {
+        selected == null -> requestScrollToItem(gridItemIndex)
+        selected.offset.y < layoutInfo.viewportStartOffset -> requestScrollToItem(selected.index)
+        selected.offset.y + selected.size.height > layoutInfo.viewportEndOffset -> requestScrollToItem(
+            firstVisibleItemIndex,
+            firstVisibleItemScrollOffset + selected.offset.y + selected.size.height - layoutInfo.viewportEndOffset,
+        )
+    }
 }
 
 @Composable
