@@ -169,7 +169,8 @@ internal suspend fun resolveDesktopMediaSaveDir(
     settings: Settings<MediaCacheSettings>,
     defaultSaveDir: String,
 ): String {
-    val configuredSaveDir = settings.flow.first().saveDir
+    // 空字符串按未配置处理, 否则会解析成工作目录.
+    val configuredSaveDir = settings.flow.first().saveDir?.takeIf { it.isNotBlank() }
     // 绝对路径和系统分隔符与下载引擎保持一致, 路径转换不访问可能离线的网络盘.
     val saveDir = File(configuredSaveDir ?: defaultSaveDir).absolutePath
     if (configuredSaveDir == null) {
