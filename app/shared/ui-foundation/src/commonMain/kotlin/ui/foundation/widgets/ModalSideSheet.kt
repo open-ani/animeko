@@ -50,6 +50,7 @@ import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import me.him188.ani.app.ui.foundation.dialogs.PlatformDialogProperties
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 
 @Composable
 fun rememberModalSideSheetState(): ModalSideSheetState {
@@ -138,7 +139,13 @@ fun ModalSideSheet(
             animateTransition = false,
         ),
     ) {
-        Box(Modifier.fillMaxSize().imePadding()) {
+        // iOS 的弹窗图层有时用无限约束测量内容; 此时仍按窗口大小布局, sheet 贴在窗口边缘且占满高度.
+        Box(
+            Modifier
+                .limitUnboundedSizeToWindow(fillUnboundedWidth = true, fillUnboundedHeight = true)
+                .fillMaxSize()
+                .imePadding(),
+        ) {
             Canvas(
                 modifier = Modifier.fillMaxSize().clickable(
                     interactionSource = remember { MutableInteractionSource() },
