@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import kotlinx.serialization.Serializable
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBarPadding
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_close
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_settings_title
@@ -151,7 +152,9 @@ object EpisodeVideoSideSheets {
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+            // iOS 的弹窗图层有时用无限高度测量 sheet; fillMaxHeight 不限制无限的高度, 里面的设置页 (verticalScroll) 会因此闪退.
             modifier = Modifier
+                .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
                 .desktopTitleBarPadding()
                 .statusBarsPadding(),
         ) {

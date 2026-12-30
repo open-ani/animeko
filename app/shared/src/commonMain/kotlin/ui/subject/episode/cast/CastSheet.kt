@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.flowOf
 import me.him188.ani.app.domain.cast.CastDevice
 import me.him188.ani.app.platform.LocalContext
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBarPadding
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_close
 import me.him188.ani.app.ui.lang.video_player_cast
@@ -175,7 +176,9 @@ fun EpisodeVideoSideSheets.CastSheet(
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+            // iOS 的弹窗图层有时用无限高度测量 sheet; fillMaxHeight 不限制无限的高度, 里面的设备列表 (verticalScroll) 会因此闪退.
             modifier = Modifier
+                .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
                 .desktopTitleBarPadding()
                 .statusBarsPadding(),
         ) {
