@@ -129,10 +129,12 @@ class ServerSelector(
         }
     }
 
-    private suspend fun getFastestServer(): TimedValue<AniServer> = measureTimedValue {
+    internal suspend fun getFastestServer(
+        servers: List<AniServer> = AniServers.allServers,
+    ): TimedValue<AniServer> = measureTimedValue {
         useHttpClient { httpClient ->
             coroutineScope {
-                val deferreds = AniServers.allServers.map { server ->
+                val deferreds = servers.map { server ->
                     async {
                         runCatchingCancellable {
                             httpClient.connect(server.url.toString())

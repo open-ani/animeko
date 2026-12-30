@@ -19,22 +19,26 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import me.him188.ani.app.data.models.preference.MediaSourceProxySettings
 import me.him188.ani.app.data.models.preference.ProxyAuthorization
-import me.him188.ani.app.data.models.preference.ProxyConfig
 import me.him188.ani.app.data.models.preference.ProxyMode
 import me.him188.ani.app.data.models.preference.ProxySettings
+import me.him188.ani.app.domain.settings.ProxyResolution
 import me.him188.ani.app.ui.foundation.icons.Animeko
 import me.him188.ani.app.ui.foundation.icons.AnimekoIconColor
 
 @Stable
 class ConfigureProxyState(
     val state: Flow<ConfigureProxyUIState>,
-    systemProxy: Flow<ProxyConfig?>,
+    systemProxy: Flow<ProxyResolution>,
     private val onUpdateConfig: (ProxyUIConfig) -> Unit,
     val onRequestReTest: () -> Unit,
 ) {
     /** 系统检测结果可用于预览，实际网络请求使用已保存的代理模式。 */
-    val systemProxy: Flow<SystemProxyPresentation> = systemProxy.map { proxy ->
-        if (proxy == null) SystemProxyPresentation.NotDetected else SystemProxyPresentation.Detected(proxy)
+    val systemProxy: Flow<SystemProxyPresentation> = systemProxy.map { result ->
+        when (result) {
+            is ProxyResolution.Ready -> result.config?.let { SystemProxyPresentation.Detected(it.url) }
+                ?: SystemProxyPresentation.NotDetected
+            ProxyResolution.Unavailable -> SystemProxyPresentation.Unavailable
+        }
     }
 
     suspend fun updateConfig(currentConfig: ProxyUIConfig, newConfig: ProxyUIConfig) {
@@ -61,7 +65,10 @@ sealed class SystemProxyPresentation {
     data object Detecting : SystemProxyPresentation()
 
     @Immutable
-    data class Detected(val proxyConfig: ProxyConfig) : SystemProxyPresentation()
+    data class Detected(val url: String) : SystemProxyPresentation()
+
+    @Immutable
+    data object Unavailable : SystemProxyPresentation()
 
     @Immutable
     data object NotDetected : SystemProxyPresentation()

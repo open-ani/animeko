@@ -728,6 +728,8 @@
     <string name="settings_network_proxy_overall_detecting">正在檢測連線，請稍候</string>
     <string name="settings_network_proxy_overall_failed_not_proxied">部分服務連線失敗，請考慮啟用代理</string>
     <string name="settings_network_proxy_overall_failed_proxied">部分服務連線失敗，請更換代理模式或代理地址</string>
+    <string name="settings_network_proxy_overall_failed_system">部分服務連線失敗，請檢查網路和系統代理是否正常運作，或切換代理模式。</string>
+    <string name="settings_network_proxy_system_unavailable">無法讀取系統代理設定，正在自動重試。你也可以切換代理模式。</string>
     <string name="settings_network_proxy_overall_success">所有服務連線正常</string>
     <string name="settings_network_proxy_not_detected">未偵測到系統代理</string>
     <string name="settings_network_proxy_address">代理地址</string>

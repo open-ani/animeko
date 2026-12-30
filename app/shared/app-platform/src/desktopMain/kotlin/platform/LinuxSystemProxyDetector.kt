@@ -10,11 +10,15 @@
 package me.him188.ani.app.platform
 
 import io.ktor.http.Url
+import io.ktor.http.decodeURLPart
+import me.him188.ani.utils.logging.logger
+import me.him188.ani.utils.logging.warn
 import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -25,27 +29,32 @@ internal class LinuxSystemProxyDetector(
     private val env: Map<String, String> = System.getenv(),
     private val readGSettings: () -> String? = ::readGnomeProxySettings,
 ) : DesktopSystemProxyDetector() {
-    override val refreshInterval = 30.seconds
+    private val bypass = (env["no_proxy"] ?: env["NO_PROXY"]).orEmpty().splitHosts()
+    private val environmentProxy = sequenceOf(
+        "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY",
+    ).firstNotNullOfOrNull { parseProxy(env[it]) }
+    private val desktop = sequenceOf("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
+        .firstNotNullOfOrNull { env[it]?.takeIf(String::isNotBlank) }
+        ?.lowercase()?.split(':').orEmpty()
+    private val readDesktop: (() -> SystemProxyInfo?)? = when {
+        "*" in bypass || environmentProxy != null -> null
+        desktop.any { it in listOf("kde", "plasma", "plasmawayland") } -> ::kdeProxy
+        desktop.any { it in listOf("gnome", "unity", "x-cinnamon") } -> ::gnomeProxy
+        else -> null
+    }
+
+    // 环境变量在应用启动时确定，只有桌面配置需要轮询。
+    override val refreshInterval = if (readDesktop == null) Duration.INFINITE else 30.seconds
 
     override fun detect(): SystemProxyInfo? {
-        if ((env["no_proxy"] ?: env["NO_PROXY"])?.trim() == "*") return null
-        for (key in listOf("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY")) {
-            parseProxy(env[key])?.let { return it }
-        }
-
-        val desktop = sequenceOf("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
-            .firstNotNullOfOrNull { env[it]?.takeIf(String::isNotBlank) }
-            ?.lowercase()?.split(':').orEmpty()
-        return try {
-            when {
-                "kde" in desktop || "plasma" in desktop || "plasmawayland" in desktop -> kdeProxy()
-                "gnome" in desktop || "unity" in desktop || "x-cinnamon" in desktop -> gnomeProxy()
-                else -> null
-            }
-        } catch (_: IOException) {
-            null
-        }
+        if ("*" in bypass) return null
+        val proxy = environmentProxy ?: readDesktop?.invoke() ?: return null
+        if ("*" in proxy.bypassHosts) return null
+        return proxy.copy(bypassHosts = (bypass + proxy.bypassHosts).distinct())
     }
+
+    private fun String.splitHosts(): List<String> =
+        split(',', ';').map(String::trim).filter(String::isNotBlank)
 
     private fun kdeProxy(): SystemProxyInfo? {
         val configHome = env["XDG_CONFIG_HOME"]?.let(::File)?.takeIf { it.isAbsolute }
@@ -64,17 +73,23 @@ internal class LinuxSystemProxyDetector(
         // KIO 的端口分隔符可以是空格或冒号。
         return proxyProtocols.firstNotNullOfOrNull { protocol ->
             val value = settings[protocol + "Proxy"]?.replace(' ', ':')
-            parseProxy(value, protocol)
+            parseProxy(value, protocol)?.copy(bypassHosts = settings["NoProxyFor"].orEmpty().splitHosts())
         }
     }
 
     private fun gnomeProxy(): SystemProxyInfo? {
-        val output = readGSettings() ?: return null
+        val output = readGSettings() ?: throw IOException("Could not read GNOME proxy settings")
         val settings = output.lineSequence().mapNotNull { line ->
             val (key, value) = gsettingsEntry.matchEntire(line)?.destructured ?: return@mapNotNull null
-            key to value.removeSurrounding("'")
+            key to value.unquote()
         }.toMap()
-        if (settings["mode"] != "manual") return null
+        when (settings["mode"]) {
+            "none", "auto" -> return null
+            "manual" -> Unit
+            else -> throw IOException("Missing GNOME proxy mode")
+        }
+        val ignoredHosts = settings["ignore-hosts"].orEmpty()
+            .substringAfter('[').substringBeforeLast(']').splitHosts().map { it.unquote() }
 
         val protocols = if (settings["use-same-proxy"] == "true") {
             listOf("http", "https", "socks")
@@ -85,15 +100,27 @@ internal class LinuxSystemProxyDetector(
             val host = settings["$protocol host"]?.takeIf { it.isNotBlank() } ?: return@firstNotNullOfOrNull null
             val port = settings["$protocol port"]?.toIntOrNull() ?: return@firstNotNullOfOrNull null
             val address = if (':' in host && !host.startsWith('[')) "[$host]" else host
-            parseProxy("$address:$port", protocol)
+            val proxy = parseProxy("$address:$port", protocol) ?: return@firstNotNullOfOrNull null
+            // GNOME 的 HTTP 凭据只属于配置了认证的端点。
+            val authenticate = settings["http use-authentication"] == "true" &&
+                    protocol != "socks" && host.equals(settings["http host"], ignoreCase = true) &&
+                    port == settings["http port"]?.toIntOrNull()
+            proxy.copy(
+                username = settings["http authentication-user"]?.takeIf { authenticate },
+                password = settings["http authentication-password"]?.takeIf { authenticate },
+                bypassHosts = ignoredHosts,
+            )
         }
     }
 }
 
 private val proxyProtocols = listOf("https", "http", "socks")
-private val gsettingsEntry = Regex(
-    """org\.gnome\.system\.proxy[. ](mode|use-same-proxy|(?:https?|socks) (?:host|port)) (.+)""",
-)
+private val gsettingsEntry = Regex("""org\.gnome\.system\.proxy[. ]((?:(?:https?|socks) )?[\w-]+) (.+)""")
+
+private fun String.unquote(): String {
+    if (length < 2 || first() != last() || first() !in "'\"") return this
+    return substring(1, lastIndex).replace(Regex("""\\([\\'"])"""), "$1")
+}
 
 private fun readGnomeProxySettings(): String? {
     val process = ProcessBuilder("gsettings", "list-recursively", "org.gnome.system.proxy")
@@ -125,7 +152,11 @@ private fun parseProxy(raw: String?, targetProtocol: String = "http"): SystemPro
     val host = uri.host ?: return null
     if (uri.rawPath !in listOf("", "/") || uri.rawQuery != null || uri.rawFragment != null) return null
     val scheme = when (val scheme = uri.scheme.lowercase()) {
-        "http", "https" -> scheme
+        "http" -> scheme
+        "https" -> {
+            logger<LinuxSystemProxyDetector>().warn { "Skipping unsupported TLS proxy" }
+            return null
+        }
         "socks", "socks5", "socks5h" -> "socks5"
         else -> return null
     }
@@ -133,9 +164,12 @@ private fun parseProxy(raw: String?, targetProtocol: String = "http"): SystemPro
         uri.port in 1..65535 -> uri.port
         uri.port != -1 || !hasScheme || uri.rawAuthority.endsWith(':') -> return null
         scheme == "socks5" -> 1080
-        scheme == "https" -> 443
         else -> 80
     }
-    // 检测结果会显示在设置页和日志里，只保留协议、主机和端口。
-    return SystemProxyInfo(Url("$scheme://$host:$port"))
+    val credentials = uri.rawUserInfo
+    return SystemProxyInfo(
+        url = Url("$scheme://$host:$port"),
+        username = credentials?.substringBefore(':')?.decodeURLPart(),
+        password = credentials?.substringAfter(':', "")?.decodeURLPart(),
+    )
 }

@@ -17,8 +17,12 @@ import java.io.File
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 class LinuxSystemProxyDetectorTest {
     @Test
@@ -40,6 +44,7 @@ class LinuxSystemProxyDetectorTest {
             ),
         ) { error("The environment already supplies a proxy") }
         assertEquals(Url("http://127.0.0.1:7897"), detector.detect()?.url)
+        assertEquals(Duration.INFINITE, detector.refreshInterval)
     }
 
     @Test
@@ -55,9 +60,28 @@ class LinuxSystemProxyDetectorTest {
     }
 
     @Test
-    fun `proxy address excludes credentials`() {
-        val detector = LinuxSystemProxyDetector(mapOf("HTTP_PROXY" to "http://user:p%40ss@proxy.example:8080/"))
-        assertEquals(Url("http://proxy.example:8080"), detector.detect()?.url)
+    fun `proxy credentials stay out of addresses and logs`() {
+        val detector = LinuxSystemProxyDetector(
+            mapOf(
+                "HTTP_PROXY" to "http://u%2Bser:p%40ss%3Aword+1@proxy.example:8080/",
+                "NO_PROXY" to "localhost, 127.0.0.1, .internal, ::1",
+            ),
+        )
+        val proxy = requireNotNull(detector.detect())
+        assertEquals(Url("http://proxy.example:8080"), proxy.url)
+        assertEquals("u+ser", proxy.username)
+        assertEquals("p@ss:word+1", proxy.password)
+        assertEquals(listOf("localhost", "127.0.0.1", ".internal", "::1"), proxy.bypassHosts)
+        assertFalse("p@ss" in proxy.toString())
+        assertFalse("u+ser" in proxy.toString())
+    }
+
+    @Test
+    fun `skips TLS endpoints and keeps HTTP proxies for HTTPS traffic`() {
+        val unsupported = mapOf("HTTPS_PROXY" to "https://proxy.example:8443")
+        assertNull(LinuxSystemProxyDetector(unsupported).detect())
+        val fallback = unsupported + ("HTTP_PROXY" to "http://other:8080")
+        assertEquals(Url("http://other:8080"), LinuxSystemProxyDetector(fallback).detect()?.url)
     }
 
     @Test
@@ -82,6 +106,7 @@ class LinuxSystemProxyDetectorTest {
             mapOf("XDG_CURRENT_DESKTOP" to "KDE", "XDG_CONFIG_HOME" to config.path),
         ) { error("KDE must not use GNOME settings") }
         val file = config.resolve("kioslaverc")
+        assertEquals(30.seconds, detector.refreshInterval)
         assertNull(detector.detect())
         for (type in listOf(1, 0, 2, 3, 4)) {
             file.writeText(
@@ -97,6 +122,17 @@ class LinuxSystemProxyDetectorTest {
             val expected = if (type == 1) Url("http://127.0.0.1:7897") else null
             assertEquals(expected, detector.detect()?.url, "ProxyType=$type")
         }
+    }
+
+    @Test
+    fun `KDE combines desktop and environment exceptions`(@TempDir config: File) {
+        val detector = LinuxSystemProxyDetector(
+            mapOf("XDG_CURRENT_DESKTOP" to "KDE", "XDG_CONFIG_HOME" to config.path, "no_proxy" to "localhost"),
+        )
+        config.resolve("kioslaverc").writeText(
+            "[Proxy Settings]\nProxyType=1\nhttpProxy=http://proxy 8080\nNoProxyFor=.internal, 10.0.0.0/8",
+        )
+        assertEquals(listOf("localhost", ".internal", "10.0.0.0/8"), detector.detect()?.bypassHosts)
     }
 
     @Test
@@ -130,7 +166,31 @@ class LinuxSystemProxyDetectorTest {
     }
 
     @Test
-    fun `GNOME ignores stale manual settings and missing gsettings`() {
+    fun `GNOME carries authentication only for the matching HTTP endpoint`() {
+        val settings = """
+            org.gnome.system.proxy mode 'manual'
+            org.gnome.system.proxy ignore-hosts ['localhost', '127.0.0.0/8', '::1']
+            org.gnome.system.proxy.http host 'proxy.example'
+            org.gnome.system.proxy.http port 3128
+            org.gnome.system.proxy.http use-authentication true
+            org.gnome.system.proxy.http authentication-user 'local user'
+            org.gnome.system.proxy.http authentication-password "p'word"
+        """.trimIndent()
+        val env = mapOf("XDG_CURRENT_DESKTOP" to "GNOME")
+        val proxy = requireNotNull(LinuxSystemProxyDetector(env) { settings }.detect())
+        assertEquals("local user", proxy.username)
+        assertEquals("p'word", proxy.password)
+        assertEquals(listOf("localhost", "127.0.0.0/8", "::1"), proxy.bypassHosts)
+        val distinct = LinuxSystemProxyDetector(env) {
+            settings + "\norg.gnome.system.proxy.https host 'other'\norg.gnome.system.proxy.https port 3128"
+        }.detect()
+        assertEquals("other", distinct?.url?.host)
+        assertNull(distinct?.username)
+        assertNull(distinct?.password)
+    }
+
+    @Test
+    fun `GNOME distinguishes disabled proxy from gsettings failures`() {
         val env = mapOf("XDG_CURRENT_DESKTOP" to "GNOME")
         for (mode in listOf("none", "auto")) {
             val detector = LinuxSystemProxyDetector(env) {
@@ -142,7 +202,16 @@ class LinuxSystemProxyDetectorTest {
             }
             assertNull(detector.detect())
         }
-        assertNull(LinuxSystemProxyDetector(env) { throw IOException("gsettings unavailable") }.detect())
-        assertNull(LinuxSystemProxyDetector(env) { null }.detect())
+        assertFailsWith<IOException> { LinuxSystemProxyDetector(env) { throw IOException("unavailable") }.detect() }
+        assertFailsWith<IOException> { LinuxSystemProxyDetector(env) { null }.detect() }
+        assertFailsWith<IOException> { LinuxSystemProxyDetector(env) { "" }.detect() }
+    }
+
+    @Test
+    fun `CEF receives address domain and loopback exclusions`() {
+        assertEquals(
+            "localhost;*.localhost;127.0.0.0/8;[::1];example.org;*.example.org",
+            cefProxyBypassList(listOf("localhost", "127.0.0.0/8", "::1", ".example.org")),
+        )
     }
 }

@@ -425,6 +425,7 @@ class MediaSourceManagerImpl(
 fun ProxyConfig.toClientProxyConfig() = ClientProxyConfig(
     url = url,
     authorization = authorization?.toHeader(),
+    bypassHosts = bypassHosts,
 )
 
 @OptIn(ExperimentalEncodingApi::class)

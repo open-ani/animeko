@@ -15,15 +15,13 @@ import io.ktor.client.engine.ProxyBuilder
 import io.ktor.client.engine.ProxyConfig
 import io.ktor.client.engine.http
 import io.ktor.client.plugins.UserAgent
-import io.ktor.client.plugins.defaultRequest
-import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.URLParserException
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.takeFrom
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable
 data class ClientProxyConfig(
@@ -39,8 +37,11 @@ data class ClientProxyConfig(
      *
      * "Basic <base64(username:password)>"
      */
-    val authorization: String? = null
-)
+    val authorization: String? = null,
+    @Transient val bypassHosts: List<String> = emptyList(),
+) {
+    override fun toString(): String = "ClientProxyConfig(url=$url)"
+}
 
 object ClientProxyConfigValidator {
     fun parseProxy(url: String): ProxyConfig = if (url.startsWith("socks")) {
@@ -75,19 +76,7 @@ fun HttpClientConfig<*>.userAgent(
     }
 }
 
-fun HttpClientConfig<*>.proxy(
-    config: ClientProxyConfig?,
-) {
-    engine {
-        this.setProxy(config)
-    }
-
-    config?.authorization?.let { authorization ->
-        defaultRequest {
-            header(HttpHeaders.ProxyAuthorization, authorization)
-        }
-    }
-}
+expect fun HttpClientConfig<*>.proxy(config: ClientProxyConfig?)
 
 fun HttpClientEngineConfig.setProxy(
     config: ClientProxyConfig?,

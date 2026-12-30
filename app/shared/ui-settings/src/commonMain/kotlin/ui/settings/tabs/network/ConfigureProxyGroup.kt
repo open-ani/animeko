@@ -69,12 +69,14 @@ import me.him188.ani.app.ui.lang.settings_network_proxy_optional
 import me.him188.ani.app.ui.lang.settings_network_proxy_overall_detecting
 import me.him188.ani.app.ui.lang.settings_network_proxy_overall_failed_not_proxied
 import me.him188.ani.app.ui.lang.settings_network_proxy_overall_failed_proxied
+import me.him188.ani.app.ui.lang.settings_network_proxy_overall_failed_system
 import me.him188.ani.app.ui.lang.settings_network_proxy_overall_success
 import me.him188.ani.app.ui.lang.settings_network_proxy_password
 import me.him188.ani.app.ui.lang.settings_network_proxy_retest
 import me.him188.ani.app.ui.lang.settings_network_proxy_save_and_test
 import me.him188.ani.app.ui.lang.settings_network_proxy_service_danmaku
 import me.him188.ani.app.ui.lang.settings_network_proxy_system
+import me.him188.ani.app.ui.lang.settings_network_proxy_system_unavailable
 import me.him188.ani.app.ui.lang.settings_network_proxy_test_failed
 import me.him188.ani.app.ui.lang.settings_network_proxy_test_success
 import me.him188.ani.app.ui.lang.settings_network_proxy_title
@@ -145,6 +147,7 @@ private fun renderOverallTestText(state: ProxyOverallTestState): String {
         ProxyOverallTestState.RUNNING -> stringResource(Lang.settings_network_proxy_overall_detecting)
         ProxyOverallTestState.FAILED_NOT_PROXIED -> stringResource(Lang.settings_network_proxy_overall_failed_not_proxied)
         ProxyOverallTestState.FAILED_PROXIED -> stringResource(Lang.settings_network_proxy_overall_failed_proxied)
+        ProxyOverallTestState.FAILED_SYSTEM -> stringResource(Lang.settings_network_proxy_overall_failed_system)
         ProxyOverallTestState.SUCCESS -> stringResource(Lang.settings_network_proxy_overall_success)
     }
 }
@@ -399,6 +402,7 @@ enum class ProxyOverallTestState {
     RUNNING,
     FAILED_NOT_PROXIED,
     FAILED_PROXIED,
+    FAILED_SYSTEM,
     SUCCESS
 }
 
@@ -438,10 +442,10 @@ class ConfigureProxyUIState(
         if (testState.testRunning) {
             ProxyOverallTestState.RUNNING
         } else if (testState.items.any { it.state == ProxyTestCaseState.FAILED }) {
-            if (config.mode == ProxyUIMode.DISABLED) {
-                ProxyOverallTestState.FAILED_NOT_PROXIED
-            } else {
-                ProxyOverallTestState.FAILED_PROXIED
+            when (config.mode) {
+                ProxyUIMode.DISABLED -> ProxyOverallTestState.FAILED_NOT_PROXIED
+                ProxyUIMode.SYSTEM -> ProxyOverallTestState.FAILED_SYSTEM
+                ProxyUIMode.CUSTOM -> ProxyOverallTestState.FAILED_PROXIED
             }
         } else if (testState.items.all { it.state == ProxyTestCaseState.SUCCESS }) {
             ProxyOverallTestState.SUCCESS
@@ -469,7 +473,8 @@ private fun SystemProxyText(systemProxy: Flow<SystemProxyPresentation>) {
     val detection by systemProxy.collectAsStateWithLifecycle(SystemProxyPresentation.Detecting)
     Text(
         when (val result = detection) {
-            is SystemProxyPresentation.Detected -> result.proxyConfig.url
+            is SystemProxyPresentation.Detected -> result.url
+            SystemProxyPresentation.Unavailable -> stringResource(Lang.settings_network_proxy_system_unavailable)
             SystemProxyPresentation.Detecting -> stringResource(Lang.settings_network_proxy_detecting)
             SystemProxyPresentation.NotDetected -> stringResource(Lang.settings_network_proxy_not_detected)
         },

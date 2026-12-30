@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import me.him188.ani.app.data.models.preference.ProxyConfig
 import me.him188.ani.app.data.models.preference.ProxySettings
+import me.him188.ani.app.domain.settings.ProxyResolution
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
@@ -25,8 +26,10 @@ import me.him188.ani.app.ui.lang.settings_media_source_edit
 import me.him188.ani.app.ui.lang.settings_network_proxy_custom
 import me.him188.ani.app.ui.lang.settings_network_proxy_detecting
 import me.him188.ani.app.ui.lang.settings_network_proxy_not_detected
+import me.him188.ani.app.ui.lang.settings_network_proxy_overall_failed_system
 import me.him188.ani.app.ui.lang.settings_network_proxy_save_and_test
 import me.him188.ani.app.ui.lang.settings_network_proxy_system
+import me.him188.ani.app.ui.lang.settings_network_proxy_system_unavailable
 import me.him188.ani.app.ui.settings.SettingsTab
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -34,7 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ConfigureProxyGroupTest {
-    private val detected = MutableSharedFlow<ProxyConfig?>(replay = 1)
+    private val detected = MutableSharedFlow<ProxyResolution>(replay = 1)
     private val saved = MutableStateFlow(ConfigureProxyUIState(ProxySettings.Disabled.toUIConfig(), ProxyTestState.Default))
     private var retests = 0
 
@@ -66,7 +69,7 @@ class ConfigureProxyGroupTest {
         onNodeWithText(Lang.settings_network_proxy_not_detected).assertDoesNotExist()
 
         val proxy = ProxyConfig("http://127.0.0.1:7897")
-        detected.tryEmit(proxy)
+        detected.tryEmit(ProxyResolution.Ready(proxy))
         onNodeWithText(proxy.url).assertIsDisplayed()
         assertEquals(ProxyUIMode.DISABLED, saved.value.config.mode)
         assertEquals(0, retests)
@@ -90,7 +93,7 @@ class ConfigureProxyGroupTest {
         assertEquals(ProxyUIMode.SYSTEM, saved.value.config.mode)
         assertEquals(0, retests)
 
-        detected.tryEmit(null)
+        detected.tryEmit(ProxyResolution.Ready(null))
         onNodeWithText(Lang.settings_network_proxy_not_detected).assertIsDisplayed()
         assertEquals(1, retests)
     }
@@ -103,7 +106,7 @@ class ConfigureProxyGroupTest {
         onNodeWithText(Lang.settings_network_proxy_system).performClick()
         onNodeWithText(Lang.settings_network_proxy_detecting).assertIsDisplayed()
         onNodeWithText(custom.manualUrl).assertDoesNotExist()
-        detected.tryEmit(null)
+        detected.tryEmit(ProxyResolution.Ready(null))
         onNodeWithText(Lang.settings_network_proxy_not_detected).assertIsDisplayed()
 
         onNodeWithText(Lang.settings_network_proxy_custom).performClick()
@@ -111,5 +114,25 @@ class ConfigureProxyGroupTest {
         assertEquals(0, detected.subscriptionCount.value)
         assertEquals(custom, saved.value.config)
         assertEquals(0, retests)
+    }
+
+    @Test
+    fun `read failures and failed connections have distinct messages`() = runAniComposeUiTest {
+        editProxy()
+        onNodeWithText(Lang.settings_network_proxy_system).performClick()
+        detected.tryEmit(ProxyResolution.Unavailable)
+        onNodeWithText(Lang.settings_network_proxy_system_unavailable).assertIsDisplayed()
+        onNodeWithText(Lang.settings_network_proxy_not_detected).assertDoesNotExist()
+        val proxy = ProxyConfig("http://localhost:7890")
+        detected.tryEmit(ProxyResolution.Ready(proxy))
+        onNodeWithText(proxy.url).assertIsDisplayed()
+        onNodeWithText(Lang.settings_network_proxy_save_and_test).performClick()
+        waitForIdle()
+        saved.value = ConfigureProxyUIState(
+            saved.value.config,
+            ProxyTestState(false, listOf(ProxyTestItem(ProxyTestCase.AniDanmakuApi, ProxyTestCaseState.FAILED))),
+        )
+        onNodeWithText(Lang.settings_network_proxy_overall_failed_system).assertIsDisplayed()
+        onNodeWithText(proxy.url).assertIsDisplayed()
     }
 }

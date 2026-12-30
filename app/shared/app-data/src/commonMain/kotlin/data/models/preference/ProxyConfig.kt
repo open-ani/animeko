@@ -79,6 +79,7 @@ enum class ProxyMode {
 data class ProxyConfig(
     val url: String = "http://127.0.0.1:7890",
     val authorization: ProxyAuthorization? = null,
+    @Transient val bypassHosts: List<String> = emptyList(),
 ) {
     companion object {
         val Default = ProxyConfig()
@@ -89,4 +90,6 @@ data class ProxyConfig(
 data class ProxyAuthorization(
     val username: String,
     val password: String,
-)
+) {
+    override fun toString(): String = "ProxyAuthorization(***)"
+}

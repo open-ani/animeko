@@ -56,6 +56,16 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 
+internal fun cefProxyBypassList(hosts: List<String>): String = hosts.flatMap { rule ->
+    val domain = rule.removePrefix("*.").removePrefix(".")
+    when {
+        '/' in rule || rule.startsWith('[') || rule == "<local>" -> listOf(rule)
+        rule.count { it == ':' } > 1 -> listOf("[$rule]")
+        domain.substringBefore(':').all { it.isDigit() || it == '.' } -> listOf(rule)
+        else -> listOf(domain, "*.$domain")
+    }
+}.distinct().joinToString(";")
+
 object AniCefApp {
     private val logger = logger<AniCefApp>()
 
@@ -117,9 +127,11 @@ object AniCefApp {
             callback: CefAuthCallback?,
         ): Boolean {
             if (!isProxy) return false
-            if (host != proxyServer?.host) return false
+            if (proxyAuthUsername == null || proxyAuthPassword == null) return false
+            if (!host.equals(proxyServer?.host, ignoreCase = true)) return false
             if (port != proxyServer?.port) return false
-            if (scheme != proxyServer?.protocol?.name) return false
+            // scheme 表示认证方式（如 Basic），与代理地址的协议无关。
+            if (!scheme.equals("basic", ignoreCase = true)) return false
 
             if (callback == null) return false
             callback.Continue(proxyAuthUsername, proxyAuthPassword)
@@ -137,7 +149,9 @@ object AniCefApp {
     private fun createCefApp(
         logDir: File,
         cacheDir: File,
-        proxyServer: String? = null,
+        proxyServer: String?,
+        proxyBypassHosts: List<String>,
+        authenticateProxy: Boolean,
     ): CefApp {
         val dateFormat = SimpleDateFormat("yyyy-MM-dd")
 
@@ -155,7 +169,14 @@ object AniCefApp {
             add("--mute-audio")
             add("--force-dark-mode")
 
-            proxyServer?.let { add("--proxy-server=${it}") }
+            if (proxyServer != null) {
+                add("--proxy-server=$proxyServer")
+                // Chrome 登录框会接管 407，配置凭据时由 getAuthCredentials 应答。
+                if (authenticateProxy) add("--disable-chrome-login-prompt")
+                if (proxyBypassHosts.isNotEmpty()) {
+                    add("--proxy-bypass-list=${cefProxyBypassList(proxyBypassHosts)}")
+                }
+            }
         }
 
         val platform = currentPlatform()
@@ -250,6 +271,7 @@ object AniCefApp {
         proxyServer: String? = null,
         proxyAuthUsername: String? = null,
         proxyAuthPassword: String? = null,
+        proxyBypassHosts: List<String> = emptyList(),
     ) {
         if (initialized) return
 
@@ -264,7 +286,10 @@ object AniCefApp {
                 cacheDir.parentFile.resolve(newTempCacheDir)
             }
 
-            val newApp = createCefApp(logDir, finalCacheDir, proxyServer)
+            val newApp = createCefApp(
+                logDir, finalCacheDir, proxyServer, proxyBypassHosts,
+                authenticateProxy = proxyAuthUsername != null && proxyAuthPassword != null,
+            )
             this.proxyServer = proxyServer?.let(::Url)
             this.proxyAuthUsername = proxyAuthUsername
             this.proxyAuthPassword = proxyAuthPassword

@@ -733,6 +733,8 @@
     <string name="settings_network_proxy_overall_detecting">Checking connections. Please wait</string>
     <string name="settings_network_proxy_overall_failed_not_proxied">Some services failed to connect. Consider enabling a proxy</string>
     <string name="settings_network_proxy_overall_failed_proxied">Some services failed to connect. Try a different proxy mode or address</string>
+    <string name="settings_network_proxy_overall_failed_system">Some services could not connect. Check your network and make sure the system proxy is running, or switch proxy mode.</string>
+    <string name="settings_network_proxy_system_unavailable">Could not read system proxy settings. Retrying automatically. You can switch proxy mode.</string>
     <string name="settings_network_proxy_overall_success">All services connected successfully</string>
     <string name="settings_network_proxy_not_detected">No system proxy detected</string>
     <string name="settings_network_proxy_address">Proxy Address</string>

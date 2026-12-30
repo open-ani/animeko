@@ -217,7 +217,7 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
     val configureProxyState by lazy {
         ConfigureProxyState(
             state = configureProxyUiState,
-            systemProxy = systemProxyProvider.proxy,
+            systemProxy = systemProxyProvider.resolution,
             onUpdateConfig = { newConfig ->
                 launchInBackground {
                     settingsRepository.proxySettings.update { newConfig.toDataSettings() }

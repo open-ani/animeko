@@ -13,15 +13,20 @@ import app.cash.turbine.test
 import io.ktor.http.Url
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
+import me.him188.ani.app.data.models.preference.ProxyAuthorization
 import me.him188.ani.app.data.models.preference.ProxyConfig
 import me.him188.ani.app.data.models.preference.ProxySettings
+import me.him188.ani.app.domain.media.fetch.toClientProxyConfig
 import me.him188.ani.app.platform.SystemProxyDetector
 import me.him188.ani.app.platform.SystemProxyInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -36,7 +41,7 @@ class SystemProxyProviderTest {
                 return SystemProxyInfo(Url("http://localhost:${8000 + calls}"))
             }
         }
-        val system = SystemProxyProvider(backgroundScope, detector)
+        val system = SystemProxyProvider(backgroundScope, detector, StandardTestDispatcher(testScheduler))
         val applied = ProxySettingsFlowProxyProvider(settings, backgroundScope, system)
         applied.proxy.test {
             val network = this
@@ -66,7 +71,7 @@ class SystemProxyProviderTest {
             var current: SystemProxyInfo? = null
             override fun detect() = current
         }
-        val provider = SystemProxyProvider(backgroundScope, detector)
+        val provider = SystemProxyProvider(backgroundScope, detector, StandardTestDispatcher(testScheduler))
         provider.proxy.test {
             assertNull(awaitItem())
             detector.current = SystemProxyInfo(Url("http://127.0.0.1:7897"))
@@ -81,6 +86,79 @@ class SystemProxyProviderTest {
             advanceTimeBy(30.seconds)
             runCurrent()
             assertNull(awaitItem())
+        }
+    }
+
+    @Test
+    fun `one timeout on startup does not pin the browser to a direct connection`() = runTest {
+        val detector = object : SystemProxyDetector {
+            var attempts = 0
+            override fun detect(): SystemProxyInfo {
+                if (++attempts == 1) throw IOException("timeout")
+                return SystemProxyInfo(Url("http://localhost:7890"))
+            }
+        }
+        val provider = SystemProxyProvider(backgroundScope, detector, StandardTestDispatcher(testScheduler))
+        provider.resolution.test {
+            advanceTimeBy(251)
+            assertEquals(ProxyResolution.Ready(ProxyConfig("http://localhost:7890")), awaitItem())
+            assertEquals(2, detector.attempts)
+        }
+    }
+
+    @Test
+    fun `initial failure retries without exposing a direct configuration`() = runTest {
+        val detector = object : SystemProxyDetector {
+            var attempts = 0
+            override fun detect(): SystemProxyInfo {
+                if (++attempts <= 2) throw IOException("timeout")
+                return SystemProxyInfo(Url("http://localhost:8000"))
+            }
+        }
+        val system = SystemProxyProvider(backgroundScope, detector, StandardTestDispatcher(testScheduler))
+        val applied = ProxySettingsFlowProxyProvider(MutableStateFlow(ProxySettings.Default), backgroundScope, system)
+        applied.resolution.test {
+            val states = this
+            applied.proxy.test {
+                advanceTimeBy(251)
+                assertEquals(ProxyResolution.Unavailable, states.awaitItem())
+                expectNoEvents()
+                val expected = ProxyConfig("http://localhost:8000")
+                advanceTimeBy(5.seconds)
+                assertEquals(expected, awaitItem())
+                assertEquals(ProxyResolution.Ready(expected), states.awaitItem())
+            }
+        }
+    }
+
+    @Test
+    fun `a failed refresh retains the last result until a confirmed change`() = runTest {
+        val detector = object : SystemProxyDetector {
+            override val refreshInterval = 30.seconds
+            var calls = 0
+            override fun detect(): SystemProxyInfo? = when (++calls) {
+                1 -> SystemProxyInfo(
+                    Url("http://localhost:8000"), "proxy-user", "secret", listOf("localhost"),
+                )
+                2 -> throw IOException("gsettings failed")
+                else -> null
+            }
+        }
+        val provider = SystemProxyProvider(backgroundScope, detector, StandardTestDispatcher(testScheduler))
+        provider.resolution.test {
+            val proxy = requireNotNull((awaitItem() as ProxyResolution.Ready).config)
+            assertEquals(ProxyAuthorization("proxy-user", "secret"), proxy.authorization)
+            assertFalse("secret" in proxy.toString())
+            val client = proxy.toClientProxyConfig()
+            assertEquals(listOf("localhost"), client.bypassHosts)
+            assertEquals("Basic cHJveHktdXNlcjpzZWNyZXQ=", client.authorization)
+            assertFalse("cHJveHkt" in client.toString())
+            advanceTimeBy(30.seconds)
+            runCurrent()
+            assertEquals(2, detector.calls)
+            expectNoEvents()
+            advanceTimeBy(30.seconds)
+            assertEquals(ProxyResolution.Ready(null), awaitItem())
         }
     }
 }

@@ -414,6 +414,7 @@ object AniDesktop {
                 proxyServer = proxySettings?.url,
                 proxyAuthUsername = proxySettings?.authorization?.username,
                 proxyAuthPassword = proxySettings?.authorization?.password,
+                proxyBypassHosts = proxySettings?.bypassHosts.orEmpty(),
             )
             logger.info { "[JCEF init] AniCefApp is initialized." }
         }
