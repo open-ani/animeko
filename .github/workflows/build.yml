@@ -1424,6 +1424,17 @@ jobs:
         overwrite: 'true'
         archive: 'false'
       if: '${{ steps.step-83.outcome == ''failure'' }}'
+    - id: 'step-85'
+      name: 'Check (build-logic) (Attempt #1)'
+      continue-on-error: true
+      timeout-minutes: 30
+      run: './gradlew :build-logic:test "--scan" "-Porg.gradle.daemon.idletimeout=60000" "-Dfile.encoding=UTF-8" "-Dorg.gradle.jvmargs=-Xmx8g" "-Pkotlin.compiler.execution.strategy=in-process"'
+    - id: 'step-86'
+      name: 'Check (build-logic) (Attempt #2)'
+      continue-on-error: false
+      timeout-minutes: 30
+      run: './gradlew :build-logic:test "--scan" "-Porg.gradle.daemon.idletimeout=60000" "-Dfile.encoding=UTF-8" "-Dorg.gradle.jvmargs=-Xmx8g" "-Pkotlin.compiler.execution.strategy=in-process"'
+      if: '${{ steps.step-85.outcome == ''failure'' }}'
   build_self-hosted-macos-15:
     name: 'Build (macOS 15 AArch64 (Self-Hosted))'
     runs-on:

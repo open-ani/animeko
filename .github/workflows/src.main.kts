@@ -180,6 +180,10 @@ data class MatrixInstance(
     val composeResourceTriple: String,
     val runTests: Boolean = true,
     /**
+     * 运行 build-logic 自己的测试. 它们与平台无关, Build workflow 里恰好一台机器是 true.
+     */
+    val runBuildLogicTests: Boolean = false,
+    /**
      * 每种机器必须至少有一个是 true, 否则 release 时传不全
      */
     val uploadDesktopInstallers: Boolean = true,
@@ -471,6 +475,7 @@ run {
         runAndroidInstrumentedTests = true,
         composeResourceTriple = "linux-x64",
         runTests = true,
+        runBuildLogicTests = true,
         uploadDesktopInstallers = true,
         extraGradleArgs = listOf(
         ),
@@ -530,6 +535,9 @@ run {
             runAndroidInstrumentedTests = true,
         ),
     )
+    check(buildMatrixInstances.count { it.runBuildLogicTests } == 1) {
+        "Exactly one build machine must run the build-logic tests"
+    }
 
     releaseMatrixInstances = listOf(
         ghWin, // win installer
@@ -585,6 +593,7 @@ fun getBuildJobBody(matrix: MatrixInstance): JobBuilder<BuildJobOutputs>.() -> U
         if (!matrix.isUbuntu) {
             gradleCheck() // save time
         }
+        buildLogicTest()
         // Instrumented test 在单独的 job 中运行, 见 addAndroidInstrumentedTestJobs.
 
         cleanupTempFiles()
@@ -2027,6 +2036,19 @@ class WithMatrix(
                     timeoutMinutes = 120,
                 )
             }
+        }
+    }
+
+    /**
+     * build-logic 是 included build, 按名字选任务 (`./gradlew test`) 不会选中它的任务, 要写出带 build 名的路径.
+     */
+    fun JobBuilder<*>.buildLogicTest() {
+        if (matrix.runBuildLogicTests) {
+            runGradle(
+                name = "Check (build-logic)",
+                tasks = arrayOf(":build-logic:test"),
+                timeoutMinutes = 30,
+            )
         }
     }
 
