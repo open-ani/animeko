@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import me.him188.ani.app.torrent.anitorrent.session.AnitorrentDownloadSession
 import me.him188.ani.app.torrent.anitorrent.session.TorrentAddInfo
@@ -211,8 +212,16 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
             logger.info { "Fetching http url: $uri" }
             val data = httpFileDownloader.download(uri)
             logger.info { "Fetching http url success, file length = ${data.size}" }
-            cacheFile.writeText(data.toHexString())
-            logger.info { "Saved cache file: $cacheFile" }
+            // 这个缓存只是为了下次不再下载, 写入失败不影响这次的下载. 它与种子的保存目录都在 rootDataDirectory 下,
+            // 可能在没有挂载的网络盘上: 不在这里抛 IOException (会显示成网络错误), 由 startDownload 检查保存目录并报错.
+            // 每次写入前创建目录, 网络盘重新挂载后不用重启.
+            try {
+                httpTorrentFileCacheDir.createDirectories()
+                cacheFile.writeText(data.toHexString())
+                logger.info { "Saved cache file: $cacheFile" }
+            } catch (e: IOException) {
+                logger.warn(e) { "Failed to save cache file: $cacheFile" }
+            }
             return AnitorrentAddTorrentInfo.encode(
                 AnitorrentAddTorrentInfo(
                     AnitorrentTorrentData.TorrentFile(data),
@@ -230,9 +239,7 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
         )
     }
 
-    private val httpTorrentFileCacheDir = rootDataDirectory.resolve("torrentFiles").apply {
-        createDirectories()
-    }
+    private val httpTorrentFileCacheDir = rootDataDirectory.resolve("torrentFiles")
 
     private fun getHttpTorrentFileCacheFile(uri: String): SystemPath {
         return httpTorrentFileCacheDir.resolve(uri.hashCode().toString() + ".txt")

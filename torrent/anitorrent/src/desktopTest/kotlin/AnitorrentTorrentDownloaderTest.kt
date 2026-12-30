@@ -29,14 +29,30 @@ class AnitorrentTorrentDownloaderTest {
     @TempDir
     lateinit var dir: File
 
-    private fun TestScope.createDownloader(rootDataDirectory: File) = TestAnitorrentTorrentDownloader(
-        rootDataDirectory.toKtPath().inSystem,
-        object : HttpFileDownloader {
+    private fun TestScope.createDownloader(
+        rootDataDirectory: File,
+        httpFileDownloader: HttpFileDownloader = object : HttpFileDownloader {
             override suspend fun download(url: String): ByteArray = error("Not used")
             override fun close() {}
         },
+    ) = TestAnitorrentTorrentDownloader(
+        rootDataDirectory.toKtPath().inSystem,
+        httpFileDownloader,
         backgroundScope.coroutineContext,
     )
+
+    /**
+     * 返回固定的 .torrent 内容, 记录下载次数.
+     */
+    private class CountingHttpFileDownloader : HttpFileDownloader {
+        var downloads = 0
+        override suspend fun download(url: String): ByteArray {
+            downloads++
+            return byteArrayOf(1, 2, 3)
+        }
+
+        override fun close() {}
+    }
 
     @Test
     fun `startDownload creates the save directory`() = runTest {
@@ -61,5 +77,48 @@ class AnitorrentTorrentDownloaderTest {
         }
         assertTrue(e.message!!.startsWith("Torrent save directory is not available"), e.message)
         assertTrue(downloader.openSessions.value.isEmpty())
+    }
+
+    @Test
+    fun `HTTP torrent file fails at startDownload when the save directory cannot be created`() = runTest {
+        // HTTP 种子文件 (例如 Mikan) 先写入 torrentFiles/ 缓存. 写入失败不能变成 IOException (会显示成网络错误),
+        // 要走到 startDownload 的目录检查.
+        val offlineDrive = dir.resolve("offline-drive").apply { writeText("") }
+        val http = CountingHttpFileDownloader()
+        val downloader = createDownloader(offlineDrive.resolve("anitorrent"), http)
+
+        val data = downloader.fetchTorrent("https://example.com/a.torrent")
+        assertEquals(1, http.downloads)
+
+        val e = assertFailsWith<IllegalStateException> {
+            downloader.startDownload(data, backgroundScope.coroutineContext)
+        }
+        assertTrue(e.message!!.startsWith("Torrent save directory is not available"), e.message)
+        assertTrue(downloader.openSessions.value.isEmpty())
+    }
+
+    @Test
+    fun `HTTP torrent file works once the save directory becomes available`() = runTest {
+        // 创建 downloader 时网络盘没有挂载.
+        val offlineDrive = dir.resolve("offline-drive").apply { writeText("") }
+        val http = CountingHttpFileDownloader()
+        val downloader = createDownloader(offlineDrive.resolve("anitorrent"), http)
+        val uri = "https://example.com/a.torrent"
+        assertFailsWith<IllegalStateException> {
+            downloader.startDownload(downloader.fetchTorrent(uri), backgroundScope.coroutineContext)
+        }
+
+        // 同一次运行中网络盘恢复, 不重启.
+        assertTrue(offlineDrive.delete())
+        val data = downloader.fetchTorrent(uri)
+        downloader.startDownload(data, backgroundScope.coroutineContext)
+
+        assertTrue(downloader.getSaveDirForTorrent(data).isDirectory())
+        assertEquals(1, downloader.openSessions.value.size)
+        // 种子文件缓存也写入了, 下次不再下载.
+        assertEquals(1, offlineDrive.resolve("anitorrent/torrentFiles").listFiles()?.size)
+        assertEquals(2, http.downloads)
+        assertTrue(data.data.contentEquals(downloader.fetchTorrent(uri).data))
+        assertEquals(2, http.downloads)
     }
 }
