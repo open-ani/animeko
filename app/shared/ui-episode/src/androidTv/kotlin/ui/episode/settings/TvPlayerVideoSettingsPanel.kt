@@ -39,6 +39,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.video_player_balanced
 import me.him188.ani.app.ui.lang.video_player_off
 import me.him188.ani.app.ui.lang.video_player_performance
 import me.him188.ani.app.ui.lang.video_player_quality
@@ -53,15 +54,23 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun TvEnhancementSelector(
+    modes: List<VideoEnhancementMode>,
     selectedMode: VideoEnhancementMode,
     entryModifier: Modifier,
     onSelect: (VideoEnhancementMode) -> Unit,
 ) {
-    val labels = mapOf(
-        VideoEnhancementMode.OFF to stringResource(Lang.video_player_off),
-        VideoEnhancementMode.PERFORMANCE to stringResource(Lang.video_player_performance),
-        VideoEnhancementMode.QUALITY to stringResource(Lang.video_player_quality),
-    )
+    val offLabel = stringResource(Lang.video_player_off)
+    val performanceLabel = stringResource(Lang.video_player_performance)
+    val balancedLabel = stringResource(Lang.video_player_balanced)
+    val qualityLabel = stringResource(Lang.video_player_quality)
+    val labels = modes.associateWith { mode ->
+        when (mode) {
+            VideoEnhancementMode.OFF -> offLabel
+            VideoEnhancementMode.PERFORMANCE -> performanceLabel
+            VideoEnhancementMode.BALANCED -> balancedLabel
+            VideoEnhancementMode.QUALITY -> qualityLabel
+        }
+    }
     val textMeasurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.labelLarge
     val paddingAndCheck = with(LocalDensity.current) { 32.dp.toPx() }
@@ -73,7 +82,7 @@ internal fun TvEnhancementSelector(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(TvOptionDefaults.Raised, CircleShape).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        VideoEnhancementMode.entries.forEach { mode ->
+        modes.forEach { mode ->
             Surface(
                 onClick = { onSelect(mode) },
                 modifier = Modifier.weight(weights.getValue(mode)).fillMaxHeight()
@@ -105,6 +114,7 @@ internal fun TvEnhancementSelector(
 @Composable
 internal fun TvPlayerVideoSettingsPanel(
     enhancementMode: VideoEnhancementMode?,
+    enhancementModes: List<VideoEnhancementMode>,
     statsVisible: Boolean,
     onSetEnhancement: (VideoEnhancementMode) -> Unit,
     onToggleStats: () -> Unit,
@@ -115,7 +125,7 @@ internal fun TvPlayerVideoSettingsPanel(
     TvPlayerOptionPanelLayout(TvPlayerPanel.VideoSettings, listState, modifier) {
         if (enhancementMode != null) {
             item {
-                TvEnhancementSelector(enhancementMode, entryModifier) {
+                TvEnhancementSelector(enhancementModes, enhancementMode, entryModifier) {
                     onSetEnhancement(it)
                 }
             }

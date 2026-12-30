@@ -10,6 +10,7 @@
 package me.him188.ani.app.ui.subject.episode.details.components
 
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +32,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class VideoEnhancementDropdownTest {
-    private class FakeVideoEnhancementController(initial: VideoEnhancementMode) : VideoEnhancementController {
+    private class FakeVideoEnhancementController(
+        initial: VideoEnhancementMode,
+        override val supportedModes: List<VideoEnhancementMode> = VideoEnhancementMode.entries,
+    ) : VideoEnhancementController {
         val mutableMode = MutableStateFlow(initial)
         override val mode: StateFlow<VideoEnhancementMode> = mutableMode
         override fun setMode(mode: VideoEnhancementMode) {
@@ -55,6 +60,7 @@ class VideoEnhancementDropdownTest {
             .assertHasNoClickAction()
         onNodeWithText("Off").assertIsSelected().assertIsEnabled().assertHasClickAction()
         onNodeWithText("Highest quality").assertIsNotSelected().assertIsEnabled()
+        onNodeWithText("Balanced").assertIsNotSelected().assertIsEnabled()
         onNodeWithText("Prioritize performance").assertIsNotSelected().assertIsEnabled()
     }
 
@@ -73,5 +79,44 @@ class VideoEnhancementDropdownTest {
             assertEquals(VideoEnhancementMode.QUALITY, controller.mode.value)
             assertTrue(dismissed)
         }
+    }
+
+    @Test
+    fun `controller offering balanced lists it between performance and quality`() = runAniComposeUiTest {
+        val controller = FakeVideoEnhancementController(VideoEnhancementMode.OFF)
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                VideoEnhancementDropdown(controller, showDropdown = true, onDismissRequest = {})
+            }
+        }
+
+        val options = onAllNodes(hasClickAction())
+            .fetchSemanticsNodes()
+            .mapNotNull { node -> node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text } }
+        assertEquals(listOf("Prioritize performance", "Balanced", "Highest quality", "Off"), options)
+
+        onNodeWithText("Balanced").performClick()
+        runOnIdle {
+            assertEquals(VideoEnhancementMode.BALANCED, controller.mode.value)
+        }
+        onNodeWithText("Balanced").assertIsSelected()
+    }
+
+    @Test
+    fun `controller without balanced does not list it`() = runAniComposeUiTest {
+        val controller = FakeVideoEnhancementController(
+            VideoEnhancementMode.QUALITY,
+            supportedModes = listOf(VideoEnhancementMode.OFF, VideoEnhancementMode.PERFORMANCE, VideoEnhancementMode.QUALITY),
+        )
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                VideoEnhancementDropdown(controller, showDropdown = true, onDismissRequest = {})
+            }
+        }
+
+        onNodeWithText("Prioritize performance").assertIsNotSelected()
+        onNodeWithText("Highest quality").assertIsSelected()
+        onNodeWithText("Off").assertIsNotSelected()
+        onNodeWithText("Balanced").assertDoesNotExist()
     }
 }

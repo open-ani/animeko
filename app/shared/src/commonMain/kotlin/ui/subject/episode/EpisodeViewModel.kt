@@ -64,7 +64,6 @@ import me.him188.ani.app.data.models.episode.displayName
 import me.him188.ani.app.data.models.episode.nameOrNameCn
 import me.him188.ani.app.data.models.episode.renderEpisodeEp
 import me.him188.ani.app.data.models.player.playProgressByEpisodeId
-import me.him188.ani.app.data.models.preference.VideoEnhancementDefaultMode
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.data.models.preference.parseMpvOptions
 import me.him188.ani.app.data.models.subject.SubjectInfo
@@ -219,8 +218,8 @@ import me.him188.ani.app.videoplayer.player.installMpvExtraSubtitles
 import me.him188.ani.app.videoplayer.player.isMpv
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
-import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import me.him188.ani.app.videoplayer.videoenhancement.createVideoEnhancementController
+import me.him188.ani.app.videoplayer.videoenhancement.toVideoEnhancementMode
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuEvent
 import me.him188.ani.danmaku.api.DanmakuInfo
@@ -1511,14 +1510,8 @@ open class EpisodeViewModel(
         launchInBackground {
             val defaultMode = settingsRepository.videoScaffoldConfig.flow
                 .first()
-                .videoEnhancementDefaultMode
-            videoEnhancement?.setMode(
-                when (defaultMode) {
-                    VideoEnhancementDefaultMode.OFF -> VideoEnhancementMode.OFF
-                    VideoEnhancementDefaultMode.PERFORMANCE -> VideoEnhancementMode.PERFORMANCE
-                    VideoEnhancementDefaultMode.QUALITY -> VideoEnhancementMode.QUALITY
-                },
-            )
+                .videoEnhancementDefaultTier
+            videoEnhancement?.setMode(defaultMode.toVideoEnhancementMode())
         }
 
         // 投屏时是否带上弹幕: 用户打开了 "在电视上显示弹幕", 并且没有关掉弹幕
