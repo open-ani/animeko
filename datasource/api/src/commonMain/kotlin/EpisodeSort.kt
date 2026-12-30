@@ -134,9 +134,7 @@ sealed class EpisodeSort : Comparable<EpisodeSort> {
             if (other is Special) { // Special and Special
                 val typeCom = type.compareTo(other.type) // Compare by type
                 if (typeCom != 0) return typeCom
-                if (number == null) return -1 // null < not null
-                if (other.number == null) return 0 // null == null
-                val numCom = number.compareTo(other.number) // Compare by num
+                val numCom = compareValues(number, other.number)
                 if (numCom != 0) return numCom
                 return raw.compareTo(other.raw) // Compare by raw when type is eq
             }
@@ -162,7 +160,7 @@ private fun getSpecialByRaw(raw: String): EpisodeSort {
     val type = EpisodeType.entries.firstOrNull { entry -> raw.startsWith(entry.value, ignoreCase = true) }
     if (type == null) return EpisodeSort.Unknown(raw)
 
-    val num = raw.substringAfter(type.value).toFloatOrNull() ?: return Special(type, null)
+    val num = raw.substring(type.value.length).toFloatOrNull() ?: return Special(type, null)
     if (num < 0) return EpisodeSort.Unknown(raw)
 
     return if (num.toInt().toFloat() == num || num % 0.5f == 0f) {
