@@ -110,6 +110,7 @@ import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBar
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBarPadding
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastMedium
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.foundation.layout.paddingIfNotEmpty
 import me.him188.ani.app.ui.foundation.widgets.ModalSideSheet
 import me.him188.ani.app.ui.foundation.widgets.rememberModalSideSheetState
@@ -255,7 +256,11 @@ fun EpisodeDetails(
             ModalBottomSheet(
                 { showSubjectDetails = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = currentWindowAdaptiveInfo1().isWidthAtLeastMedium),
-                modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+                // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的滚动列表会因此闪退.
+                modifier = Modifier
+                    .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+                    .desktopTitleBarPadding()
+                    .statusBarsPadding(),
                 contentWindowInsets = {
                     BottomSheetDefaults.windowInsets
                         .add(WindowInsets.desktopTitleBar())
@@ -655,7 +660,11 @@ fun EpisodeDetails(
             ModalBottomSheet(
                 closeSelector,
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+                // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的滚动列表会因此闪退.
+                modifier = Modifier
+                    .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+                    .desktopTitleBarPadding()
+                    .statusBarsPadding(),
                 contentWindowInsets = {
                     BottomSheetDefaults.windowInsets
                         .add(WindowInsets.desktopTitleBar())
@@ -725,7 +734,11 @@ fun EpisodeDetails(
         ModalBottomSheet(
             { showDanmakuInfoSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-            modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+            // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的滚动列表会因此闪退.
+            modifier = Modifier
+                .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+                .desktopTitleBarPadding()
+                .statusBarsPadding(),
             contentWindowInsets = {
                 BottomSheetDefaults.windowInsets
                     .add(WindowInsets.desktopTitleBar())
