@@ -47,6 +47,7 @@ import me.him188.ani.utils.io.createTempFile
 import me.him188.ani.utils.io.delete
 import me.him188.ani.utils.io.exists
 import me.him188.ani.utils.io.inSystem
+import me.him188.ani.utils.io.isDirectory
 import me.him188.ani.utils.io.list
 import me.him188.ani.utils.io.readText
 import me.him188.ani.utils.io.resolve
@@ -294,6 +295,12 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
             logger.info { "Found existing session" }
             return@withHandleTaskQueue it
         }
+
+        // 保存目录不可用 (例如网络盘没有挂载) 时直接失败. libtorrent 写入失败时暂停任务, 这个错误不会报告到这里,
+        // 下载会一直停在 0, 播放会一直缓冲. createDirectories 创建失败时不抛异常, 需要再检查一次.
+        // 与下面的 fastResumeFile.exists() 一样在调用方的线程上访问这个目录.
+        saveDir.createDirectories()
+        check(saveDir.isDirectory()) { "Torrent save directory is not available: ${saveDir.absolutePath}" }
 
         val handle = native.createTorrentHandle()
         val addInfo = native.createTorrentAddInfo()
