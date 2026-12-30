@@ -12,7 +12,11 @@ package me.him188.ani.app.domain.mediasource.subscription
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import me.him188.ani.app.data.models.ApiFailure
 import me.him188.ani.app.data.persistent.MemoryDataStore
 import me.him188.ani.app.data.repository.RepositoryNetworkException
 import me.him188.ani.app.data.repository.media.MediaSourceSubscriptionRepository
@@ -30,101 +34,153 @@ import me.him188.ani.datasources.api.source.MediaSourceFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * 覆盖 "启动头几秒设备网络还没就绪导致订阅更新失败" 之后的恢复行为: 失败后应当很快重试,
+ * 用虚拟时间运行 [MediaSourceSubscriptionUpdater.updatePeriodically], 检查每次请求订阅的时间.
+ *
+ * 重点覆盖 "启动头几秒设备网络还没就绪导致订阅更新失败" 之后的恢复: 失败后应当很快重试,
  * 而不是按正常的 [MediaSourceSubscription.updatePeriod] (默认 1 小时) 等待.
  */
 class MediaSourceSubscriptionUpdaterTest {
-    private val subscriptionId = "test-subscription"
+    /**
+     * 每次请求的订阅 ID 和请求时的虚拟时间 (从测试开始算)
+     */
+    private val requests = mutableListOf<Pair<String, Duration>>()
 
-    private var now = 1_000_000L
+    private fun requestTimes(subscriptionId: String = "a") =
+        requests.filter { it.first == subscriptionId }.map { it.second }
 
-    private var requestCount = 0
-    private var failRequest = true
+    private fun List<Duration>.gaps() = zipWithNext { a, b -> b - a }
 
-    private val repository = MediaSourceSubscriptionRepository(
-        MemoryDataStore(
-            MediaSourceSubscriptionsSaveData(
-                listOf(MediaSourceSubscription(subscriptionId, url = "https://localhost/sub.json")),
-                version = 1,
+    @Test
+    fun `failed update is retried within seconds`() = runTest {
+        val repository = startUpdating { _, attempt -> if (attempt == 0) offline() else ok() }
+        advanceTimeBy(10.minutes)
+
+        assertEquals(listOf(0.seconds, 15.seconds), requestTimes())
+        assertEquals(0, repository.flow.first().single().lastUpdated?.mediaSourceCount) // 第二次成功了
+    }
+
+    @Test
+    fun `retry delay grows and is capped`() = runTest {
+        startUpdating { _, _ -> offline() }
+        advanceTimeBy(2.hours)
+
+        assertEquals(
+            listOf(15.seconds, 30.seconds, 1.minutes, 5.minutes) + List(7) { 15.minutes },
+            requestTimes().gaps(),
+        )
+    }
+
+    @Test
+    fun `successful update resets the backoff`() = runTest {
+        // 前三次失败, 第四次成功, 一小时后再次到期时又失败
+        startUpdating { _, attempt -> if (attempt == 3) ok() else offline() }
+        advanceTimeBy(2.hours)
+
+        assertEquals(
+            listOf(15.seconds, 30.seconds, 1.minutes, 1.hours, 15.seconds, 30.seconds),
+            requestTimes().gaps().take(6),
+        )
+    }
+
+    @Test
+    fun `healthy subscription is updated once per update period`() = runTest {
+        startUpdating { _, _ -> ok() }
+        advanceTimeBy(3.hours + 1.seconds)
+
+        assertEquals(listOf(0.hours, 1.hours, 2.hours, 3.hours), requestTimes())
+    }
+
+    @Test
+    fun `healthy subscription still waits its update period while another one keeps failing`() = runTest {
+        startUpdating(listOf(subscription("a"), subscription("b"))) { id, _ -> if (id == "a") offline() else ok() }
+        advanceTimeBy(2.hours)
+
+        assertEquals(12, requestTimes("a").size) // a 按退避重试
+        val b = requestTimes("b")
+        assertEquals(2, b.size, "b: $b")
+        assertTrue(b[1] - b[0] >= 1.hours, "b: $b")
+    }
+
+    @Test
+    fun `failure persisted by a previous run is retried right after start`() = runTest {
+        // 上次运行时 1 分钟前更新失败. lastUpdated 是持久化的, 以前要再等 59 分钟
+        val failed = subscription("a").copy(
+            lastUpdated = MediaSourceSubscription.LastUpdated(
+                timeMillis = START_TIME_MILLIS - 1.minutes.inWholeMilliseconds,
+                mediaSourceCount = null,
+                error = MediaSourceSubscription.UpdateError("no network", ApiFailure.NetworkError),
             ),
-        ),
-    )
+        )
+        startUpdating(listOf(failed)) { _, _ -> ok() }
+        advanceTimeBy(1.seconds)
 
-    private val updater = MediaSourceSubscriptionUpdater(
-        subscriptions = repository,
-        mediaSourceManager = NoopMediaSourceManager,
-        codecManager = MediaSourceCodecManager(),
-        requester = {
-            requestCount++
-            if (failRequest) throw RepositoryNetworkException("no network")
-            SubscriptionUpdateData(mediaSources = emptyList())
-        },
-        getCurrentTimeMillis = { now },
-    )
-
-    private suspend fun lastUpdated() = repository.flow.first().single().lastUpdated
-
-    @Test
-    fun `failure is retried within seconds instead of waiting a full update period`() = runTest {
-        val firstDelay = updater.updateAllOutdated()
-        assertEquals(1, requestCount)
-        assertEquals(null, lastUpdated()?.mediaSourceCount) // null 表示失败
-        assertTrue(firstDelay <= 1.minutes, "expected a short retry delay, got $firstDelay")
-
-        // 20 秒后再来一次: 网络已就绪, 必须真的重试, 而不是被 1 小时的 updatePeriod 挡住
-        now += 20_000
-        failRequest = false
-        updater.updateAllOutdated()
-        assertEquals(2, requestCount)
-        assertEquals(0, lastUpdated()?.mediaSourceCount)
+        assertEquals(listOf(0.seconds), requestTimes())
     }
 
     @Test
-    fun `retry delay grows with consecutive failures`() = runTest {
-        val delays = ArrayList<kotlin.time.Duration>()
-        repeat(6) {
-            delays += updater.updateAllOutdated()
-            now += 1.hours.inWholeMilliseconds // 保证每次都到期
-        }
-        assertEquals(6, requestCount)
-        assertTrue(delays.first() <= 30.seconds, "first retry should be quick, got ${delays.first()}")
-        assertEquals(delays.sorted(), delays, "retry delay should be non-decreasing: $delays")
-        assertTrue(delays.last() < 1.hours, "retry delay should stay below updatePeriod, got ${delays.last()}")
-    }
+    fun `subscription requiring a newer app is not retried before its update period`() = runTest {
+        startUpdating { _, _ -> throw UnsupportedSubscriptionSchemaException(schemaVersion = 99) }
+        advanceTimeBy(1.hours + 1.seconds)
 
-    @Test
-    fun `success is not retried until update period elapses`() = runTest {
-        failRequest = false
-        val delay = updater.updateAllOutdated()
-        assertEquals(1, requestCount)
-        assertEquals(1.hours, delay)
-
-        now += 20_000
-        updater.updateAllOutdated()
-        assertEquals(1, requestCount) // 没有到期, 不该再请求
-
-        now += 1.hours.inWholeMilliseconds
-        updater.updateAllOutdated()
-        assertEquals(2, requestCount)
+        assertEquals(listOf(0.hours, 1.hours), requestTimes())
     }
 
     @Test
     fun `no subscription does not throw`() = runTest {
-        val emptyUpdater = MediaSourceSubscriptionUpdater(
-            subscriptions = MediaSourceSubscriptionRepository(
-                MemoryDataStore(MediaSourceSubscriptionsSaveData(emptyList(), version = 1)),
-            ),
+        val updater = createUpdater(repositoryOf(emptyList())) { _, _ -> throw AssertionError("should not request") }
+        assertEquals(1.hours, updater.updateAllOutdated())
+    }
+
+    private fun subscription(id: String) = MediaSourceSubscription(id, url = "https://localhost/$id.json")
+
+    private fun ok() = SubscriptionUpdateData(mediaSources = emptyList())
+
+    private fun offline(): Nothing = throw RepositoryNetworkException("no network")
+
+    private fun repositoryOf(subscriptions: List<MediaSourceSubscription>) = MediaSourceSubscriptionRepository(
+        MemoryDataStore(MediaSourceSubscriptionsSaveData(subscriptions, version = 1)),
+    )
+
+    /**
+     * @param respond 处理第 `attempt` 次 (从 0 开始) 对 `subscriptionId` 的请求, 抛出异常表示失败
+     */
+    private fun TestScope.createUpdater(
+        repository: MediaSourceSubscriptionRepository,
+        respond: (subscriptionId: String, attempt: Int) -> SubscriptionUpdateData,
+    ): MediaSourceSubscriptionUpdater {
+        return MediaSourceSubscriptionUpdater(
+            subscriptions = repository,
             mediaSourceManager = NoopMediaSourceManager,
             codecManager = MediaSourceCodecManager(),
-            requester = { throw AssertionError("should not request") },
-            getCurrentTimeMillis = { now },
+            requester = { subscription ->
+                val id = subscription.subscriptionId
+                val attempt = requests.count { it.first == id }
+                requests += id to testScheduler.currentTime.milliseconds
+                respond(id, attempt)
+            },
+            getCurrentTimeMillis = { START_TIME_MILLIS + testScheduler.currentTime },
         )
-        assertEquals(1.hours, emptyUpdater.updateAllOutdated())
+    }
+
+    private fun TestScope.startUpdating(
+        subscriptions: List<MediaSourceSubscription> = listOf(subscription("a")),
+        respond: (subscriptionId: String, attempt: Int) -> SubscriptionUpdateData,
+    ): MediaSourceSubscriptionRepository {
+        val repository = repositoryOf(subscriptions)
+        val updater = createUpdater(repository, respond)
+        backgroundScope.launch { updater.updatePeriodically() }
+        return repository
+    }
+
+    private companion object {
+        const val START_TIME_MILLIS = 1_767_000_000_000L
     }
 }
 

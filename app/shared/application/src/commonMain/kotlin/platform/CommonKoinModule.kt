@@ -15,14 +15,11 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
@@ -151,7 +148,6 @@ import me.him188.ani.utils.logging.warn
 import org.koin.core.KoinApplication
 import org.koin.core.scope.Scope
 import org.koin.dsl.module
-import kotlin.time.Duration.Companion.seconds
 
 private val Scope.database get() = get<AniDatabase>()
 private val Scope.settingsRepository get() = get<SettingsRepository>()
@@ -621,12 +617,7 @@ fun KoinApplication.startCommonKoinModule(
     }
 
     coroutineScope.launch {
-        val subscriptionUpdater = koin.get<MediaSourceSubscriptionUpdater>()
-        while (currentCoroutineContext().isActive) {
-            val nextDelay = subscriptionUpdater.updateAllOutdated()
-            // updateAllOutdated 失败后会返回很短的重试间隔 (启动头几秒网络还没就绪是常态), 这里只兜底防止空转
-            delay(nextDelay.coerceAtLeast(10.seconds))
-        }
+        koin.get<MediaSourceSubscriptionUpdater>().updatePeriodically()
     }
 
     coroutineScope.launch {
