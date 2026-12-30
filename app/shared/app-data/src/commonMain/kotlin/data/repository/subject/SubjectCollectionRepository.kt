@@ -466,13 +466,13 @@ class SubjectCollectionRepositoryImpl(
     /**
      * 执行网络查询条目收藏及其剧集列表, 在所有网络请求都成功后调用 [onFetched], 然后保存查询结果到数据库.
      *
-     * @param onFetched 当所有网络请求都成功后调用
+     * @param onFetched 当所有网络请求都成功后调用. 与保存在同一段不可取消的代码中执行, 只能做写数据库这样的短操作.
      */
-    private suspend inline fun fetchAndSaveSubjectCollectionsWithEpisodes(
+    private suspend fun fetchAndSaveSubjectCollectionsWithEpisodes(
         type: UnifiedCollectionType?,
         limit: Int,
         offset: Int,
-        onFetched: (items: List<AniSubjectCollection>) -> Unit = {},
+        onFetched: suspend (items: List<AniSubjectCollection>) -> Unit = {},
     ) {
         require(type != UnifiedCollectionType.NOT_COLLECTED) { "type must not be NOT_COLLECTED" }
         require(limit > 0) { "limit must be positive" }
@@ -484,27 +484,28 @@ class SubjectCollectionRepositoryImpl(
             limit = limit,
         )
 
-        onFetched(items)
-
-        // 批量插入条目信息
         val lastFetched = currentTimeMillis()
-        subjectCollectionDao.upsert(
-            items.mapIndexed { index, batchSubjectCollection ->
-                batchSubjectCollection.toEntity(lastFetched = lastFetched)
-            },
-        )
+        val subjectEntities = items.map { it.toEntity(lastFetched = lastFetched) }
+        val episodeEntities = items
+            .flatMap { it.episodes }
+            .map { episode ->
+                episode.toEntity1(
+                    subjectId = episode.subjectId.toInt(),
+                    lastFetched = lastFetched,
+                )
+            }
 
-        // 必须先插入好条目信息, 否则插入 episode 会 foreign key constraint failed
-        episodeCollectionDao.upsert(
-            items
-                .flatMap { it.episodes }
-                .map { episode ->
-                    episode.toEntity1(
-                        subjectId = episode.subjectId.toInt(),
-                        lastFetched = lastFetched,
-                    )
-                },
-        )
+        // 开始写入后不能取消: 如果只写入了条目, 它们会被视为最新, 在缓存过期前一直没有剧集.
+        // onFetched 在 REFRESH 时会先删除旧缓存 (剧集级联删除), 也要放在里面, 否则旧缓存删了新数据却没写入.
+        withContext(NonCancellable) {
+            onFetched(items)
+
+            // 批量插入条目信息
+            subjectCollectionDao.upsert(subjectEntities)
+
+            // 必须先插入好条目信息, 否则插入 episode 会 foreign key constraint failed
+            episodeCollectionDao.upsert(episodeEntities)
+        }
     }
 
     override suspend fun updateRating(
