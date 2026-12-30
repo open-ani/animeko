@@ -21,7 +21,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -49,10 +53,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import me.him188.ani.app.ui.framework.AniComposeUiTest
+import me.him188.ani.app.ui.framework.boundsInNormalAndUnboundedDialogLayers
+import me.him188.ani.app.ui.framework.hasPaneTitle
+import me.him188.ani.app.ui.framework.measureDialogLayersWithUnboundedConstraints
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import kotlin.math.roundToInt
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class LimitUnboundedSizeToWindowTest {
@@ -277,6 +286,53 @@ class LimitUnboundedSizeToWindowTest {
         assertEquals(window.right.value, side.right.value, absoluteTolerance = 1f)
         assertEquals(window.top.value, side.top.value, absoluteTolerance = 1f)
         assertEquals(window.bottom.value, side.bottom.value, absoluteTolerance = 1f)
+    }
+
+    /**
+     * 测试工具 [measureDialogLayersWithUnboundedConstraints] 能复现 #3724: 真实的 M3 ModalBottomSheet 把无限的最大高度原样交给内容,
+     * 里面的滚动列表测量时抛出与 iOS 崩溃日志相同的异常.
+     */
+    @Test
+    fun `scrolling content of a modal bottom sheet crashes in an unbounded dialog layer`() {
+        val error = assertFailsWith<IllegalStateException> {
+            runAniComposeUiTest {
+                measureDialogLayersWithUnboundedConstraints()
+                setContent { SheetWithList(Modifier, itemCount = 100) }
+                waitForIdle()
+            }
+        }
+        assertContains(error.message.orEmpty(), "infinity maximum height")
+    }
+
+    /**
+     * modifier 最外层用 `fillUnboundedHeight = true` 时, 真实的 ModalBottomSheet 在无限约束的图层里不闪退,
+     * 并且与在普通图层里的位置相同: 长 sheet 占满高度, 短 sheet 贴在窗口底部, 都水平居中.
+     */
+    @Test
+    fun `modal bottom sheet filling the unbounded height sits where it does in a normal dialog layer`() {
+        for (itemCount in listOf(3, 100)) {
+            val (normal, unbounded) = boundsInNormalAndUnboundedDialogLayers(hasPaneTitle()) {
+                SheetWithList(Modifier.limitUnboundedSizeToWindow(fillUnboundedHeight = true), itemCount)
+            }
+            // 测试窗口 1024x768px, 密度 1
+            assertEquals(768.dp, normal.bottom, "itemCount=$itemCount normal=$normal")
+            assertEquals(normal.left, 1024.dp - normal.right, "itemCount=$itemCount normal=$normal")
+            assertEquals(normal, unbounded, "itemCount=$itemCount")
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun SheetWithList(modifier: Modifier, itemCount: Int) {
+        ModalBottomSheet(
+            onDismissRequest = {},
+            modifier = modifier,
+            sheetState = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        ) {
+            LazyColumn {
+                items(itemCount) { Text("item $it", Modifier.height(40.dp)) }
+            }
+        }
     }
 
     /**

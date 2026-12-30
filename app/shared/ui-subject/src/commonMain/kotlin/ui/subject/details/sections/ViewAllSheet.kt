@@ -35,6 +35,7 @@ import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBar
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBarPadding
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.foundation.layout.plus
 
 /**
@@ -53,7 +54,12 @@ internal fun <T : Any> ViewAllSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest,
-        modifier = modifier.desktopTitleBarPadding().statusBarsPadding(),
+        // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的网格 (LazyVerticalGrid) 会因此闪退.
+        modifier = Modifier
+            .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+            .then(modifier)
+            .desktopTitleBarPadding()
+            .statusBarsPadding(),
         contentWindowInsets = {
             BottomSheetDefaults.windowInsets
                 .add(WindowInsets.desktopTitleBar())

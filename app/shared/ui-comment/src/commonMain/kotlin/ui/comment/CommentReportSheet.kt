@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.isWidthCompact
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.comment_report_cancel
 import me.him188.ani.app.ui.lang.comment_report_detail_hint
@@ -114,7 +115,8 @@ fun CommentReportSheet(
     if (currentWindowAdaptiveInfo1().isWidthCompact) {
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
-            modifier = modifier,
+            // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的内容 (verticalScroll) 会因此闪退.
+            modifier = Modifier.limitUnboundedSizeToWindow(fillUnboundedHeight = true).then(modifier),
         ) {
             CommentReportSheetContent(
                 snapshotText = snapshotText,
@@ -126,7 +128,8 @@ fun CommentReportSheet(
     } else {
         Dialog(onDismissRequest = onDismissRequest) {
             Surface(
-                modifier = modifier.widthIn(max = 400.dp),
+                // Dialog 的图层也会用无限高度测量内容; 只限制上限, 自身仍取内容高度, 由图层居中.
+                modifier = Modifier.limitUnboundedSizeToWindow().then(modifier).widthIn(max = 400.dp),
                 shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {

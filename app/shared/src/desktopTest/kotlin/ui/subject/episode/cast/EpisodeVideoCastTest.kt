@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -40,8 +41,10 @@ import me.him188.ani.app.platform.GrantedPermissionManager
 import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.ui.episode.share.MediaShareData
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
+import me.him188.ani.app.ui.framework.boundsInNormalAndUnboundedDialogLayers
 import me.him188.ani.app.ui.framework.doesNotExist
 import me.him188.ani.app.ui.framework.exists
+import me.him188.ani.app.ui.framework.hasPaneTitle
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.subject.episode.EpisodeVideoDefaults
 import me.him188.ani.app.ui.subject.episode.EpisodeVideoImpl
@@ -248,6 +251,24 @@ class EpisodeVideoCastTest {
         castingDevice.value = device
         castPlayer.value = player
         return player
+    }
+
+    /**
+     * 不是全屏时设备列表是底部弹窗. iOS 的弹窗图层有时用无限高度测量 sheet (#3724),
+     * sheet 里 `fillMaxHeight(0.6f)` 不限制无限的高度, 设备列表 (verticalScroll) 不能因此闪退, sheet 仍在原来的位置.
+     */
+    @Test
+    fun `phone cast sheet measures in an unbounded dialog layer`() {
+        discoveredDevices.value = listOf(tv, box)
+        val (normal, unbounded) = boundsInNormalAndUnboundedDialogLayers(hasPaneTitle()) {
+            ProvideCompositionLocalsForPreview(darkMode = DarkMode.DARK) {
+                CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                    EpisodeVideoSideSheets.CastSheet(castState, expanded = false, onDismissRequest = {})
+                }
+            }
+        }
+        assertTrue(normal.top >= 0.dp && normal.top < 768.dp, "normal=$normal")
+        assertEquals(normal, unbounded)
     }
 
     @Test
