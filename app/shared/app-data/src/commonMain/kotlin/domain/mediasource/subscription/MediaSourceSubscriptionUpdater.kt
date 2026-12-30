@@ -53,27 +53,42 @@ class MediaSourceSubscriptionUpdater(
     private val requester: MediaSourceSubscriptionRequester,
 ) {
     /**
-     * 一直运行, 定期更新到期的订阅.
+     * 一直运行, 在订阅到期时更新它.
      *
      * 有订阅更新失败时按 [RETRY_DELAYS] 退避重试, 而不是等一整个更新周期: 启动时网络常常还没就绪,
      * 新装用户的在线数据源全部来自订阅, 等一小时就是一小时没有在线源. 失败次数只记在内存里, 重启后从头退避.
+     *
+     * 两次检查之间睡到最早的正常订阅到期为止, 退避时取它和退避间隔中较早的一个. 不能从这一轮结束起
+     * 再睡一整个周期: 另一个订阅在周期中途恢复时, 正常订阅会被推迟到将近两个周期.
      */
     suspend fun updatePeriodically(): Nothing {
         var consecutiveFailures = 0
         while (true) {
             val updatePeriod = updateAllOutdated()
-            val failed = subscriptions.flow.first().any { it.enabled && it.lastUpdated?.isRetryableFailure == true }
-            val nextDelay = if (failed) {
+            val now = getCurrentTimeMillis()
+            val (failed, healthy) = subscriptions.flow.first().filter { it.enabled }
+                .partition { it.lastUpdated?.isRetryableFailure == true }
+            val untilNextDue = healthy.minOfOrNull { it.timeUntilDue(now) }?.coerceAtMost(updatePeriod) ?: updatePeriod
+            val nextDelay = if (failed.isNotEmpty()) {
                 consecutiveFailures++
-                RETRY_DELAYS[(consecutiveFailures - 1).coerceAtMost(RETRY_DELAYS.lastIndex)].also {
+                val retryDelay = RETRY_DELAYS[(consecutiveFailures - 1).coerceAtMost(RETRY_DELAYS.lastIndex)]
+                minOf(retryDelay, untilNextDue).also {
                     logger.info { "Subscription update failed $consecutiveFailures time(s) in a row, retrying in $it" }
                 }
             } else {
                 consecutiveFailures = 0
-                updatePeriod
+                untilNextDue
             }
             delay(nextDelay.coerceAtLeast(10.seconds)) // 只用来防止空转
         }
+    }
+
+    /**
+     * 离下次到期还有多久, 与 [updateAllOutdated] 的到期判断一致. 已经到期时为 0 或负数.
+     */
+    private fun MediaSourceSubscription.timeUntilDue(currentTimeMillis: Long): Duration {
+        val lastUpdated = lastUpdated ?: return Duration.ZERO
+        return updatePeriod - (currentTimeMillis - lastUpdated.timeMillis).milliseconds
     }
 
     /**

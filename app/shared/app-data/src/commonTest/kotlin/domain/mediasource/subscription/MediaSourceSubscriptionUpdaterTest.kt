@@ -9,6 +9,7 @@
 
 package me.him188.ani.app.domain.mediasource.subscription
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -55,6 +56,13 @@ class MediaSourceSubscriptionUpdaterTest {
     private fun requestTimes(subscriptionId: String = "a") =
         requests.filter { it.first == subscriptionId }.map { it.second }
 
+    /**
+     * 每次读取当前时间时的虚拟时间. 每轮检查都会读取, 去重后就是后台循环醒来的时间
+     */
+    private val clockReads = mutableListOf<Duration>()
+
+    private fun wakeUpTimes() = clockReads.distinct()
+
     private fun List<Duration>.gaps() = zipWithNext { a, b -> b - a }
 
     @Test
@@ -98,26 +106,64 @@ class MediaSourceSubscriptionUpdaterTest {
     }
 
     @Test
-    fun `healthy subscription still waits its update period while another one keeps failing`() = runTest {
+    fun `healthy subscription is updated on time while another one keeps failing`() = runTest {
         startUpdating(listOf(subscription("a"), subscription("b"))) { id, _ -> if (id == "a") offline() else ok() }
-        advanceTimeBy(2.hours)
+        advanceTimeBy(2.hours + 1.seconds)
 
-        assertEquals(12, requestTimes("a").size) // a 按退避重试
+        val a = requestTimes("a")
+        assertEquals(listOf(15.seconds, 30.seconds, 1.minutes, 5.minutes, 15.minutes), a.gaps().take(5), "a: $a")
+        assertTrue(a.gaps().all { it <= 15.minutes }, "a: $a") // 一直按退避重试
+        // 不提前, 也不等到下一次退避才更新
+        assertEquals(listOf(0.hours, 1.hours, 2.hours), requestTimes("b"))
+    }
+
+    @Test
+    fun `healthy subscription stays on its update period while another one fails and recovers`() = runTest {
+        // b 前 7 次失败, 约 52 分钟后恢复. 每次请求耗时 1 秒, 跟实际请求一样需要时间
+        startUpdating(listOf(subscription("a"), subscription("b")), requestDuration = 1.seconds) { id, attempt ->
+            if (id == "b" && attempt < 7) offline() else ok()
+        }
+        advanceTimeBy(3.hours + 1.minutes)
+
+        val a = requestTimes("a")
         val b = requestTimes("b")
-        assertEquals(2, b.size, "b: $b")
-        assertTrue(b[1] - b[0] >= 1.hours, "b: $b")
+        assertEquals(4, a.size, "a: $a, b: $b")
+        assertTrue(a.gaps().all { it in 1.hours..1.hours + 10.seconds }, "a: $a, b: $b")
+        // b 恢复后也按更新周期更新
+        assertEquals(10, b.size, "a: $a, b: $b")
+        assertTrue(b.drop(7).gaps().all { it in 1.hours..1.hours + 10.seconds }, "a: $a, b: $b")
+    }
+
+    @Test
+    fun `healthy subscription updated by a previous run is updated when its period ends`() = runTest {
+        // 上次运行时 40 分钟前更新成功, 还有 20 分钟到期
+        val updated = subscription("a").copy(
+            lastUpdated = MediaSourceSubscription.LastUpdated(
+                timeMillis = START_TIME_MILLIS - 40.minutes.inWholeMilliseconds,
+                mediaSourceCount = 0,
+            ),
+        )
+        startUpdating(listOf(updated)) { _, _ -> ok() }
+        advanceTimeBy(1.hours + 21.minutes)
+
+        assertEquals(listOf(20.minutes, 1.hours + 20.minutes), requestTimes())
+    }
+
+    @Test
+    fun `disabled subscription with an old failure does not keep the loop retrying`() = runTest {
+        val disabled = subscription("b").copy(enabled = false, lastUpdated = failedOneMinuteAgo())
+        startUpdating(listOf(subscription("a"), disabled)) { _, _ -> ok() }
+        advanceTimeBy(2.hours + 1.seconds)
+
+        assertEquals(listOf(0.hours, 1.hours, 2.hours), requestTimes("a"))
+        assertEquals(emptyList<Duration>(), requestTimes("b"))
+        assertEquals(listOf(0.hours, 1.hours, 2.hours), wakeUpTimes()) // 不按退避醒来
     }
 
     @Test
     fun `failure persisted by a previous run is retried right after start`() = runTest {
         // 上次运行时 1 分钟前更新失败. lastUpdated 是持久化的, 以前要再等 59 分钟
-        val failed = subscription("a").copy(
-            lastUpdated = MediaSourceSubscription.LastUpdated(
-                timeMillis = START_TIME_MILLIS - 1.minutes.inWholeMilliseconds,
-                mediaSourceCount = null,
-                error = MediaSourceSubscription.UpdateError("no network", ApiFailure.NetworkError),
-            ),
-        )
+        val failed = subscription("a").copy(lastUpdated = failedOneMinuteAgo())
         startUpdating(listOf(failed)) { _, _ -> ok() }
         advanceTimeBy(1.seconds)
 
@@ -140,6 +186,12 @@ class MediaSourceSubscriptionUpdaterTest {
 
     private fun subscription(id: String) = MediaSourceSubscription(id, url = "https://localhost/$id.json")
 
+    private fun failedOneMinuteAgo() = MediaSourceSubscription.LastUpdated(
+        timeMillis = START_TIME_MILLIS - 1.minutes.inWholeMilliseconds,
+        mediaSourceCount = null,
+        error = MediaSourceSubscription.UpdateError("no network", ApiFailure.NetworkError),
+    )
+
     private fun ok() = SubscriptionUpdateData(mediaSources = emptyList())
 
     private fun offline(): Nothing = throw RepositoryNetworkException("no network")
@@ -149,10 +201,12 @@ class MediaSourceSubscriptionUpdaterTest {
     )
 
     /**
+     * @param requestDuration 每次请求耗时多少虚拟时间
      * @param respond 处理第 `attempt` 次 (从 0 开始) 对 `subscriptionId` 的请求, 抛出异常表示失败
      */
     private fun TestScope.createUpdater(
         repository: MediaSourceSubscriptionRepository,
+        requestDuration: Duration = Duration.ZERO,
         respond: (subscriptionId: String, attempt: Int) -> SubscriptionUpdateData,
     ): MediaSourceSubscriptionUpdater {
         return MediaSourceSubscriptionUpdater(
@@ -163,18 +217,23 @@ class MediaSourceSubscriptionUpdaterTest {
                 val id = subscription.subscriptionId
                 val attempt = requests.count { it.first == id }
                 requests += id to testScheduler.currentTime.milliseconds
+                delay(requestDuration)
                 respond(id, attempt)
             },
-            getCurrentTimeMillis = { START_TIME_MILLIS + testScheduler.currentTime },
+            getCurrentTimeMillis = {
+                clockReads += testScheduler.currentTime.milliseconds
+                START_TIME_MILLIS + testScheduler.currentTime
+            },
         )
     }
 
     private fun TestScope.startUpdating(
         subscriptions: List<MediaSourceSubscription> = listOf(subscription("a")),
+        requestDuration: Duration = Duration.ZERO,
         respond: (subscriptionId: String, attempt: Int) -> SubscriptionUpdateData,
     ): MediaSourceSubscriptionRepository {
         val repository = repositoryOf(subscriptions)
-        val updater = createUpdater(repository, respond)
+        val updater = createUpdater(repository, requestDuration, respond)
         backgroundScope.launch { updater.updatePeriodically() }
         return repository
     }
