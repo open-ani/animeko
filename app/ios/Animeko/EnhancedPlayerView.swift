@@ -140,6 +140,11 @@ final class EnhancedPlayerView: UIView {
                 guard let device = MTLCreateSystemDefaultDevice() else {
                     throw NSError(domain: "Metal unavailable", code: 1)
                 }
+                // The compute passes use dispatchThreads, which needs non-uniform threadgroups (Apple4 GPU family, A11).
+                // iOS 15 also runs on A8-A10 devices; those fall back to native playback.
+                guard device.supportsFamily(.apple4) else {
+                    throw NSError(domain: "Metal non-uniform threadgroups unsupported", code: 1)
+                }
                 return try RawMetalRenderer(device: device, quality: mode == 2)
             }
             DispatchQueue.main.async { [weak self] in
