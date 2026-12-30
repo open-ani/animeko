@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -82,12 +82,15 @@ abstract class AbstractTorrentMediaCacheEngineTest {
 
     private val client = createDefaultHttpClient()
 
-    protected fun createTestAnitorrentEngine(coroutineContext: CoroutineContext): AnitorrentEngine {
+    protected fun createTestAnitorrentEngine(
+        coroutineContext: CoroutineContext,
+        saveDir: File = dir,
+    ): AnitorrentEngine {
         return AnitorrentEngine(
             config = flowOf(AnitorrentConfig()),
             client = client.asScopedHttpClient(),
             peerFilterSettings = flowOf(PeerFilterSettings.Empty),
-            saveDir = dir.toKtPath().inSystem,
+            saveDir = saveDir.toKtPath().inSystem,
             parentCoroutineContext = coroutineContext,
             anitorrentFactory = TestAnitorrentTorrentDownloader.Factory,
         )
