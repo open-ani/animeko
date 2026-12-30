@@ -69,6 +69,7 @@ dependencies {
 dependencies {
     testImplementation(kotlin("test-junit5"))
     testImplementation(libs.junit5.jupiter.api)
+    testImplementation(libs.ktor.client.mock)
     testRuntimeOnly(libs.junit5.jupiter.engine)
 }
 
