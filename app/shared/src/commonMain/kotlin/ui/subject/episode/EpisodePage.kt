@@ -705,6 +705,7 @@ private fun EpisodeScreenSidebar(
                             onResetDanmakuTextConversionOverrides = vm::resetDanmakuTextConversionOverrides,
                             onClickLogin = { navigator.navigateBangumiAuthorize() },
                             onClickTag = { navigator.navigateSubjectSearch(it.name) },
+                            onBeforeOpenRecommendedSubject = vm.player::pause,
                             onManualMatchDanmaku = vm::startMatchingDanmakuForService,
                             onEpisodeCollectionUpdate = { request ->
                                 scope.launch {
@@ -867,6 +868,7 @@ private fun EpisodeScreenPhoneDetails(
                     onResetDanmakuTextConversionOverrides = vm::resetDanmakuTextConversionOverrides,
                     onClickLogin = { navigator.navigateBangumiAuthorize() },
                     onClickTag = { navigator.navigateSubjectSearch(it.name) },
+                    onBeforeOpenRecommendedSubject = vm.player::pause,
                     onManualMatchDanmaku = vm::startMatchingDanmakuForService,
                     onEpisodeCollectionUpdate = { request ->
                         scope.launch {

@@ -217,6 +217,7 @@ fun EpisodeDetails(
     onAdjustDanmakuSourceShift: (DanmakuServiceId, Long) -> Unit,
     onClickLogin: () -> Unit,
     onClickTag: (Tag) -> Unit,
+    onBeforeOpenRecommendedSubject: () -> Unit,
     onManualMatchDanmaku: (DanmakuServiceId) -> Unit,
     onEpisodeCollectionUpdate: (SetEpisodeCollectionTypeRequest) -> Unit,
     loadError: EpisodePageLoadError?,
@@ -518,6 +519,7 @@ fun EpisodeDetails(
                             if (uri != null) {
                                 browserNavigator.openBrowser(context, uri)
                             } else if (targetSubjectId != null) {
+                                onBeforeOpenRecommendedSubject()
                                 navigator.navigateSubjectDetails(
                                     targetSubjectId,
                                     SubjectDetailPlaceholder(
@@ -1171,6 +1173,7 @@ private fun PreviewEpisodeDetailsImpl(
             onAdjustDanmakuSourceShift = { _, _ -> },
             onClickLogin = { },
             onClickTag = {},
+            onBeforeOpenRecommendedSubject = {},
             onManualMatchDanmaku = {
             },
             onEpisodeCollectionUpdate = {},
