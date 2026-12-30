@@ -49,8 +49,8 @@ import me.him188.ani.app.data.models.preference.PlayerKernelConfig
 import me.him188.ani.app.data.models.preference.ThemeSettings
 import me.him188.ani.app.data.models.preference.UISettings
 import me.him188.ani.app.data.models.preference.UpdateSettings
+import me.him188.ani.app.data.models.preference.VideoEnhancementTier
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
-import me.him188.ani.app.data.models.preference.VideoEnhancementDefaultMode
 import me.him188.ani.app.data.models.preference.WatchTogetherSettings
 import me.him188.ani.app.data.network.protocol.ReleaseClass
 import me.him188.ani.app.navigation.MainScreenPage
@@ -136,6 +136,7 @@ import me.him188.ani.app.ui.lang.settings_player_remember_playback_speed
 import me.him188.ani.app.ui.lang.settings_player_remember_playback_speed_description
 import me.him188.ani.app.ui.lang.settings_player_video_enhancement_default
 import me.him188.ani.app.ui.lang.settings_player_video_enhancement_default_description
+import me.him188.ani.app.ui.lang.video_player_balanced
 import me.him188.ani.app.ui.lang.video_player_off
 import me.him188.ani.app.ui.lang.video_player_performance
 import me.him188.ani.app.ui.lang.video_player_quality
@@ -186,6 +187,7 @@ import me.him188.ani.app.ui.update.AppUpdateState
 import me.him188.ani.app.ui.update.AppUpdateViewModel
 import me.him188.ani.app.ui.update.NewVersion
 import me.him188.ani.app.ui.update.UpdateNotifier
+import me.him188.ani.utils.platform.Platform
 import me.him188.ani.utils.platform.annotations.TestOnly
 import me.him188.ani.utils.platform.isAndroid
 import me.him188.ani.utils.platform.isDesktop
@@ -545,26 +547,26 @@ fun SettingsScope.PlayerGroup(
             description = { Text(stringResource(Lang.settings_player_fullscreen_button_description)) },
         )
         HorizontalDividerItem()
+        val enhancementTiers = videoEnhancementDefaultTierOptions(LocalPlatform.current)
         DropdownItem(
-            selected = { config.videoEnhancementDefaultMode },
-            values = {
-                listOf(
-                    VideoEnhancementDefaultMode.PERFORMANCE,
-                    VideoEnhancementDefaultMode.QUALITY,
-                    VideoEnhancementDefaultMode.OFF,
-                )
+            // 没有均衡档的平台播放时用最高质量 (例如恢复了桌面端的设置备份), 这里也显示最高质量.
+            selected = {
+                config.videoEnhancementDefaultTier.takeIf { it in enhancementTiers }
+                    ?: VideoEnhancementTier.QUALITY
             },
+            values = { enhancementTiers },
             itemText = {
                 Text(
                     when (it) {
-                        VideoEnhancementDefaultMode.OFF -> stringResource(Lang.video_player_off)
-                        VideoEnhancementDefaultMode.PERFORMANCE -> stringResource(Lang.video_player_performance)
-                        VideoEnhancementDefaultMode.QUALITY -> stringResource(Lang.video_player_quality)
+                        VideoEnhancementTier.OFF -> stringResource(Lang.video_player_off)
+                        VideoEnhancementTier.PERFORMANCE -> stringResource(Lang.video_player_performance)
+                        VideoEnhancementTier.BALANCED -> stringResource(Lang.video_player_balanced)
+                        VideoEnhancementTier.QUALITY -> stringResource(Lang.video_player_quality)
                     },
                 )
             },
             onSelect = {
-                videoScaffoldConfig.update(config.copy(videoEnhancementDefaultMode = it))
+                videoScaffoldConfig.update(config.withVideoEnhancementDefaultTier(it))
             },
             title = { Text(stringResource(Lang.settings_player_video_enhancement_default)) },
             description = {
@@ -908,6 +910,17 @@ internal expect fun SettingsScope.LanguageSettingsPlatform(
 
 @Composable
 internal expect fun SettingsScope.AppSettingsTabPlatform()
+
+/**
+ * 设置中可选的默认画质增强档位, 按菜单顺序排列. 只有桌面端提供 [VideoEnhancementTier.BALANCED].
+ */
+internal fun videoEnhancementDefaultTierOptions(platform: Platform): List<VideoEnhancementTier> =
+    listOfNotNull(
+        VideoEnhancementTier.PERFORMANCE,
+        VideoEnhancementTier.BALANCED.takeIf { platform.isDesktop() },
+        VideoEnhancementTier.QUALITY,
+        VideoEnhancementTier.OFF,
+    )
 
 @Composable
 private fun DesktopCloseBehavior.renderText(): String {

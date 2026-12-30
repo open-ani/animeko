@@ -749,7 +749,11 @@ class TvEpisodeViewModel(
             }.collect()
         }
         backgroundScope.launch {
-            videoEnhancement?.mode?.collect { mode -> playerOptions.update { it.copy(enhancementMode = mode) } }
+            videoEnhancement?.let { controller ->
+                controller.mode.collect { mode ->
+                    playerOptions.update { it.copy(enhancementMode = mode, enhancementModes = controller.supportedModes) }
+                }
+            }
         }
         backgroundScope.launch {
             subjectCollectionFlow.collect { collection -> playerOptions.update { it.copy(collectionType = collection.collectionType) } }

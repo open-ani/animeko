@@ -19,6 +19,7 @@ import androidx.paging.map
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -132,6 +133,12 @@ abstract class SubjectCollectionRepository(
     abstract fun subjectCollectionCountsFlow(): Flow<SubjectCollectionCounts?>
 
     abstract fun subjectCollectionFlow(subjectId: Int): Flow<SubjectCollectionInfo>
+
+    /**
+     * 从服务器读取条目与它的全部剧集, 更新本地缓存后返回. 不使用缓存, 结果是用户此刻在服务器上的收藏状态.
+     * 条目不存在时返回 `null`.
+     */
+    abstract suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo?
 
     abstract fun subjectCollectionsPager(
         query: CollectionsFilterQuery = CollectionsFilterQuery.Empty,
@@ -335,6 +342,16 @@ class SubjectCollectionRepositoryImpl(
      *
      * @return 服务端返回的条目; 条目不存在 (404) 时为 `null`, 此时不写入任何东西.
      */
+    override suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo? = withContext(defaultDispatcher) {
+        val subject = refetchSubjectCollection(subjectId) ?: return@withContext null
+        val lastFetched = currentTimeMillis()
+        subject.toEntity(lastFetched = lastFetched).toSubjectCollectionInfo(
+            episodes = subject.episodes.map { it.toEntity1(subjectId, lastFetched = lastFetched).toEpisodeCollectionInfo() },
+            currentDate = getCurrentDate(),
+            nsfwModeSettings = nsfwModeSettingsFlow.first(),
+        )
+    }
+
     private suspend fun refetchSubjectCollection(subjectId: Int): AniSubjectCollection? {
         val subject = subjectService.getSubjectCollection(subjectId) ?: return null
         val lastFetched = currentTimeMillis()
@@ -342,16 +359,19 @@ class SubjectCollectionRepositoryImpl(
         val episodeEntities = subject.episodes.map {
             it.toEntity1(subjectId, lastFetched = lastFetched)
         }
-        subjectCollectionDao.upsert(subjectEntity)
+        // 开始写入后不能取消: 如果只写入了条目, 它会被视为最新, 在缓存过期前一直没有剧集
+        withContext(NonCancellable) {
+            subjectCollectionDao.upsert(subjectEntity)
 
-        // 更新剧集列表
-        val oldIds = episodeCollectionDao.listIdBySubjectId(subjectId).first().toMutableList()
-        episodeCollectionDao.upsert(episodeEntities)
-        for (newEntity in episodeEntities) {
-            oldIds.remove(newEntity.episodeId)
-        }
-        if (oldIds.isNotEmpty()) { // 删除本地存的多余的剧集 (通常没有)
-            episodeCollectionDao.deleteAllByEpisodeIds(subjectId, oldIds)
+            // 更新剧集列表
+            val oldIds = episodeCollectionDao.listIdBySubjectId(subjectId).first().toMutableList()
+            episodeCollectionDao.upsert(episodeEntities)
+            for (newEntity in episodeEntities) {
+                oldIds.remove(newEntity.episodeId)
+            }
+            if (oldIds.isNotEmpty()) { // 删除本地存的多余的剧集 (通常没有)
+                episodeCollectionDao.deleteAllByEpisodeIds(subjectId, oldIds)
+            }
         }
         return subject
     }

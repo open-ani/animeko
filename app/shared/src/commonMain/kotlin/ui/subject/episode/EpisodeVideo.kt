@@ -39,12 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -145,6 +140,7 @@ import me.him188.ani.app.videoplayer.ui.PlaybackSpeedControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerFullscreenState
 import me.him188.ani.app.videoplayer.ui.PlayerStatsOverlay
+import me.him188.ani.app.videoplayer.ui.PlayerTooltip
 import me.him188.ani.app.videoplayer.ui.VideoAspectRatioControllerState
 import me.him188.ani.app.videoplayer.ui.VideoPlayer
 import me.him188.ani.app.videoplayer.ui.VideoScaffold
@@ -774,25 +770,29 @@ private fun EpisodeVideoTopBarActions(
         }
     }
 
-    IconButton({ onClickSkipOpEd(playerState.currentPositionMillis.value) }) {
-        val icon = when (skipDurationSeconds) {
-            85L -> AniIcons.Forward85
-            90L -> AniIcons.Forward90
-            else -> AniIcons.Forward80
+    PlayerTooltip(fastForwardSecondsText) {
+        IconButton({ onClickSkipOpEd(playerState.currentPositionMillis.value) }) {
+            val icon = when (skipDurationSeconds) {
+                85L -> AniIcons.Forward85
+                90L -> AniIcons.Forward90
+                else -> AniIcons.Forward80
+            }
+            Icon(icon, fastForwardSecondsText)
         }
-        Icon(icon, fastForwardSecondsText)
     }
 
     if (showCast) {
         val castText = stringResource(Lang.video_player_cast)
-        IconButton(
-            { sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
-            Modifier.testTag(TAG_SHOW_CAST),
-        ) {
-            if (isCasting) {
-                Icon(Icons.Rounded.CastConnected, contentDescription = castText, tint = MaterialTheme.colorScheme.primary)
-            } else {
-                Icon(Icons.Rounded.Cast, contentDescription = castText)
+        PlayerTooltip(castText) {
+            IconButton(
+                { sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
+                Modifier.testTag(TAG_SHOW_CAST),
+            ) {
+                if (isCasting) {
+                    Icon(Icons.Rounded.CastConnected, contentDescription = castText, tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Rounded.Cast, contentDescription = castText)
+                }
             }
         }
     }
@@ -801,19 +801,21 @@ private fun EpisodeVideoTopBarActions(
         if (videoEnhancement != null) {
             Box {
                 val mode by videoEnhancement.mode.collectAsState()
-                IconButton(
-                    onClick = { showVideoEnhancementDropdown = true },
-                    modifier = Modifier.testTag(TAG_VIDEO_ENHANCEMENT),
-                ) {
-                    Icon(
-                        Icons.Rounded.AutoAwesome,
-                        contentDescription = videoEnhancementTitleText,
-                        tint = if (mode != VideoEnhancementMode.OFF) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            LocalContentColor.current
-                        },
-                    )
+                PlayerTooltip(videoEnhancementTitleText) {
+                    IconButton(
+                        onClick = { showVideoEnhancementDropdown = true },
+                        modifier = Modifier.testTag(TAG_VIDEO_ENHANCEMENT),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = videoEnhancementTitleText,
+                            tint = if (mode != VideoEnhancementMode.OFF) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalContentColor.current
+                            },
+                        )
+                    }
                 }
 
                 VideoEnhancementDropdown(
@@ -824,21 +826,19 @@ private fun EpisodeVideoTopBarActions(
             }
         }
 
-        IconButton(
-            { sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR) },
-            Modifier.testTag(TAG_SHOW_MEDIA_SELECTOR),
-        ) {
-            Icon(Icons.Rounded.DisplaySettings, contentDescription = selectMediaSourceText)
+        PlayerTooltip(selectMediaSourceText) {
+            IconButton(
+                { sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR) },
+                Modifier.testTag(TAG_SHOW_MEDIA_SELECTOR),
+            ) {
+                Icon(Icons.Rounded.DisplaySettings, contentDescription = selectMediaSourceText)
+            }
         }
     }
 
     if (LocalPlatform.current.isDesktop() && onToggleAlwaysOnTop != null) {
         val alwaysOnTopText = stringResource(Lang.always_on_top)
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(alwaysOnTopText) } },
-            state = rememberTooltipState(),
-        ) {
+        PlayerTooltip(alwaysOnTopText) {
             IconButton(onToggleAlwaysOnTop) {
                 Icon(
                     if (alwaysOnTop) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
@@ -849,8 +849,10 @@ private fun EpisodeVideoTopBarActions(
     }
 
     Box {
-        IconButton({ showMoreDropdown = true }) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = moreOptionsText)
+        PlayerTooltip(moreOptionsText) {
+            IconButton({ showMoreDropdown = true }) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = moreOptionsText)
+            }
         }
         DropdownMenu(
             expanded = showMoreDropdown,
@@ -954,14 +956,16 @@ private fun EpisodeVideoTopBarActions(
     }
 
     if (expanded && LocalPlatform.current.isDesktop()) {
-        IconButton(
-            { onToggleSidebar(!sidebarVisible) },
-            Modifier.testTag(TAG_COLLAPSE_SIDEBAR),
-        ) {
-            if (sidebarVisible) {
-                Icon(AniIcons.RightPanelClose, contentDescription = collapseSidebarText)
-            } else {
-                Icon(AniIcons.RightPanelOpen, contentDescription = expandSidebarText)
+        PlayerTooltip(if (sidebarVisible) collapseSidebarText else expandSidebarText) {
+            IconButton(
+                { onToggleSidebar(!sidebarVisible) },
+                Modifier.testTag(TAG_COLLAPSE_SIDEBAR),
+            ) {
+                if (sidebarVisible) {
+                    Icon(AniIcons.RightPanelClose, contentDescription = collapseSidebarText)
+                } else {
+                    Icon(AniIcons.RightPanelOpen, contentDescription = expandSidebarText)
+                }
             }
         }
     }

@@ -337,10 +337,6 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
         }
     }
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-    }
-
     private suspend fun serializeSettingsBackup(): String {
         val backup = SettingsBackup(
             danmakuEnabled = settingsRepository.danmakuEnabled.flow.first(),
@@ -374,12 +370,12 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
             tokenStore = tokenRepository.getTokenSaveSnapshot(),
         )
 
-        return json.encodeToString(SettingsBackup.serializer(), backup)
+        return SettingsBackupJson.encodeToString(SettingsBackup.serializer(), backup)
     }
 
     @Suppress("DuplicatedCode")
     private suspend fun restoreSettingsBackup(content: String): Boolean {
-        val backup = json.decodeFromString(SettingsBackup.serializer(), content)
+        val backup = SettingsBackupJson.decodeFromString(SettingsBackup.serializer(), content)
 
         backup.danmakuEnabled?.let { settingsRepository.danmakuEnabled.set(it) }
         backup.danmakuConfig?.let { settingsRepository.danmakuConfig.set(it) }
@@ -433,8 +429,15 @@ private fun Map<String, ServiceConnectionTester.TestState>.toUIState(): List<Pro
     }
 }
 
+/**
+ * 导出和导入设置备份用的 [Json]. 备份可能由更新的版本导出, 所以忽略不认识的键.
+ */
+internal val SettingsBackupJson = Json {
+    ignoreUnknownKeys = true
+}
+
 @Serializable
-private data class SettingsBackup(
+internal data class SettingsBackup(
     val danmakuEnabled: Boolean?,
     @Serializable(with = DanmakuConfigSerializer::class) val danmakuConfig: DanmakuConfig?,
     val danmakuFilterConfig: DanmakuFilterConfig?,

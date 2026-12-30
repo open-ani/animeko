@@ -40,7 +40,7 @@ internal class ExoPlayerVideoEnhancementController(
     private val setVideoEffects: (List<Effect>) -> Unit,
     preinitVideoEffects: Flow<Boolean>,
     parentCoroutineContext: CoroutineContext,
-) : BaseVideoEnhancementController(player, parentCoroutineContext) {
+) : BaseVideoEnhancementController(player, exoPlayerVideoEnhancementModes, parentCoroutineContext) {
     private var appliedMode = VideoEnhancementMode.OFF
 
     /**
@@ -86,7 +86,9 @@ internal class ExoPlayerVideoEnhancementController(
                 when (mode) {
                     VideoEnhancementMode.OFF -> Unit
                     VideoEnhancementMode.PERFORMANCE -> add(Anime4kRestoreEffect)
-                    VideoEnhancementMode.QUALITY -> {
+                    VideoEnhancementMode.BALANCED,
+                    VideoEnhancementMode.QUALITY,
+                        -> {
                         add(Anime4kRestoreQualityEffect)
                         add(Anime4kUpscaleQualityEffect)
                     }
@@ -105,5 +107,15 @@ internal class ExoPlayerVideoEnhancementController(
         appliedScaler = null
     }
 }
+
+/**
+ * The QUALITY chain runs the M-size Anime4K networks, the weight of the desktop BALANCED chain, so
+ * [VideoEnhancementMode.BALANCED] is not offered separately and falls back to QUALITY.
+ */
+private val exoPlayerVideoEnhancementModes = listOf(
+    VideoEnhancementMode.OFF,
+    VideoEnhancementMode.PERFORMANCE,
+    VideoEnhancementMode.QUALITY,
+)
 
 internal const val exoEffectShaderDirectory = "exo-effects"

@@ -16,7 +16,7 @@ import me.him188.ani.app.data.models.danmaku.DanmakuRegexFilter
 import me.him188.ani.app.data.models.preference.FullscreenSwitchMode
 import me.him188.ani.app.data.models.preference.HlsAdFilteringMode
 import me.him188.ani.app.data.models.preference.NsfwMode
-import me.him188.ani.app.data.models.preference.VideoEnhancementDefaultMode
+import me.him188.ani.app.data.models.preference.VideoEnhancementTier
 import me.him188.ani.app.data.models.preference.VideoResolverSettings
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.lang.Lang
@@ -229,12 +229,15 @@ private fun TvSettingsItems.playerPlayback() {
 @Composable
 private fun TvSettingsItems.playerPicture() {
     val video = state.video
+    // The TV player has no separate BALANCED chain and applies QUALITY for it, e.g. after restoring a desktop backup.
+    val enhancementDefault = video.videoEnhancementDefaultTier
+        .takeUnless { it == VideoEnhancementTier.BALANCED } ?: VideoEnhancementTier.QUALITY
     choice(
-        "enhancement", stringResource(Lang.settings_player_video_enhancement_default), video.videoEnhancementDefaultMode,
-        listOf(VideoEnhancementDefaultMode.OFF, VideoEnhancementDefaultMode.PERFORMANCE, VideoEnhancementDefaultMode.QUALITY),
+        "enhancement", stringResource(Lang.settings_player_video_enhancement_default), enhancementDefault,
+        listOf(VideoEnhancementTier.OFF, VideoEnhancementTier.PERFORMANCE, VideoEnhancementTier.QUALITY),
         listOf(stringResource(Lang.video_player_off), stringResource(Lang.video_player_performance), stringResource(Lang.video_player_quality)),
         stringResource(Lang.settings_player_video_enhancement_default_description),
-    ) { value -> onIntent(TvSettingsIntent.Video { copy(videoEnhancementDefaultMode = value) }) }
+    ) { value -> onIntent(TvSettingsIntent.Video { withVideoEnhancementDefaultTier(value) }) }
     toggle("frame-preview", stringResource(Lang.settings_player_frame_preview), video.enableFramePreview) {
         onIntent(TvSettingsIntent.Video { copy(enableFramePreview = it) })
     }

@@ -109,6 +109,9 @@ internal class StubSubjectCollectionRepository : SubjectCollectionRepository() {
     override fun subjectCollectionFlow(subjectId: Int): Flow<SubjectCollectionInfo> =
         throw UnsupportedOperationException()
 
+    override suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo? =
+        throw UnsupportedOperationException()
+
     override fun subjectCollectionsPager(
         query: CollectionsFilterQuery,
         pagingConfig: PagingConfig,

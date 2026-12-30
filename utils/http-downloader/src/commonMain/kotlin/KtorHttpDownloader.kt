@@ -9,6 +9,7 @@
 
 package me.him188.ani.utils.httpdownloader
 
+import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.timeout
@@ -333,9 +334,9 @@ open class KtorHttpDownloader(
             }
         }
 
-        // Mark status = DOWNLOADING
+        clearSegmentFailure(downloadId)
         updateState(downloadId) {
-            it.copy(status = DOWNLOADING)
+            it.copy(status = DOWNLOADING, error = null)
         }
         emitProgress(downloadId)
 
@@ -344,6 +345,7 @@ open class KtorHttpDownloader(
                 logger.info { "Resumed: downloading segments for $downloadId" }
                 downloadSegments(downloadId, DownloadOptions(headers = st.requestHeaders))
 
+                clearSegmentFailure(downloadId)
                 updateState(downloadId) {
                     it.copy(status = MERGING)
                 }
@@ -361,6 +363,7 @@ open class KtorHttpDownloader(
                 throw e
             } catch (t: Throwable) {
                 logger.info { "Resumed download failed for $downloadId: ${t.message}" }
+                clearSegmentFailure(downloadId)
                 updateState(downloadId) {
                     it.copy(
                         status = FAILED,
@@ -1347,6 +1350,10 @@ open class KtorHttpDownloader(
     /**
      * Helper to retry the [block] up to [maxRetries] times with exponential backoff.
      * The backoff delay starts at [baseDelayMillis] and doubles each time.
+     *
+     * 401 与 403 直接抛出, 不进入重试: 这两个状态表示当前 URL 已无权访问 (例如带时效的
+     * 签名已经过期), 用同一个 URL 重试只会得到同样的响应, 任务会长时间停在 0 速度.
+     * 抛出后任务记为 [FAILED], 已完成的分片保留.
      */
     private suspend fun <T> withRetry(
         maxRetries: Int,
@@ -1363,6 +1370,16 @@ open class KtorHttpDownloader(
                 // Always rethrow cancellation
                 throw ce
             } catch (ex: Throwable) {
+                if (ex is ClientRequestException &&
+                    (ex.response.status == HttpStatusCode.Unauthorized ||
+                            ex.response.status == HttpStatusCode.Forbidden)
+                ) {
+                    logger.info {
+                        "Segment download failed with ${ex.response.status.value}; " +
+                                "the URL is not accepted anymore, not retrying. Error: ${ex.message}"
+                    }
+                    throw ex
+                }
                 onFailure(attempt, ex)
                 if (attempt >= maxRetries) {
                     logger.info {

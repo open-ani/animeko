@@ -842,6 +842,7 @@
     <string name="video_player_off">Off</string>
     <string name="video_player_on">On</string>
     <string name="video_player_performance">Prioritize performance</string>
+    <string name="video_player_balanced">Balanced</string>
     <string name="video_player_quality">Highest quality</string>
     <string name="video_player_video_enhancement">Video enhancement</string>
     <string name="video_player_subtitle">Subtitle</string>
@@ -1879,6 +1880,11 @@
     <string name="subject_episode_danmaku_text_conversion_reset_overrides">Reset overrides</string>
     <string name="subject_episode_danmaku_sources_empty">No danmaku sources available</string>
     <string name="video_player_screenshot">Screenshot</string>
+    <string name="video_player_back">Back</string>
+    <string name="video_player_enter_fullscreen">Fullscreen</string>
+    <string name="video_player_exit_fullscreen">Exit fullscreen</string>
+    <string name="video_player_lock_screen">Lock screen</string>
+    <string name="video_player_unlock_screen">Unlock screen</string>
     <string name="video_player_screenshot_share">Share</string>
     <string name="video_player_screenshot_copy">Copy</string>
     <string name="video_player_screenshot_copy_failed">Could not copy the screenshot</string>
@@ -1967,6 +1973,37 @@
     <string name="settings_mediasource_jsonapi_unknown_variables">Unknown variables: %1$s</string>
     <string name="settings_mediasource_jsonapi_play_open_video">Open video URL</string>
     <string name="settings_mediasource_jsonapi_play_copy">Copy</string>
+    <string name="bilibili_import_title">Import from Bilibili</string>
+    <string name="bilibili_import_settings_description">Import your followed anime and watch progress from Bilibili</string>
+    <string name="bilibili_import_intro">Log in to Bilibili by scanning a QR code. Ani reads your followed anime, matches them to Bangumi subjects, and shows the changes before importing anything. Collections are only added or moved forward, never moved back. The Bilibili login is used for this import only and is not saved.</string>
+    <string name="bilibili_import_limitations">Only anime listed in bangumi-data can be matched. Progress “watched up to episode N” marks the episodes before N as watched.</string>
+    <string name="bilibili_import_start">Scan to log in</string>
+    <string name="bilibili_import_qr_content_description">Bilibili login QR code</string>
+    <string name="bilibili_import_qr_waiting">Scan with the Bilibili app</string>
+    <string name="bilibili_import_qr_scanned">Scanned. Confirm the login in the Bilibili app</string>
+    <string name="bilibili_import_qr_expired">The QR code has expired</string>
+    <string name="bilibili_import_qr_refresh">Refresh</string>
+    <string name="bilibili_import_open_app">Open in the Bilibili app</string>
+    <string name="bilibili_import_fetching">Reading followed anime: %1$d / %2$d</string>
+    <string name="bilibili_import_matching">Matching subjects: %1$d / %2$d</string>
+    <string name="bilibili_import_summary">%1$d to change, %2$d up to date, %3$d not matched</string>
+    <string name="bilibili_import_confirm">Import</string>
+    <string name="bilibili_import_cancel">Cancel</string>
+    <string name="bilibili_import_section_changes">Will change</string>
+    <string name="bilibili_import_section_up_to_date">Up to date</string>
+    <string name="bilibili_import_section_unmatched">Not in bangumi-data</string>
+    <string name="bilibili_import_section_ambiguous">Matches several subjects, progress cannot be split</string>
+    <string name="bilibili_import_section_duplicate">Another followed anime maps to the same subject and is imported instead</string>
+    <string name="bilibili_import_section_failed">Could not load the subject</string>
+    <string name="bilibili_import_change_type">Mark as %1$s</string>
+    <string name="bilibili_import_change_episodes">Mark %1$d episodes watched</string>
+    <string name="bilibili_import_bilibili_state">Bilibili: %1$s</string>
+    <string name="bilibili_import_importing">Importing: %1$d / %2$d</string>
+    <string name="bilibili_import_done">Imported %1$d. Episode progress is synced in the background.</string>
+    <string name="bilibili_import_done_failed">%1$d failed. You can import again later.</string>
+    <string name="bilibili_import_error">Import failed: %1$s</string>
+    <string name="bilibili_import_retry">Start over</string>
+    <string name="bilibili_import_nothing">Nothing to import</string>
 </resources>
 
 <!--@formatter:on-->

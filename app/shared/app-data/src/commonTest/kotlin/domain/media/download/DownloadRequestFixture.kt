@@ -265,6 +265,9 @@ internal class DownloadRequestFixture(
         override fun subjectCollectionCountsFlow(): Flow<SubjectCollectionCounts?> =
             throw UnsupportedOperationException()
 
+        override suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo? =
+            throw UnsupportedOperationException()
+
         override fun subjectCollectionsPager(
             query: CollectionsFilterQuery,
             pagingConfig: PagingConfig,

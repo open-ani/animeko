@@ -33,7 +33,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.ifThen
 import me.him188.ani.app.ui.foundation.navigation.LocalBackDispatcher
+import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.video_player_back
+import me.him188.ani.app.videoplayer.ui.PlayerTooltip
 import me.him188.ani.utils.platform.isDesktop
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * 播放器顶部导航栏
@@ -60,17 +64,20 @@ fun PlayerTopBar(
             val back = LocalBackDispatcher.current
             CompositionLocalProvider(LocalContentColor provides color) {
                 val focusManager by rememberUpdatedState(LocalFocusManager.current) // workaround for #288
-                IconButton(
-                    onClick = { back.onBackPressed() },
-                    Modifier.ifThen(needWorkaroundForFocusManager) {
-                        onFocusEvent {
-                            if (it.hasFocus) {
-                                focusManager.clearFocus()
+                val backText = stringResource(Lang.video_player_back)
+                PlayerTooltip(backText) {
+                    IconButton(
+                        onClick = { back.onBackPressed() },
+                        Modifier.ifThen(needWorkaroundForFocusManager) {
+                            onFocusEvent {
+                                if (it.hasFocus) {
+                                    focusManager.clearFocus()
+                                }
                             }
-                        }
-                    },
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                        },
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, backText)
+                    }
                 }
             }
         },
