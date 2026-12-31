@@ -57,6 +57,8 @@ import me.him188.ani.app.platform.torrentMediaResolvers
 import me.him188.ani.app.tools.update.DesktopUpdateInstaller
 import me.him188.ani.app.tools.update.UpdateInstaller
 import me.him188.ani.app.videoplayer.player.AniMpvMediampPlayerFactory
+import me.him188.ani.app.videoplayer.player.MpvRuntimeStatus
+import me.him188.ani.app.videoplayer.player.PlayerRuntimeStatus
 import me.him188.ani.utils.httpdownloader.HttpDownloader
 import me.him188.ani.utils.io.absolutePath
 import me.him188.ani.utils.io.inSystem
@@ -130,6 +132,8 @@ fun getDesktopModules(getContext: () -> DesktopContext, scope: CoroutineScope) =
         )
     }
 
+    single<MpvRuntimeStatus> { MpvRuntimeStatus() }
+    single<PlayerRuntimeStatus> { get<MpvRuntimeStatus>() }
     single<MediampPlayerFactory<*>> {
         MediampPlayerFactoryLoader.register(AniMpvMediampPlayerFactory())
         MediampPlayerSurfaceProviderLoader.register(MpvMediampPlayerSurfaceProvider())
