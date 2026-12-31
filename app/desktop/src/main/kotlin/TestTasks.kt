@@ -145,9 +145,10 @@ object TestTasks {
 
     /**
      * Runs the diagnosis that the episode page shows after mpv fails to load, against the intact package.
-     * Test tasks run before the app starts loading native libraries, so, as after a failed load, the
-     * diagnosis loads each packaged library on its own, in manifest order, with the OS loader. It must
-     * find every file of the manifest and load each library, or the page would blame a file that is fine.
+     * Test tasks run before the app loads mpv and the FFmpeg libraries it links (only the bundled SQLite
+     * driver is preloaded by then), so, as after a failed load, the diagnosis loads each packaged library
+     * on its own, in manifest order, with the OS loader. It must find every file of the manifest and load
+     * each library, or the page would blame a file that is fine.
      *
      * This is a task of its own because after [checkMediampMpv] has created a player, every library of the
      * manifest is already in the process and the OS loader only hands back the loaded copy.
