@@ -131,8 +131,9 @@ object TestTasks {
 
     /**
      * Loads libmpv and the FFmpeg libraries it links from the packaged runtime and creates a player,
-     * as playback does. The app only logs a native load failure at startup, so a library the running
-     * OS cannot load, for example one that links a system library newer than this macOS, is caught here.
+     * as playback does. At startup the app records a failed load and the episode page shows an error page,
+     * so a library the running OS cannot load, for example one that links a system library newer than this
+     * macOS, would reach users. CI catches it here.
      */
     private fun checkMediampMpv() {
         val runtimeDirectory = File(System.getProperty("compose.application.resources.dir"))

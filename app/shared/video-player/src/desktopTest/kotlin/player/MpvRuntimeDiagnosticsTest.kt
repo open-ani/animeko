@@ -167,12 +167,16 @@ class MpvRuntimeDiagnosticsTest {
     }
 
     @Test
-    fun `only the install name copy of each macOS library is loaded`() {
+    fun `only the referenced copy of each macOS library is loaded`() {
         writeManifest(
             macos,
-            "libavutil.60.dylib", "libavutil.dylib", "libmpv.dylib", "libmpv.2.dylib", "libmediampv.dylib",
+            "libavutil.60.8.100.dylib", "libavutil.60.dylib", "libavutil.dylib",
+            "libmpv.2.dylib", "libmpv.dylib", "libmediampv.dylib",
         )
-        createFiles("libavutil.60.dylib", "libavutil.dylib", "libmpv.dylib", "libmpv.2.dylib", "libmediampv.dylib")
+        createFiles(
+            "libavutil.60.8.100.dylib", "libavutil.60.dylib", "libavutil.dylib",
+            "libmpv.2.dylib", "libmpv.dylib", "libmediampv.dylib",
+        )
         val probe = FakeProbe()
 
         val diagnosis = MpvRuntimeDiagnostics.diagnose(runtimeDirectory, probe, macos)

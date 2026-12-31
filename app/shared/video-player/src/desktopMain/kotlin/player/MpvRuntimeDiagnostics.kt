@@ -27,8 +27,8 @@ import java.util.Locale
  * 清单中的每个文件名都检查是否存在, 但每个库只加载一次. Linux 和 macOS 的包里, 一个库的几个版本名
  * (`libmpv.so.2.6.0`、`libmpv.so.2`、`libmpv.so`, 或 `libmpv.2.dylib`、`libmpv.dylib`) 是各自独立的拷贝, 不是符号链接.
  * 系统加载器把每份拷贝当成不同的库映射一次, macOS 上还会把同一个库里的 Objective-C 和 Swift 类定义两次.
- * 所以每个库只加载依赖它的库实际引用的那个文件: Linux 的 SONAME、macOS 的 install name, 都是只带主版本号的名字
- * (`libmpv.so.2`、`libmpv.2.dylib`). 这个名字缺失时退而加载同一个库的其他版本名. 指向同一个文件的名字也只加载一次.
+ * 所以每个库只加载依赖它的库实际引用的那个文件: Linux 的 SONAME、macOS 上其他库的 `LC_LOAD_DYLIB` 引用的名字,
+ * 都是只带主版本号的名字 (`libmpv.so.2`、`libmpv.2.dylib`). macOS 包里每份拷贝的 install name 都是它自己的文件名, 不能用来区分. 这个名字缺失时退而加载同一个库的其他版本名. 指向同一个文件的名字也只加载一次.
  *
  * 按清单顺序加载. Windows 的清单按 DLL 的依赖关系排序 (`libharfbuzz-0.dll` 和 `libfreetype-6.dll` 互相依赖, 前者在前),
  * JNI 入口 (`mediampv`) 排在最后. Linux 和 macOS 的清单不按依赖关系排序, 但打包的库从自己所在的目录解析打包的依赖
