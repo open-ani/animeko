@@ -833,6 +833,13 @@ fun getVerifyJobBody(
             name = "mediamp-mpv-load-test",
             step = "Check that MediaMP mpv can be loaded",
         ),
+        // The episode page diagnoses a failed mpv load by loading each packaged library on its own. This
+        // runs that diagnosis in a fresh process, where nothing has loaded mpv yet, so it fails if the
+        // diagnosis would blame a library that loads fine (mediamp-mpv-load-test has loaded them all).
+        VerifyTask(
+            name = "mediamp-mpv-diagnosis-test",
+            step = "Check that the MediaMP mpv diagnosis passes on the package",
+        ),
         VerifyTask(
             name = "dandanplay-app-id",
             step = "Check that Dandanplay APP ID is valid",

@@ -65,6 +65,11 @@ object TestTasks {
                 exitProcess(0)
             }
 
+            "mediamp-mpv-diagnosis-test" -> {
+                checkMediampMpvDiagnosis()
+                exitProcess(0)
+            }
+
             "sqlite-bundled-load-test" -> {
                 checkBundledSqlite()
                 exitProcess(0)
@@ -128,10 +133,6 @@ object TestTasks {
      * Loads libmpv and the FFmpeg libraries it links from the packaged runtime and creates a player,
      * as playback does. The app only logs a native load failure at startup, so a library the running
      * OS cannot load, for example one that links a system library newer than this macOS, is caught here.
-     *
-     * Then it runs the diagnosis the episode page shows after a failed load, against the intact package:
-     * it must find every file of the manifest and load each of them with the OS loader. It runs after the
-     * real load, so the libraries it loads do not hide a problem in the way mediamp loads them.
      */
     private fun checkMediampMpv() {
         val runtimeDirectory = File(System.getProperty("compose.application.resources.dir"))
@@ -140,12 +141,24 @@ object TestTasks {
         val dispatcher = Dispatchers.Default.limitedParallelism(1)
         MpvMediampPlayer(Any(), dispatcher, mainDispatcher = dispatcher).close()
         logger.info { "mpv load check succeeded." }
+    }
 
-        val diagnosis = MpvRuntimeDiagnostics.diagnose(File(runtimeDirectory))
+    /**
+     * Runs the diagnosis that the episode page shows after mpv fails to load, against the intact package.
+     * Test tasks run before the app starts loading native libraries, so, as after a failed load, the
+     * diagnosis loads each packaged library on its own, in manifest order, with the OS loader. It must
+     * find every file of the manifest and load each library, or the page would blame a file that is fine.
+     *
+     * This is a task of its own because after [checkMediampMpv] has created a player, every library of the
+     * manifest is already in the process and the OS loader only hands back the loaded copy.
+     */
+    private fun checkMediampMpvDiagnosis() {
+        val runtimeDirectory = File(System.getProperty("compose.application.resources.dir")).parentFile
+        val diagnosis = MpvRuntimeDiagnostics.diagnose(runtimeDirectory)
         check(diagnosis.isHealthy) {
             val failure = diagnosis.loadFailure
             "mpv runtime diagnosis reports a problem in an intact package: missing=${diagnosis.missingFiles}, " +
-                    "firstLoadFailure=${failure?.fileName}, code=${failure?.error?.code}, message=${failure?.error?.message}"
+                    "firstLoadFailure=${failure?.fileName}, code=${failure?.error?.code}, message=${failure?.describeError()}"
         }
         logger.info { "mpv runtime diagnosis found no problem." }
     }
