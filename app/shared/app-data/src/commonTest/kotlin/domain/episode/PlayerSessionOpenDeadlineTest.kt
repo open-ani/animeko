@@ -9,6 +9,7 @@
 
 package me.him188.ani.app.domain.episode
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -71,8 +72,8 @@ import kotlin.time.Duration.Companion.seconds
  */
 class PlayerSessionOpenDeadlineTest {
     private val timeout = 30.seconds
-    private val giveUp = PlayerOpenDeadline(timeout, failOnTimeout = true)
-    private val keepWaiting = PlayerOpenDeadline(timeout, failOnTimeout = false)
+    private val giveUp = PlayerOpenDeadline(timeout) { true }
+    private val keepWaiting = PlayerOpenDeadline(timeout) { false }
 
     @Test
     fun `network media not opened within the deadline fails with OpenTimedOut and stops the player`() = runTest {
@@ -167,6 +168,75 @@ class PlayerSessionOpenDeadlineTest {
         assertIs<VideoLoadingState.Succeed>(case.loadingState)
         assertEquals(MediaStatus.Ready, case.player.state.value.mediaStatus)
         assertEquals(listOf("ready"), case.listener.events)
+    }
+
+    @Test
+    fun `whether to give up is asked once when the deadline expires`() = runTest {
+        val case = createCase(UriMediaData("https://example.com/v.mp4"))
+        case.holdOpen()
+        val askedAt = mutableListOf<Long>()
+        var giveUpNow = false
+        val start = testScheduler.currentTime
+
+        case.load(
+            PlayerOpenDeadline(timeout) {
+                askedAt += testScheduler.currentTime - start
+                giveUpNow
+            },
+        )
+        advanceTimeBy(timeout - 1.milliseconds)
+        runCurrent()
+        assertEquals(emptyList<Long>(), askedAt)
+
+        // 开始加载时还不能放弃, 到期时可以了: 按到期时的回答
+        giveUpNow = true
+        advanceTimeBy(2.milliseconds)
+        runCurrent()
+        assertEquals(listOf(timeout.inWholeMilliseconds), askedAt)
+        assertIs<VideoLoadingState.OpenTimedOut>(case.loadingState)
+        assertEquals(MediaStatus.Idle, case.player.state.value.mediaStatus)
+    }
+
+    @Test
+    fun `an open that completes while the decision is pending plays`() = runTest {
+        val case = createCase(UriMediaData("https://example.com/v.mp4"))
+        val hold = case.holdOpen()
+        val decision = CompletableDeferred<Boolean>()
+
+        val load = case.load(PlayerOpenDeadline(timeout) { decision.await() })
+        advanceTimeBy(timeout + 1.milliseconds)
+        runCurrent()
+        assertEquals(VideoLoadingState.DecodingData(engineKey = null, slowOpen = true), case.loadingState)
+
+        hold.release()
+        runCurrent()
+        assertTrue(load.isCompleted)
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+        assertEquals(MediaStatus.Ready, case.player.state.value.mediaStatus)
+        assertEquals(listOf("ready"), case.listener.events)
+
+        // 回答来得太晚, 不再有影响
+        decision.complete(true)
+        runCurrent()
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+        assertEquals(MediaStatus.Ready, case.player.state.value.mediaStatus)
+    }
+
+    @Test
+    fun `a decision that fails keeps waiting`() = runTest {
+        val case = createCase(UriMediaData("https://example.com/v.mp4"))
+        val hold = case.holdOpen()
+
+        val load = case.load(PlayerOpenDeadline(timeout) { throw IllegalStateException("no answer") })
+        advanceTimeBy(timeout + 1.milliseconds)
+        runCurrent()
+        assertFalse(load.isCompleted)
+        assertEquals(VideoLoadingState.DecodingData(engineKey = null, slowOpen = true), case.loadingState)
+        assertEquals(MediaStatus.Opening, case.player.state.value.mediaStatus)
+
+        hold.release()
+        runCurrent()
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
     }
 
     @Test

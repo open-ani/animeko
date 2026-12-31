@@ -117,10 +117,11 @@
 9. `PlayerSession.loadMedia(...)` 通过 `MediaResolver.resolve(...)` 解析，打开得到的
    `MediaDataProvider`，然后调用 `player.setMediaData(...)`，播放器直接在起播位置打开；各阶段与结果通过 `MediaLoadListener` 回调。
    投屏时 `player` 的命令落在电视上，播放路由变化也会触发第 8 步重新加载当前资源，见 [投屏](../cast.md)。
-   桌面端 (mpv) 打开网络资源有期限 `PlayerOpenDeadline` (功能开关 `player_open_timeout`)：自动选中的资源在期限内没有打开时，
-   加载以 `VideoLoadingState.OpenTimedOut` 失败，由 `SwitchMediaOnPlayerErrorExtension` 换源；不会自动换源的加载
-   (手动选择、偏好类型不是在线、关闭了自动切换) 只把 `DecodingData.slowOpen` 置为 `true`，界面提示连接较慢，继续等待。
-   期限由 `EpisodeFetchSelectPlayState.openDeadlineFor` 按 `MediaSelector.selectedOriginOf` 决定，不用于投屏、BT 与本地文件。
+   桌面端 (mpv) 打开网络资源有期限 `PlayerOpenDeadline` (功能开关 `player_open_timeout`，默认 60 秒)。到期时先把
+   `DecodingData.slowOpen` 置为 `true` (界面提示连接较慢)，再由 `EpisodeFetchSelectPlayState.shouldGiveUpOpening` 判断是否放弃：
+   资源是自动选中的 (`MediaSelector.selectedOriginOf`)、本集上一次加载不是打开超时、`SwitchMediaOnPlayerErrorExtension.replacementFor`
+   能找到替代 (与换源用同样的黑名单和 `MediaAutoSelector` 配置，见 `MediaAutoSelector.peek`) 时，加载以
+   `VideoLoadingState.OpenTimedOut` 失败并由它换源；否则继续等待。不用于投屏、BT 与本地文件。
 
 每次选择都带 `SelectTrigger`（`SelectEvent.trigger`），区分自动匹配页、BT 页、手动查找、拖入文件、TV 与启动时 / 失败换源的自动选择。
 整个流程的埋点见 [播放加载流程埋点](../analytics-play-flow.md)。

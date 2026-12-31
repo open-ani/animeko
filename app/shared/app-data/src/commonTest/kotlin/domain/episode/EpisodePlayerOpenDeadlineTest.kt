@@ -11,11 +11,14 @@
 
 package me.him188.ani.app.domain.episode
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -40,6 +43,8 @@ import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.utils.coroutines.childScope
 import org.openani.mediamp.MediaStatus
+import org.openani.mediamp.PlaybackErrorCode
+import org.openani.mediamp.PlaybackException
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.UriMediaData
 import org.openani.mediamp.test.TestMediampPlayer
@@ -47,6 +52,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -66,9 +72,17 @@ class EpisodePlayerOpenDeadlineTest : AbstractPlayerExtensionTest() {
         val suite: EpisodePlayerTestSuite,
         val state: EpisodeFetchSelectPlayState,
         val selector: MediaSelector,
-        val first: Media,
-        val second: Media,
+        /** 每个在线源一个资源, 按 [createCase] 的 `sources` 顺序. */
+        val media: List<Media>,
+        private val pendingResults: Map<String, CompletableDeferred<List<Media>>>,
     ) {
+        /** 还在查询的源 [mediaSourceId] 返回它的资源. */
+        fun completeSource(mediaSourceId: String) {
+            pendingResults.getValue(mediaSourceId).complete(media.filter { it.mediaSourceId == mediaSourceId })
+        }
+
+        val first: Media get() = media[0]
+        val second: Media get() = media[1]
         val player: TestMediampPlayer get() = suite.player
         val loadingState: VideoLoadingState get() = state.playerSession.videoLoadingState.value
 
@@ -77,20 +91,25 @@ class EpisodePlayerOpenDeadlineTest : AbstractPlayerExtensionTest() {
     }
 
     /**
-     * 两个在线源各有一个资源, 解析出 https 地址. 页面装有 [SwitchMediaOnPlayerErrorExtension].
+     * 每个在线源 ([sources]) 各有一个资源, 解析出 https 地址. 页面装有 [SwitchMediaOnPlayerErrorExtension].
+     * [pendingSources] 是还在查询的源, 由用例调用 [Case.completeSource] 返回结果.
      */
     private suspend fun TestScope.createCase(
         preferKind: MediaSourceKind? = MediaSourceKind.WEB,
         autoSwitch: Boolean = true,
         playerOpenTimeout: () -> Duration? = { timeout },
+        sources: List<String> = listOf("a", "b"),
+        pendingSources: Set<String> = emptySet(),
     ): Case {
         val scope = childScope()
         val suite = EpisodePlayerTestSuite(this, scope)
         val builder = suite.mediaSelectorTestBuilder
-        val first = builder.createMedia("a")
-        val second = builder.createMedia("b")
-        builder.delayedMediaSource("a").complete(listOf(first))
-        builder.delayedMediaSource("b").complete(listOf(second))
+        val media = sources.map { builder.createMedia(it) }
+        val pendingResults = media.associate { m ->
+            val result = builder.delayedMediaSource(m.mediaSourceId)
+            if (m.mediaSourceId !in pendingSources) result.complete(listOf(m))
+            m.mediaSourceId to result
+        }.filterKeys { it in pendingSources }
         suite.registerComponent<MediaResolver> { HttpsMediaResolver }
         suite.registerComponent<GetVideoScaffoldConfigUseCase> {
             GetVideoScaffoldConfigUseCase {
@@ -118,8 +137,12 @@ class EpisodePlayerOpenDeadlineTest : AbstractPlayerExtensionTest() {
         state.onUIReady()
         advanceUntilIdle()
         val selector = state.mediaSelectorFlow.filterNotNull().first()
-        selector.filteredCandidatesMedia.first { it.size == 2 }
-        return Case(scope, suite, state, selector, first, second)
+        selector.filteredCandidatesMedia.first { it.size == sources.size - pendingSources.size }
+        if (pendingSources.isNotEmpty()) {
+            // 像界面一样一直观察候选: 查询要有观察者才会进行, 没有观察者时会被中止
+            scope.launch { selector.filteredCandidatesMedia.collect {} }
+        }
+        return Case(scope, suite, state, selector, media, pendingResults)
     }
 
     @Test
@@ -149,8 +172,110 @@ class EpisodePlayerOpenDeadlineTest : AbstractPlayerExtensionTest() {
     }
 
     @Test
-    fun `a replacement that does not open in time is replaced again`() = runTest {
+    fun `the only automatically selected media keeps waiting and plays once it opens`() = runTest {
+        // 没有可换的资源: 放弃只会让一个再等等就能播放的资源变成报错
+        val case = createCase(sources = listOf("a"))
+        val hold = case.holdOpen()
+
+        case.selector.selectAutomatically(case.first, expectedSelection = null, SelectTrigger.AUTO_STARTUP)
+        advanceTimeBy(timeout + 1.milliseconds)
+        runCurrent()
+        assertEquals(VideoLoadingState.DecodingData(engineKey = null, slowOpen = true), case.loadingState)
+        assertEquals(MediaStatus.Opening, case.player.state.value.mediaStatus)
+
+        // 服务器在期限过后 20 秒才回应
+        advanceTimeBy(20.seconds)
+        hold.release()
+        runCurrent()
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+        assertEquals(MediaStatus.Ready, case.player.state.value.mediaStatus)
+        assertEquals(case.first, case.selector.selected.value)
+        assertEquals(1, case.player.openCallCount)
+
+        case.scope.cancel()
+    }
+
+    @Test
+    fun `media already tried in this episode do not count as a switch target`() = runTest {
         val case = createCase()
+        case.holdOpen()
+
+        // 先选了 b, 再换到 a (b 进入换源的黑名单). a 打不开时没有没试过的资源了
+        case.selector.selectAutomatically(case.second, expectedSelection = null, SelectTrigger.AUTO_STARTUP)
+        runCurrent()
+        case.holdOpen()
+        case.selector.selectAutomatically(case.first, expectedSelection = case.second, SelectTrigger.AUTO_ERROR_SWITCH)
+        advanceTimeBy(timeout + 1.milliseconds)
+        runCurrent()
+
+        assertEquals(VideoLoadingState.DecodingData(engineKey = null, slowOpen = true), case.loadingState)
+        advanceTimeBy(10.minutes)
+        runCurrent()
+        assertEquals(case.first, case.selector.selected.value)
+        assertEquals(MediaStatus.Opening, case.player.state.value.mediaStatus)
+
+        case.scope.cancel()
+    }
+
+    @Test
+    fun `whether to give up is decided when the deadline expires`() = runTest {
+        // 开始加载时 b 还在查询, 没有可换的资源; 到期前 b 返回了结果, 到期时就放弃 a 换到 b
+        val case = createCase(pendingSources = setOf("b"))
+        case.holdOpen()
+
+        case.selector.selectAutomatically(case.first, expectedSelection = null, SelectTrigger.AUTO_STARTUP)
+        advanceTimeBy(timeout / 2)
+        runCurrent()
+        case.completeSource("b")
+        advanceTimeBy(timeout / 2 + 1.milliseconds)
+        runCurrent()
+        assertIs<VideoLoadingState.OpenTimedOut>(case.loadingState)
+
+        case.player.openBehavior = TestMediampPlayer.OpenBehavior.Immediate
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertEquals(case.second, case.selector.selected.value)
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+
+        case.scope.cancel()
+    }
+
+    @Test
+    fun `on a uniformly slow network the media after a timeout is kept and plays`() = runTest {
+        // 每个资源都要 40 秒才打开, 期限 30 秒. 第一个在期限时被放弃, 换上的第二个不再放弃
+        val case = createCase()
+        val opens = openEverythingAfter(case, 40.seconds)
+
+        case.selector.selectAutomatically(case.first, expectedSelection = null, SelectTrigger.AUTO_STARTUP)
+        advanceTimeBy(timeout + 1.milliseconds)
+        runCurrent()
+        assertIs<VideoLoadingState.OpenTimedOut>(case.loadingState)
+
+        advanceTimeBy(5.seconds)
+        runCurrent()
+        assertEquals(case.second, case.selector.selected.value)
+        assertEquals(VideoLoadingState.DecodingData(engineKey = null, slowOpen = false), case.loadingState)
+
+        // b 的期限过了: 只提示, 不放弃
+        advanceTimeBy(timeout)
+        runCurrent()
+        assertEquals(case.second, case.selector.selected.value)
+        assertEquals(VideoLoadingState.DecodingData(engineKey = null, slowOpen = true), case.loadingState)
+
+        // b 开始打开 40 秒后打开了
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+        assertEquals(MediaStatus.Ready, case.player.state.value.mediaStatus)
+        assertEquals(case.second, case.selector.selected.value)
+        assertEquals(2, opens.size)
+
+        case.scope.cancel()
+    }
+
+    @Test
+    fun `consecutive timeouts in an episode give up only once even when more media are left`() = runTest {
+        val case = createCase(sources = listOf("a", "b", "c"))
         case.holdOpen()
 
         case.selector.selectAutomatically(case.first, expectedSelection = null, SelectTrigger.AUTO_STARTUP)
@@ -158,17 +283,49 @@ class EpisodePlayerOpenDeadlineTest : AbstractPlayerExtensionTest() {
         runCurrent()
         assertIs<VideoLoadingState.OpenTimedOut>(case.loadingState)
 
-        // 换上的资源同样打不开: 再次超时, 再次换源. 两个资源都试过后没有可换的了, 停在第二次超时
+        // 换上的 b 也打不开. 还有 c 可换, 但连续两个资源都打不开更可能是网络慢, 不再放弃
         case.holdOpen()
         advanceTimeBy(5.seconds)
         runCurrent()
         assertEquals(case.second, case.selector.selected.value)
-        assertIs<VideoLoadingState.DecodingData>(case.loadingState)
-
         advanceTimeBy(timeout)
         runCurrent()
-        assertIs<VideoLoadingState.OpenTimedOut>(case.loadingState)
-        assertEquals(MediaStatus.Idle, case.player.state.value.mediaStatus)
+        assertEquals(VideoLoadingState.DecodingData(engineKey = null, slowOpen = true), case.loadingState)
+
+        advanceTimeBy(10.minutes)
+        runCurrent()
+        assertEquals(case.second, case.selector.selected.value)
+        assertEquals(MediaStatus.Opening, case.player.state.value.mediaStatus)
+        assertEquals(2, case.player.openCallCount)
+
+        case.scope.cancel()
+    }
+
+    @Test
+    fun `a timeout after media that opened can switch again`() = runTest {
+        val case = createCase(sources = listOf("a", "b", "c"))
+
+        // a 正常打开, 播放中出错, 自动换到 b
+        case.selector.selectAutomatically(case.first, expectedSelection = null, SelectTrigger.AUTO_STARTUP)
+        runCurrent()
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+        case.holdOpen()
+        case.player.injectError(PlaybackException(PlaybackErrorCode.IO, "connection reset"))
+        advanceTimeBy(5.seconds)
+        runCurrent()
+        assertEquals(case.second, case.selector.selected.value)
+        assertIs<VideoLoadingState.DecodingData>(case.loadingState)
+        val states = mutableListOf<VideoLoadingState>()
+        case.scope.launch { case.state.playerSession.videoLoadingState.collect { states += it } }
+        case.player.openBehavior = TestMediampPlayer.OpenBehavior.Immediate // 之后的 c 能打开
+
+        // b 打不开. 上一个资源不是打开超时, 并且还有 c, 所以放弃 b
+        advanceTimeBy(timeout)
+        runCurrent()
+        assertEquals(case.media[2], case.selector.selected.value)
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+        assertTrue(states.any { it is VideoLoadingState.OpenTimedOut }, states.toString())
+        assertEquals(3, case.player.openCallCount)
 
         case.scope.cancel()
     }
@@ -260,6 +417,31 @@ class EpisodePlayerOpenDeadlineTest : AbstractPlayerExtensionTest() {
         assertIs<VideoLoadingState.OpenTimedOut>(case.loadingState)
 
         case.scope.cancel()
+    }
+
+    /**
+     * 让之后每次打开都在开始 [duration] 后才完成, 返回每次打开开始的时刻.
+     */
+    private fun TestScope.openEverythingAfter(case: Case, duration: Duration): List<Long> {
+        val opens = mutableListOf<Long>()
+        var current = case.holdOpen()
+        var seen = case.player.openCallCount
+        case.scope.launch {
+            while (true) {
+                delay(10.milliseconds)
+                if (case.player.openCallCount == seen) continue
+                seen = case.player.openCallCount
+                // 打开时读取了 openBehavior, 这次打开用的是 current. 换一个新的给下一次打开
+                val started = current
+                current = case.holdOpen()
+                opens += testScheduler.currentTime
+                case.scope.launch {
+                    delay(duration)
+                    started.release()
+                }
+            }
+        }
+        return opens
     }
 
     private fun TestScope.assertWaitsWithSlowHint(case: Case) {

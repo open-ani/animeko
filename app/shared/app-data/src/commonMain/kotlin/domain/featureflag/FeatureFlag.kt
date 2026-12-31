@@ -45,9 +45,9 @@ enum class FeatureFlag(val key: String) {
     /**
      * 桌面端 (mpv) 打开网络资源的期限 (见 `PlayerOpenDeadline`).
      *
-     * 读 `seconds: Long`, 默认 `PlayerOpenDeadline.DefaultTimeout`: 自动选中的网络资源交给播放器后这么多秒还没打开,
-     * 就放弃它并自动换源; 不会自动换源的加载 (手动选择的资源, 偏好类型不是在线, 关闭了自动切换) 只提示连接较慢, 继续等待.
-     * 不是正数时不设期限. 每次加载资源时读取当前配置.
+     * 读 `seconds: Long`, 默认 `PlayerOpenDeadline.DefaultTimeout` (60 秒): 自动选中的网络资源交给播放器后这么多秒还没打开,
+     * 并且自动换源能换到另一个没试过的在线资源时, 就放弃它并换源. 其他情况 (手动选择的资源, 偏好类型不是在线, 关闭了自动切换,
+     * 没有可换的资源, 本集上一个资源也是打开超时) 到期只提示连接较慢, 继续等待. 不是正数时不设期限. 每次加载资源时读取当前配置.
      */
     PLAYER_OPEN_TIMEOUT("player_open_timeout"),
 }

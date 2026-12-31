@@ -10,10 +10,11 @@
 package me.him188.ani.app.domain.episode
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.him188.ani.app.data.models.preference.HlsAdFilteringMode
@@ -285,37 +287,55 @@ class PlayerSession(
     /**
      * 让播放器打开 [data]. [setMediaData][MediampPlayer.setMediaData] 挂起直到媒体真正打开, 播放意图和起播位置随打开一并生效.
      *
-     * 有 [deadline] 时, 到期仍未打开: [PlayerOpenDeadline.failOnTimeout] 为 `true` 则取消这次打开并返回 `false`
-     * (取消 [setMediaData][MediampPlayer.setMediaData] 会中止播放器里进行中的打开); 否则把 [VideoLoadingState.DecodingData.slowOpen]
-     * 置为 `true` 并继续等待.
+     * 有 [deadline] 时, 到期仍未打开: 把 [VideoLoadingState.DecodingData.slowOpen] 置为 `true`, 再问
+     * [PlayerOpenDeadline.giveUpOnTimeout] 要不要放弃. 放弃则取消这次打开并返回 `false` (取消 [setMediaData][MediampPlayer.setMediaData]
+     * 会中止播放器里进行中的打开); 不放弃就继续等待. 回答之前播放器打开了, 就当作已经打开. 判断出错时不放弃.
      *
-     * 用 [withTimeoutOrNull] 而不是 `withTimeout`: 后者抛出的 [CancellationException] 会被 [loadMedia] 当作被调用方取消.
+     * 到期用 [withTimeoutOrNull] 而不是 `withTimeout`: 后者抛出的 [CancellationException] 会被 [loadMedia] 当作被调用方取消.
      *
      * @return 是否已经打开.
      */
     private suspend fun openMedia(data: MediaData, startPositionMillis: Long, deadline: PlayerOpenDeadline?): Boolean {
         suspend fun open() = player.setMediaData(data, playWhenReady = true, startPositionMillis = startPositionMillis)
-        when {
-            deadline == null -> open()
+        if (deadline == null) {
+            open()
+            return true
+        }
+        return coroutineScope {
+            val opening = async(start = CoroutineStart.UNDISPATCHED) { open() }
+            if (withTimeoutOrNull(deadline.timeout) { opening.await() } != null) return@coroutineScope true
 
-            deadline.failOnTimeout -> return withTimeoutOrNull(deadline.timeout) { open(); true } ?: false
-
-            else -> coroutineScope {
-                val slowHint = launch {
-                    delay(deadline.timeout)
-                    logger.info { "Player has not opened the media within ${deadline.timeout}, still waiting: $data" }
-                    _videoLoadingStateFlow.update { state ->
-                        if (state is VideoLoadingState.DecodingData) state.copy(slowOpen = true) else state
-                    }
-                }
+            logger.info { "Player has not opened the media within ${deadline.timeout}: $data" }
+            _videoLoadingStateFlow.update { state ->
+                if (state is VideoLoadingState.DecodingData) state.copy(slowOpen = true) else state
+            }
+            val giveUp = async {
                 try {
-                    open()
-                } finally {
-                    slowHint.cancel()
+                    deadline.giveUpOnTimeout()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.error(e) { "Failed to decide whether to give up opening the media, keep waiting" }
+                    false
+                }
+            }
+            select {
+                opening.onAwait {
+                    giveUp.cancel()
+                    true
+                }
+                giveUp.onAwait { shouldGiveUp ->
+                    if (shouldGiveUp) {
+                        opening.cancel()
+                        false
+                    } else {
+                        logger.info { "Still waiting for the player to open the media: $data" }
+                        opening.await()
+                        true
+                    }
                 }
             }
         }
-        return true
     }
 
     suspend fun stopPlayback() {

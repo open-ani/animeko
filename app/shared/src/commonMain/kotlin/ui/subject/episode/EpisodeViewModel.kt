@@ -98,7 +98,6 @@ import me.him188.ani.app.domain.episode.EpisodeDanmakuLoader
 import me.him188.ani.app.domain.episode.EpisodeFetchSelectPlayState
 import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.GetSubjectRecommendationUseCase
-import me.him188.ani.app.domain.episode.PlayerOpenDeadline
 import me.him188.ani.app.domain.episode.SetEpisodeCollectionTypeUseCase
 import me.him188.ani.app.domain.episode.SubjectEpisodeInfoBundle
 import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
@@ -468,12 +467,7 @@ open class EpisodeViewModel(
             }
         },
         playFlow = playFlow,
-        // mpv 打开网络资源可能永远不结束; 其他后端有自己的连接和读取超时
-        playerOpenTimeout = if (localPlayer.isMpv()) {
-            { PlayerOpenDeadline.timeoutFrom(featureFlagManager.config(FeatureFlag.PLAYER_OPEN_TIMEOUT)) }
-        } else {
-            { null }
-        },
+        playerOpenTimeout = playerOpenTimeoutFor(localPlayer) { featureFlagManager.config(FeatureFlag.PLAYER_OPEN_TIMEOUT) },
     )
 
     /**

@@ -63,7 +63,8 @@ sealed interface VideoLoadingState {
     /**
      * 播放器在期限内没有打开网络资源, 这次打开已被放弃 (见 [PlayerOpenDeadline]). 换一个资源可能就能播放, 自动换源对它有效.
      *
-     * 每次超时都是新的实例: 换源后新的资源也超时, 是两次不同的失败, [StateFlow] 不会把它们当作同一个值合并掉.
+     * 每次超时都是新的实例, 两次超时互不相等, [StateFlow] 不会把它们当作同一个值合并掉. 自动换源并不依赖这一点:
+     * 两次超时之间, 加载状态会先回到 [Initial] 等状态.
      */
     class OpenTimedOut : Failed() {
         override fun toString(): String = "OpenTimedOut"

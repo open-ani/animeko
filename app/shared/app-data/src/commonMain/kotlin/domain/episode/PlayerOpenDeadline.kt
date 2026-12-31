@@ -23,24 +23,38 @@ import kotlin.time.Duration.Companion.seconds
  * mpv 打开网络资源没有总的期限: 一次读取卡住要 60 秒才失败, 而服务器涓流发送, 或者 moov 在文件尾而尾部的 Range 请求卡住时,
  * 打开永远不会结束, 界面一直停在 "正在准备视频". 期限从交给播放器时算起, 不含解析阶段 (解析有自己的期限).
  *
+ * 期限按总的打开时间算, 不看打开期间有没有收到数据: mpv 在打开完成 (`FILE_LOADED`) 之前不报告下载速度
+ * (`cache-speed`、`demuxer-cache-state` 都不可用, mediamp 的 `NetworkStats` 一直是未知), 分不出 "慢但在下载" 和 "卡住了".
+ *
  * 只用于网络资源 ([isNetworkMediaData]); BT、云盘和本地文件的打开由各自的引擎负责.
  *
  * @property timeout 从交给播放器时算起的期限.
- * @property failOnTimeout 到期时是否放弃这次打开. 为 `true` 时加载以 [VideoLoadingState.OpenTimedOut] 失败,
- * 由自动换源换到下一个资源; 为 `false` 时继续等待, 只把 [VideoLoadingState.DecodingData.slowOpen] 置为 `true` 提示连接较慢.
+ * @property giveUpOnTimeout 到期仍未打开时调用一次, 决定是否放弃这次打开. 返回 `true` 时加载以 [VideoLoadingState.OpenTimedOut] 失败,
+ * 由自动换源换到下一个资源; 返回 `false` 时继续等待. 无论哪种, 到期时都会把 [VideoLoadingState.DecodingData.slowOpen] 置为 `true`.
+ * 在到期时而不是开始加载时判断, 是因为能不能换源要看那时的候选. 判断期间播放器打开了, 就照常播放.
  */
-data class PlayerOpenDeadline(
+class PlayerOpenDeadline(
     val timeout: Duration,
-    val failOnTimeout: Boolean,
+    val giveUpOnTimeout: suspend () -> Boolean,
 ) {
+    override fun toString(): String = "PlayerOpenDeadline(timeout=$timeout)"
+
     companion object {
         /**
          * 功能开关 [FeatureFlag.PLAYER_OPEN_TIMEOUT] 没有配置时的期限.
          *
-         * mpv 打开 MP4 要先读完 moov, 一集 24 分钟的视频的 moov 约 1 到 3 MB. 在 100 KB/s 的连接上, moov 为 0.9 MB 和 2.1 MB 的文件
-         * 分别要 9 秒和 21 秒才打开, 10 秒一段的 HLS 要 11 秒; 3 MB 的 moov 约 30 秒. 期限留出余量, 不把这些能播放的资源判为失败.
+         * mpv 打开 MP4 要先读完 moov, 一集 24 分钟的视频的 moov 约 1 到 3 MB. 在沙箱里用 Ani 的 libmpv 和限速服务器实测,
+         * 100 KB/s 下:
+         * - moov 在文件尾, 0.9 MB: 9.0 秒; 2.1 MB: 20.7 秒. 10 秒一段的 HLS: 11.0 秒.
+         * - 打开前 mpv 要发两个请求 (文件头, 再到文件尾读 moov), 所以服务器每个请求的首字节延迟算两次:
+         *   每秒延迟让打开多约 2 秒. 0.9 MB 的 moov 在 5 秒和 10 秒延迟下是 19.0 和 29.0 秒, 2.1 MB 是 30.7 和 40.7 秒.
+         *
+         * 按此推算, 60 秒能等到首字节延迟约 25 秒的 0.9 MB moov、约 19.5 秒的 2.1 MB moov、约 15 秒的 3 MB moov
+         * (#3692 的日志里, 同一网络下很多请求要 11 到 25 秒). 45 秒在 2.1 MB moov 上只能等到约 12 秒的延迟.
+         * 一个卡死的资源要等满期限才换源; 60 秒与 mpv 自己的读取超时 (`network-timeout`, 连上后服务器不回应时约 60 秒失败) 一样长.
+         * 误判的代价有上限: 没有可换的资源, 或本集上一个资源也是打开超时时, 到期只提示, 不放弃 (见 [EpisodeFetchSelectPlayState]).
          */
-        val DefaultTimeout: Duration = 45.seconds
+        val DefaultTimeout: Duration = 60.seconds
 
         /**
          * 功能开关 [FeatureFlag.PLAYER_OPEN_TIMEOUT] 配置的期限. `seconds` 不是正数时返回 `null`, 即不设期限.
