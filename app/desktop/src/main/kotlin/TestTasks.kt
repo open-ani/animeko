@@ -26,6 +26,7 @@ import me.him188.ani.app.tools.update.DefaultFileDownloader
 import me.him188.ani.app.tools.update.InstallationResult
 import me.him188.ani.app.tools.update.UpdateInstaller
 import me.him188.ani.app.torrent.anitorrent.AnitorrentLibraryLoader
+import me.him188.ani.app.videoplayer.player.MpvRuntimeDiagnostics
 import me.him188.ani.utils.io.inSystem
 import me.him188.ani.utils.io.toKtPath
 import me.him188.ani.utils.logging.error
@@ -61,6 +62,11 @@ object TestTasks {
 
             "mediamp-mpv-load-test" -> {
                 checkMediampMpv()
+                exitProcess(0)
+            }
+
+            "mediamp-mpv-diagnosis-test" -> {
+                checkMediampMpvDiagnosis()
                 exitProcess(0)
             }
 
@@ -125,8 +131,9 @@ object TestTasks {
 
     /**
      * Loads libmpv and the FFmpeg libraries it links from the packaged runtime and creates a player,
-     * as playback does. The app only logs a native load failure at startup, so a library the running
-     * OS cannot load, for example one that links a system library newer than this macOS, is caught here.
+     * as playback does. At startup the app records a failed load and the episode page shows an error page,
+     * so a library the running OS cannot load, for example one that links a system library newer than this
+     * macOS, would reach users. CI catches it here.
      */
     private fun checkMediampMpv() {
         val runtimeDirectory = File(System.getProperty("compose.application.resources.dir"))
@@ -135,6 +142,27 @@ object TestTasks {
         val dispatcher = Dispatchers.Default.limitedParallelism(1)
         MpvMediampPlayer(Any(), dispatcher, mainDispatcher = dispatcher).close()
         logger.info { "mpv load check succeeded." }
+    }
+
+    /**
+     * Runs the diagnosis that the episode page shows after mpv fails to load, against the intact package.
+     * Test tasks run before the app loads mpv and the FFmpeg libraries it links (only the bundled SQLite
+     * driver is preloaded by then), so, as after a failed load, the diagnosis loads each packaged library
+     * on its own, in manifest order, with the OS loader. It must find every file of the manifest and load
+     * each library, or the page would blame a file that is fine.
+     *
+     * This is a task of its own because after [checkMediampMpv] has created a player, every library of the
+     * manifest is already in the process and the OS loader only hands back the loaded copy.
+     */
+    private fun checkMediampMpvDiagnosis() {
+        val runtimeDirectory = File(System.getProperty("compose.application.resources.dir")).parentFile
+        val diagnosis = MpvRuntimeDiagnostics.diagnose(runtimeDirectory)
+        check(diagnosis.isHealthy) {
+            val failure = diagnosis.loadFailure
+            "mpv runtime diagnosis reports a problem in an intact package: missing=${diagnosis.missingFiles}, " +
+                    "firstLoadFailure=${failure?.fileName}, code=${failure?.error?.code}, message=${failure?.describeError()}"
+        }
+        logger.info { "mpv runtime diagnosis found no problem." }
     }
 
     // Asserts that JCEF can reach the INITIALIZED state under the same X11-fallback path
