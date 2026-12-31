@@ -31,6 +31,7 @@ import me.him188.ani.app.domain.media.selector.filter.MediaSelectorFilterSortAlg
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.isLocalCache
 import me.him188.ani.datasources.api.source.MediaSourceKind
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -194,6 +195,11 @@ interface MediaSelector {
      * 条目信息等条件在选择之后才加载完时, 结果随之更新.
      */
     val selectedMaybeExcludedMedia: Flow<MaybeExcludedMedia?>
+
+    /**
+     * 当前选中的 [media] 是由谁选中的, 即选中它的那次选择的 [SelectEvent.origin]. [media] 不是当前的选择 ([selected]) 时返回 `null`.
+     */
+    fun selectedOriginOf(media: Media): SelectOrigin?
 
     /**
      * 用于监听 [select] 等事件
@@ -493,6 +499,19 @@ class DefaultMediaSelector(
 
     override val selected: MutableStateFlow<Media?> = MutableStateFlow(null)
 
+    /**
+     * 最近一次要改变 [selected] 的选择. 在 [selected] 更新之前写入, 所以读到 [selected] 的新值时, 这里已经是选中它的那次选择.
+     * 因为并发的选择而没有生效的自动选择也会写入, 所以 [selectedOriginOf] 还要核对 [selected].
+     */
+    @Volatile
+    private var lastSelection: SelectEvent? = null
+
+    override fun selectedOriginOf(media: Media): SelectOrigin? {
+        val selection = lastSelection ?: return null
+        if (selection.media != media || selected.value != media) return null
+        return selection.origin
+    }
+
     @OptIn(UnsafeOriginalMediaAccess::class)
     override val selectedMaybeExcludedMedia: Flow<MaybeExcludedMedia?> = combine(
         selected,
@@ -531,6 +550,7 @@ class DefaultMediaSelector(
         if (selected.value != expectedSelection || candidate == expectedSelection) return null
         val event = SelectEvent(candidate, subtitleLanguageId = null, previousMedia = expectedSelection, trigger = trigger)
         events.onBeforeSelect.emit(event)
+        lastSelection = event
         if (!selected.compareAndSet(expectedSelection, candidate)) return null
         events.onSelect.emit(event)
         return candidate
@@ -578,6 +598,7 @@ class DefaultMediaSelector(
         // 发出切换前事件
         events.onBeforeSelect.emit(event)
 
+        lastSelection = event
         selected.value = candidate // MSF, will not trigger new emit
 
         // 更新用户偏好

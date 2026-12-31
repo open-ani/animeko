@@ -41,6 +41,15 @@ enum class FeatureFlag(val key: String) {
 
     /** 读 enabled: Boolean, 默认 false. 启用时优先使用服务端过滤的弹弹play池, 不可用时直连. */
     DANMAKU_SERVER_POOL("danmaku_server_pool"),
+
+    /**
+     * 桌面端 (mpv) 打开网络资源的期限 (见 `PlayerOpenDeadline`).
+     *
+     * 读 `seconds: Long`, 默认 `PlayerOpenDeadline.DefaultTimeout`: 自动选中的网络资源交给播放器后这么多秒还没打开,
+     * 就放弃它并自动换源; 不会自动换源的加载 (手动选择的资源, 偏好类型不是在线, 关闭了自动切换) 只提示连接较慢, 继续等待.
+     * 不是正数时不设期限. 每次加载资源时读取当前配置.
+     */
+    PLAYER_OPEN_TIMEOUT("player_open_timeout"),
 }
 
 /**

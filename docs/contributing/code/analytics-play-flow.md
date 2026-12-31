@@ -86,7 +86,7 @@ GA4 一条事件最多 25 个属性, 其中包括 analytics 实现附加在每�
 
 | step | 时机 | 属性 |
 |---|---|---|
-| `video_load_done` | 选中的资源加载完毕: 可以播放, 失败, 或被打断 | `sel_no`; `outcome`: `ok` / `failed` / `cancelled`; `stage` (failed / cancelled): `resolve` / `open` / `player`; `reason` (failed): `no_playable_link` / `resolve_timeout` / `network` / `web_engine_unavailable` / `unsupported_media` / `player_io` / `player_decoding` / `player_unsupported_format` / 异常简名; `reason` (cancelled): `user_switched` / `episode_switched` / `left_page`; `source`; `kind`; `engine`: `web` / `local_bt` / `cloud_bt` / `direct` / `local_file` / `none` / `other`; `duration_ms` 自开始加载 |
+| `video_load_done` | 选中的资源加载完毕: 可以播放, 失败, 或被打断 | `sel_no`; `outcome`: `ok` / `failed` / `cancelled`; `stage` (failed / cancelled): `resolve` / `open` / `player`; `reason` (failed): `no_playable_link` / `resolve_timeout` / `open_timeout` (桌面端播放器在期限内没有打开网络资源, 见功能开关 `player_open_timeout`) / `network` / `web_engine_unavailable` / `unsupported_media` / `player_io` / `player_decoding` / `player_unsupported_format` / 异常简名; `reason` (cancelled): `user_switched` / `episode_switched` / `left_page`; `source`; `kind`; `engine`: `web` / `local_bt` / `cloud_bt` / `direct` / `local_file` / `none` / `other`; `duration_ms` 自开始加载 |
 | `auto_switch` | 加载或播放失败后系统自动换源的结果 | `sel_no` 失败的资源; `trigger`: `load_failed` / `player_error`; `outcome`: `switched` / `no_more_sources` / `skipped`; `reason` (skipped): `dropped_file` / `user_switched` / `prefer_bt` / `cancelled`; `source` 换到的资源; `count` 已排除的资源数 |
 | `playback_started` | 画面开始播放 (播放器报告播放中) | `sel_no`; `source`; `kind`; `is_first` 本次尝试首次; `duration_ms` 自选中; `since_enter_ms` 自 `enter` |
 | `play_error` | 已经在播放中出错 | `sel_no`; `reason`: `player_io` 等播放器错误码; `position_ms` |

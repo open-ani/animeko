@@ -13,13 +13,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.him188.ani.app.data.models.preference.HlsAdFilteringMode
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.domain.cast.CastMediaOptions
@@ -74,7 +77,7 @@ class MediaFetchSelectBundle(
  * PlayerSession 封装对 [MediampPlayer] 的控制. 主要是解析 Media 并播放: [loadMedia].
  *
  * [player] 是 [RoutedMediampPlayer] 并且正路由到投屏设备时, 媒体交给设备播放: 不经过只供本机访问的 HLS 代理,
- * 设备如何取得媒体由 [CastMediampPlayer] 决定.
+ * 设备如何取得媒体由 [CastMediampPlayer] 决定, 也不受打开期限 ([PlayerOpenDeadline]) 约束.
  */
 class PlayerSession(
     val player: MediampPlayer,
@@ -147,6 +150,8 @@ class PlayerSession(
      * 切换播放路由 (开始或结束投屏) 时使用: 网页资源的解析要重新加载页面, 耗时且可能失败, 而新路由要播放的就是同一个地址.
      * @param displayTitle 投屏时显示在设备上的标题.
      * @param castDanmaku 投屏时画进画面的弹幕, 见 [CastMediaOptions.danmaku].
+     * @param openDeadline 本机播放器打开网络资源的期限, `null` 表示不设期限. 投屏时, 以及资源不是网络资源
+     * ([PlayerOpenDeadline.isNetworkMediaData]) 时不使用.
      */
     suspend fun loadMedia(
         media: Media?,
@@ -156,6 +161,7 @@ class PlayerSession(
         reuseResolved: Boolean = false,
         displayTitle: String? = null,
         castDanmaku: Flow<CastDanmaku?>? = null,
+        openDeadline: PlayerOpenDeadline? = null,
     ) = coroutineScope {
         val backgroundScope = this
         _videoLoadingStateFlow.value = VideoLoadingState.Initial // 避免一直显示已取消 (.Cancelled)
@@ -211,8 +217,13 @@ class PlayerSession(
 
             phase = MediaLoadPhase.SET_MEDIA_DATA
             logger.info { "Set media data to player at ${startPositionMillis}ms: $preparedData" }
-            // v2: setMediaData 挂起直到媒体真正打开, 播放意图和起播位置随打开一并生效.
-            player.setMediaData(preparedData, playWhenReady = true, startPositionMillis = startPositionMillis)
+            val deadline = openDeadline?.takeIf { castPlayer == null && PlayerOpenDeadline.isNetworkMediaData(preparedData) }
+            if (!openMedia(preparedData, startPositionMillis, deadline)) {
+                logger.warn { "Player did not open the media within ${deadline?.timeout}, giving up: $preparedData" }
+                fail(VideoLoadingState.OpenTimedOut())
+                stopPlayback()
+                return@coroutineScope
+            }
             hlsPlaybackProxySession = preparedHlsPlaybackProxySession
             preparedHlsPlaybackProxySession = null
 
@@ -269,6 +280,42 @@ class PlayerSession(
         } finally {
             preparedHlsPlaybackProxySession?.close()
         }
+    }
+
+    /**
+     * 让播放器打开 [data]. [setMediaData][MediampPlayer.setMediaData] 挂起直到媒体真正打开, 播放意图和起播位置随打开一并生效.
+     *
+     * 有 [deadline] 时, 到期仍未打开: [PlayerOpenDeadline.failOnTimeout] 为 `true` 则取消这次打开并返回 `false`
+     * (取消 [setMediaData][MediampPlayer.setMediaData] 会中止播放器里进行中的打开); 否则把 [VideoLoadingState.DecodingData.slowOpen]
+     * 置为 `true` 并继续等待.
+     *
+     * 用 [withTimeoutOrNull] 而不是 `withTimeout`: 后者抛出的 [CancellationException] 会被 [loadMedia] 当作被调用方取消.
+     *
+     * @return 是否已经打开.
+     */
+    private suspend fun openMedia(data: MediaData, startPositionMillis: Long, deadline: PlayerOpenDeadline?): Boolean {
+        suspend fun open() = player.setMediaData(data, playWhenReady = true, startPositionMillis = startPositionMillis)
+        when {
+            deadline == null -> open()
+
+            deadline.failOnTimeout -> return withTimeoutOrNull(deadline.timeout) { open(); true } ?: false
+
+            else -> coroutineScope {
+                val slowHint = launch {
+                    delay(deadline.timeout)
+                    logger.info { "Player has not opened the media within ${deadline.timeout}, still waiting: $data" }
+                    _videoLoadingStateFlow.update { state ->
+                        if (state is VideoLoadingState.DecodingData) state.copy(slowOpen = true) else state
+                    }
+                }
+                try {
+                    open()
+                } finally {
+                    slowHint.cancel()
+                }
+            }
+        }
+        return true
     }
 
     suspend fun stopPlayback() {

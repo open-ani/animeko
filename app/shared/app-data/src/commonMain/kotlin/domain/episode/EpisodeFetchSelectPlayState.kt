@@ -51,6 +51,7 @@ import me.him188.ani.app.domain.media.fetch.createFetchFetchSession
 import me.him188.ani.app.domain.media.resolver.toEpisodeMetadata
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorSourceTiers
+import me.him188.ani.app.domain.media.selector.SelectOrigin
 import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
 import me.him188.ani.app.domain.player.ExtensionException
 import me.him188.ani.app.domain.player.PlayerExtensionManager
@@ -64,9 +65,14 @@ import me.him188.ani.app.domain.player.extension.EpisodePlayerExtensionFactory
 import me.him188.ani.app.domain.player.extension.ExtensionBackgroundTaskScope
 import me.him188.ani.app.domain.player.extension.PlayerExtension
 import me.him188.ani.app.domain.player.extension.PlayerExtensionEvent
+import me.him188.ani.app.domain.player.extension.SwitchMediaOnPlayerErrorExtension
+import me.him188.ani.app.domain.settings.GetMediaSelectorSettingsFlowUseCase
+import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
 import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
 import me.him188.ani.app.videoplayer.RoutedMediampPlayer
+import me.him188.ani.datasources.api.Media
+import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.utils.analytics.Analytics
 import me.him188.ani.utils.analytics.AnalyticsEvent.Companion.EpisodeSwitch
 import me.him188.ani.utils.logging.info
@@ -79,6 +85,7 @@ import kotlin.concurrent.Volatile
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
 
 
 /**
@@ -115,6 +122,13 @@ class EpisodeFetchSelectPlayState(
      * 本播放页的加载流程埋点记录器. 页面 (ViewModel) 创建它并在进入页面时记录 `enter`; 这里为每个 [EpisodeSession] 分配剧集尝试.
      */
     val playFlow: PlayFlowRecorder = PlayFlowRecorder(subjectId),
+    /**
+     * 本机播放器打开网络资源的期限 ([PlayerOpenDeadline.timeout]), 每次加载资源时读取; 返回 `null` 表示不设期限.
+     *
+     * 只有打开网络资源可能永远不结束的播放器后端 (mpv) 需要它, 其他后端用默认值. 到期后是放弃并换源还是只提示连接较慢,
+     * 见 [openDeadlineFor]. 设置了期限的页面要同时安装 [SwitchMediaOnPlayerErrorExtension], 由它在超时后换源.
+     */
+    private val playerOpenTimeout: () -> Duration? = { null },
 ) {
     interface AnalyticsContext {
         suspend fun isFullscreen(): Boolean? = false
@@ -124,6 +138,8 @@ class EpisodeFetchSelectPlayState(
     private val mediaSourceManager by koin.inject<MediaSourceManager>()
     private val playHistoryRepository by koin.inject<EpisodePlayHistoryRepository>()
     private val automationGate by koin.inject<PlaybackAutomationGate>()
+    private val getVideoScaffoldConfigUseCase by koin.inject<GetVideoScaffoldConfigUseCase>()
+    private val getMediaSelectorSettingsFlowUseCase by koin.inject<GetMediaSelectorSettingsFlowUseCase>()
     private val getSourceTiers: GetMediaSelectorSourceTiersUseCase? by lazy { koin.getOrNull<GetMediaSelectorSourceTiersUseCase>() }
     private val castPlayerFactory: CastPlayerFactory? by lazy { koin.getOrNull<CastPlayerFactory>() }
 
@@ -481,6 +497,7 @@ class EpisodeFetchSelectPlayState(
                                     episodeInfo.displayName,
                                 ).filter { it.isNotBlank() }.joinToString(" "),
                                 castDanmaku = castDanmaku,
+                                openDeadline = openDeadlineFor(fetchSelect.mediaSelector, media),
                                 listener = PlayFlowMediaLoadListener(playFlow, episodeSession.playFlowEpisode, media) {
                                     // 切集时第 1 步就取消 session scope, 此时 episodeSessionFlow 里还是旧 session; 用户换源只取消内层的收集, scope 仍然活着
                                     when {
@@ -496,6 +513,25 @@ class EpisodeFetchSelectPlayState(
                 }
             }
         }
+    }
+
+    /**
+     * 加载 [media] 时的打开期限 ([PlayerOpenDeadline]), 没有配置期限 ([playerOpenTimeout]) 时为 `null`.
+     *
+     * 到期后放弃这次打开 ([PlayerOpenDeadline.failOnTimeout]) 只用于自动选中的资源, 并且要在失败后会自动换源时
+     * (与 [SwitchMediaOnPlayerErrorExtension] 的条件一致: 打开了 "播放失败时自动切换", 偏好类型是在线).
+     * 不会换源时放弃没有用处, 只会把一个再等等也许就能播放的资源变成报错; 用户自己选的资源再慢也是用户要看的.
+     * 这些情况到期后只提示连接较慢, 继续等待.
+     */
+    private suspend fun openDeadlineFor(selector: MediaSelector, media: Media): PlayerOpenDeadline? {
+        val timeout = playerOpenTimeout() ?: return null
+        val failOnTimeout = selector.selectedOriginOf(media) == SelectOrigin.AUTOMATIC && switchesMediaOnLoadFailure()
+        return PlayerOpenDeadline(timeout, failOnTimeout)
+    }
+
+    private suspend fun switchesMediaOnLoadFailure(): Boolean {
+        if (!getVideoScaffoldConfigUseCase().first().autoSwitchMediaOnPlayerError) return false
+        return getMediaSelectorSettingsFlowUseCase().first().preferKind == MediaSourceKind.WEB
     }
 
     /**

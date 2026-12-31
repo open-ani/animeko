@@ -1639,6 +1639,7 @@
     <string name="subject_episode_video_loading_auto_selecting">正在自动选择数据源，请稍候</string>
     <string name="subject_episode_video_loading_resolving_source">正在解析资源链接\n通常几秒内完成，否则请切换数据源</string>
     <string name="subject_episode_video_loading_decoding_data">资源解析成功, 正在准备视频</string>
+    <string name="subject_episode_video_loading_decoding_data_slow">视频服务器响应较慢, 仍在等待, 也可尝试切换数据源</string>
     <string name="subject_episode_video_loading_decoding_bt">正在解析磁力链或查询元数据\n通常几秒内完成, 否则请尝试切换数据源或先缓存再看</string>
     <string name="subject_episode_video_loading_decoding_cloud">正在准备云盘文件\n通常几秒内完成</string>
     <string name="subject_episode_video_loading_buffering">正在缓冲</string>
@@ -1647,6 +1648,7 @@
     <string name="subject_episode_video_loading_buffering_too_long">缓冲耗时过长, 可尝试切换数据源</string>
     <string name="subject_episode_video_loading_failed_prefix">加载失败: </string>
     <string name="subject_episode_video_loading_cause_resolution_timed_out">解析超时</string>
+    <string name="subject_episode_video_loading_cause_open_timed_out">连接视频超时</string>
     <string name="subject_episode_video_loading_cause_unknown_error">未知错误</string>
     <string name="subject_episode_video_loading_cause_unsupported_media">不支持该文件类型</string>
     <string name="subject_episode_video_loading_cause_no_matching_file">未找到可播放的文件</string>
