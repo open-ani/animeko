@@ -24,6 +24,7 @@ import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorEvents
 import me.him188.ani.app.domain.media.selector.MutableMediaSelectorEvents
 import me.him188.ani.app.domain.media.selector.OptionalPreference
+import me.him188.ani.app.domain.media.selector.SelectOrigin
 import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.domain.media.selector.filter.MediaSelectorFilterSortAlgorithm
 import me.him188.ani.app.domain.media.selector.orElse
@@ -111,8 +112,14 @@ open class TestMediaSelector(
         get() = throw UnsupportedOperationException()
     final override val events: MediaSelectorEvents = MutableMediaSelectorEvents()
 
+    private var selectedTrigger: SelectTrigger? = null
+
+    override fun selectedOriginOf(media: Media): SelectOrigin? =
+        selectedTrigger?.origin?.takeIf { selected.value == media }
+
     override suspend fun select(candidate: Media, trigger: SelectTrigger): Boolean {
         if (this.selected.value == candidate) return false
+        selectedTrigger = trigger
         this.selected.value = candidate
         return true
     }

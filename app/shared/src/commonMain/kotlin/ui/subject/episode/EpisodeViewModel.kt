@@ -467,6 +467,7 @@ open class EpisodeViewModel(
             }
         },
         playFlow = playFlow,
+        playerOpenTimeout = playerOpenTimeoutFor(localPlayer) { featureFlagManager.config(FeatureFlag.PLAYER_OPEN_TIMEOUT) },
     )
 
     /**
