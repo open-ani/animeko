@@ -17,12 +17,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
+import me.him188.ani.app.data.persistent.DataStoreJson
 import org.openani.mediamp.metadata.MediaProperties
 import org.openani.mediamp.source.UriMediaData
 import org.openani.mediamp.test.TestMediampPlayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 
 class VideoEnhancementControllerTest {
     @Test
@@ -70,6 +73,64 @@ class VideoEnhancementControllerTest {
             controller.setMode(VideoEnhancementMode.OFF)
             runCurrent()
             assertEquals(emptyList(), effects.last())
+        } finally {
+            controller.close()
+            player.close()
+        }
+    }
+
+    @Test
+    fun balancedIsNotOfferedAndAppliesTheQualityChain() = runTest {
+        val player = TestMediampPlayer(backgroundScope.coroutineContext)
+        val effects = mutableListOf<List<Effect>>()
+        val controller = ExoPlayerVideoEnhancementController(
+            player, { effects.add(it) }, flowOf(false), backgroundScope.coroutineContext,
+        )
+        try {
+            assertEquals(
+                listOf(VideoEnhancementMode.OFF, VideoEnhancementMode.PERFORMANCE, VideoEnhancementMode.QUALITY),
+                controller.supportedModes,
+            )
+
+            controller.setViewportSize(1920, 1080)
+            controller.setMode(VideoEnhancementMode.BALANCED)
+            runCurrent()
+            assertEquals(VideoEnhancementMode.QUALITY, controller.mode.value)
+            assertEquals(1, effects.size)
+            val chain = effects.single()
+            assertEquals(3, chain.size)
+            assertSame(Anime4kRestoreQualityEffect, chain[0])
+            assertSame(Anime4kUpscaleQualityEffect, chain[1])
+            assertIs<DesktopStyleLanczosSharpEffect>(chain[2])
+
+            controller.setMode(VideoEnhancementMode.QUALITY)
+            runCurrent()
+            assertEquals(1, effects.size, "BALANCED and QUALITY share one effect list")
+        } finally {
+            controller.close()
+            player.close()
+        }
+    }
+
+    @Test
+    fun storedDefaultModesSelectASupportedMode() = runTest {
+        val player = TestMediampPlayer(backgroundScope.coroutineContext)
+        val controller = ExoPlayerVideoEnhancementController(
+            player, {}, flowOf(false), backgroundScope.coroutineContext,
+        )
+        try {
+            // The first three are written by earlier versions, BALANCED by a desktop whose settings backup was restored here.
+            for ((stored, expected) in listOf(
+                """{"videoEnhancementDefaultMode":"OFF"}""" to VideoEnhancementMode.OFF,
+                """{"videoEnhancementDefaultMode":"PERFORMANCE"}""" to VideoEnhancementMode.PERFORMANCE,
+                """{"videoEnhancementDefaultMode":"QUALITY"}""" to VideoEnhancementMode.QUALITY,
+                """{"videoEnhancementDefaultMode":"QUALITY","videoEnhancementDefaultTierName":"BALANCED"}""" to
+                        VideoEnhancementMode.QUALITY,
+            )) {
+                val config = DataStoreJson.decodeFromString(VideoScaffoldConfig.serializer(), stored)
+                controller.setMode(config.videoEnhancementDefaultTier.toVideoEnhancementMode())
+                assertEquals(expected, controller.mode.value, stored)
+            }
         } finally {
             controller.close()
             player.close()

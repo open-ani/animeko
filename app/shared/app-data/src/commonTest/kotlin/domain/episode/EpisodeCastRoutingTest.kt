@@ -30,6 +30,7 @@ import me.him188.ani.app.domain.cast.CastMediaOptions
 import me.him188.ani.app.domain.cast.CastMediampPlayer
 import me.him188.ani.app.domain.cast.CastPlayerFactory
 import me.him188.ani.app.domain.cast.DlnaService
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
 import me.him188.ani.app.domain.media.TestMediaList
 import me.him188.ani.app.domain.media.hls.HlsPlaybackOptions
 import me.him188.ani.app.domain.media.hls.HlsPlaybackPreparer
@@ -74,6 +75,7 @@ class EpisodeCastRoutingTest : AbstractPlayerExtensionTest() {
     ) : CastMediampPlayer, MediampPlayer by backend {
         override var mediaOptions: CastMediaOptions = CastMediaOptions()
         override val isRelaying = MutableStateFlow(false)
+        override val hasDanmaku = MutableStateFlow(false)
         override val volume = MutableStateFlow<Int?>(null)
         override fun setVolume(volume: Int) {}
     }
@@ -346,6 +348,79 @@ class EpisodeCastRoutingTest : AbstractPlayerExtensionTest() {
         // 设备访问不到只监听本机回环地址的 HLS 代理, 所以交给投屏播放器的是原始数据
         assertEquals(localPrepareCount, case.hlsPreparer.prepareCount)
         assertEquals("https://example.com", assertIs<UriMediaData>(case.remote.backend.mediaData.value).uri)
+
+        case.scope.cancel()
+    }
+
+    @Test
+    fun `danmaku chosen before casting are given to the device`() = runTest {
+        val case = createCase()
+        case.select(TestMediaList[0])
+        advanceUntilIdle()
+        val danmaku = flowOf<CastDanmaku>()
+
+        case.state.setCastDanmaku(danmaku)
+        advanceUntilIdle()
+        // 在本机播放时与弹幕无关, 不重新加载
+        assertEquals(1, case.resolver.resolveCount)
+        assertEquals(MediaStatus.Ready, case.local.state.value.mediaStatus)
+
+        case.state.castTo(tv)
+        advanceUntilIdle()
+        assertSame(danmaku, case.remote.mediaOptions.danmaku)
+
+        case.scope.cancel()
+    }
+
+    @Test
+    fun `turning danmaku on or off while casting reloads the media at the same position`() = runTest {
+        val case = createCase()
+        case.select(TestMediaList[0])
+        advanceUntilIdle()
+        case.state.castTo(tv)
+        advanceUntilIdle()
+        assertNull(case.remote.mediaOptions.danmaku)
+        case.remote.backend.injectPosition(42_000)
+        advanceUntilIdle()
+
+        val danmaku = flowOf<CastDanmaku>()
+        case.state.setCastDanmaku(danmaku)
+        advanceUntilIdle()
+
+        // 设备拿到的地址变了: 在同一台设备上重新加载, 接着原来的位置
+        assertEquals(2, case.castPlayers.size)
+        assertEquals(tv, case.remote.device)
+        assertSame(danmaku, case.remote.mediaOptions.danmaku)
+        assertEquals(MediaStatus.Ready, case.remote.backend.state.value.mediaStatus)
+        assertEquals(42_000, case.remote.backend.currentPositionMillis.value)
+        assertEquals(1, case.resolver.resolveCount)
+
+        case.remote.backend.injectPosition(50_000)
+        advanceUntilIdle()
+        case.state.setCastDanmaku(null)
+        advanceUntilIdle()
+
+        assertEquals(3, case.castPlayers.size)
+        assertNull(case.remote.mediaOptions.danmaku)
+        assertEquals(50_000, case.remote.backend.currentPositionMillis.value)
+
+        case.scope.cancel()
+    }
+
+    @Test
+    fun `setting the same danmaku again does not reload`() = runTest {
+        val case = createCase()
+        case.select(TestMediaList[0])
+        advanceUntilIdle()
+        val danmaku = flowOf<CastDanmaku>()
+        case.state.setCastDanmaku(danmaku)
+        case.state.castTo(tv)
+        advanceUntilIdle()
+
+        case.state.setCastDanmaku(danmaku)
+        advanceUntilIdle()
+
+        assertEquals(1, case.castPlayers.size)
 
         case.scope.cancel()
     }

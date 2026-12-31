@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -76,7 +77,9 @@ import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.foundation.avatar.AvatarImage
 import me.him188.ani.app.ui.foundation.cropImageToSquare
 import me.him188.ani.app.ui.foundation.decodeImageBitmap
+import me.him188.ani.app.ui.foundation.icons.AniIcons
 import me.him188.ani.app.ui.foundation.icons.BangumiNext
+import me.him188.ani.app.ui.foundation.icons.BilibiliLogo
 import me.him188.ani.app.ui.foundation.icons.OAuthPlatformIcon
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.isHeightAtLeastExpanded
@@ -86,6 +89,8 @@ import me.him188.ani.app.ui.foundation.rememberDragAndDropState
 import me.him188.ani.app.ui.foundation.widgets.HeroIcon
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.bilibili_import_settings_description
+import me.him188.ani.app.ui.lang.bilibili_import_title
 import me.him188.ani.app.ui.lang.qr_login_settings_description
 import me.him188.ani.app.ui.lang.qr_login_title
 import me.him188.ani.app.ui.lang.settings_account_profile_account_deleted
@@ -151,6 +156,10 @@ fun SettingsScope.ProfileGroup(
      * 前往扫码登录其他设备. 为 `null` (当前平台不能扫码) 时不显示入口
      */
     onNavigateToQrLogin: (() -> Unit)? = null,
+    /**
+     * 前往从哔哩哔哩导入追番. 为 `null` 时不显示入口
+     */
+    onNavigateToBilibiliImport: (() -> Unit)? = null,
 ) {
     val state by vm.stateFlow.collectAsStateWithLifecycle(initialValue = AccountSettingsState.Empty)
     val asyncHandler = rememberAsyncHandler()
@@ -178,6 +187,7 @@ fun SettingsScope.ProfileGroup(
         onExternalAccountClick = onNavigateToOAuth,
         onGithubAccountClick = onNavigateToGithubAccount,
         onQrLoginClick = onNavigateToQrLogin,
+        onBilibiliImportClick = onNavigateToBilibiliImport,
         onAvatarUpload = {
             vm.uploadAvatar(it)
         },
@@ -244,6 +254,10 @@ internal fun SettingsScope.ProfileGroupImpl(
      * 点击 "扫码登录", 为其他设备 (例如电视) 登录当前账号. 为 `null` 时不显示. 未登录时也不显示
      */
     onQrLoginClick: (() -> Unit)? = null,
+    /**
+     * 点击 "从哔哩哔哩导入". 为 `null` 时不显示. 未登录时也不显示
+     */
+    onBilibiliImportClick: (() -> Unit)? = null,
     windowSizeClass: WindowSizeClass = currentWindowAdaptiveInfo1().windowSizeClass,
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -426,11 +440,23 @@ internal fun SettingsScope.ProfileGroupImpl(
 
                 if (currentState.isSessionValid == true) {
                     Group(title = { Text(stringResource(Lang.settings_account_profile_account_management)) }) {
+                        if (onBilibiliImportClick != null) {
+                            TextItem(
+                                title = { Text(stringResource(Lang.bilibili_import_title)) },
+                                description = { Text(stringResource(Lang.bilibili_import_settings_description)) },
+                                icon = {
+                                    Image(AniIcons.BilibiliLogo, contentDescription = null, Modifier.size(24.dp))
+                                },
+                                onClick = onBilibiliImportClick,
+                                modifier = Modifier.testTag("bilibiliImport"),
+                            )
+                        }
                         RowButtonItem(
                             onClick = { showDeleteAccountDialog = true },
                             description = {
                                 Text(stringResource(Lang.settings_account_profile_delete_account_description))
                             },
+                            icon = { Icon(Icons.Rounded.Delete, null) },
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.testTag("deleteAccount"),
                         ) {

@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import me.him188.ani.app.domain.cast.dlna.DlnaMediampPlayer
 import me.him188.ani.app.domain.cast.dlna.DlnaRendererClient
+import me.him188.ani.app.domain.cast.transcode.CastTranscoder
+import me.him188.ani.app.domain.cast.transcode.FFmpegKitCastFFmpeg
 import me.him188.ani.app.domain.foundation.HttpClientProvider
 import me.him188.ani.app.domain.media.hls.HlsPlaybackPreparer
 import me.him188.ani.utils.coroutines.IO_
@@ -25,17 +27,25 @@ import me.him188.ani.utils.ktor.engineDirectConnection
 internal val castIoDispatcher = Dispatchers.IO_.limitedParallelism(16)
 
 /**
- * DLNA 投屏的装配: 提供设备搜索 [discovery] 与投屏播放器 [playerFactory].
+ * DLNA 投屏的装配: 提供设备搜索 [discovery], 投屏播放器 [playerFactory], 以及本机能否把弹幕画进画面 [danmakuSupport].
  *
  * @param httpClientProvider 用于访问源站 (转发媒体, 探测能否直连), 遵循用户的代理设置.
  * 访问投屏设备本身用内部的直连 client, 不经过代理.
  * @param scope 应用级作用域, 设备搜索在其中进行.
+ * @param createTranscoder 本机的转码能力, 第一次需要时创建. 没有时为 `null`.
  */
-class DlnaCastService(
+class DlnaCastService internal constructor(
     httpClientProvider: HttpClientProvider,
     hlsPlaybackPreparer: HlsPlaybackPreparer,
     scope: CoroutineScope,
+    createTranscoder: () -> CastTranscoder?,
 ) {
+    constructor(
+        httpClientProvider: HttpClientProvider,
+        hlsPlaybackPreparer: HlsPlaybackPreparer,
+        scope: CoroutineScope,
+    ) : this(httpClientProvider, hlsPlaybackPreparer, scope, ::createCastTranscoder)
+
     /**
      * 与局域网设备通信的 client: 直连, 并把设备返回的错误状态交给调用方解析 (SOAP fault 以 HTTP 500 返回).
      * 第一次投屏时才创建, 之后在应用生命周期内复用.
@@ -48,7 +58,14 @@ class DlnaCastService(
         }
     }
 
-    private val publisher by lazy { CastMediaPublisher(httpClientProvider, hlsPlaybackPreparer) }
+    private val transcoder: CastTranscoder? by lazy(createTranscoder)
+
+    private val publisher by lazy { CastMediaPublisher(httpClientProvider, hlsPlaybackPreparer, transcoder) }
+
+    /**
+     * 本机能否在投屏时把弹幕画进画面.
+     */
+    val danmakuSupport: CastDanmakuSupport = CastDanmakuSupport { transcoder?.support() != null }
 
     val discovery: CastDeviceDiscovery = DlnaCastDeviceDiscovery({ lanClient }, scope)
 
@@ -61,3 +78,9 @@ class DlnaCastService(
         )
     }
 }
+
+/**
+ * 应用内置的 FFmpeg 提供的转码能力.
+ */
+private fun createCastTranscoder(): CastTranscoder =
+    CastTranscoder(FFmpegKitCastFFmpeg(), ioDispatcher = castIoDispatcher)

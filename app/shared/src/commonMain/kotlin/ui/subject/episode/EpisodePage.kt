@@ -141,6 +141,7 @@ import me.him188.ani.app.ui.foundation.layout.isHeightCompact
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastExpanded
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastMedium
 import me.him188.ani.app.ui.foundation.layout.isWidthCompact
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.foundation.layout.setRequestFullScreen
 import me.him188.ani.app.ui.foundation.layout.setSystemBarVisible
 import me.him188.ani.app.ui.foundation.navigation.BackHandler
@@ -933,7 +934,11 @@ internal fun DetachedDanmakuEditorSheet(
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+        // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的编辑器 (verticalScroll) 会因此闪退.
+        modifier = Modifier
+            .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+            .desktopTitleBarPadding()
+            .statusBarsPadding(),
         contentWindowInsets = { BottomSheetDefaults.windowInsets.union(windowInsets) },
     ) {
         DetachedDanmakuEditorLayout(

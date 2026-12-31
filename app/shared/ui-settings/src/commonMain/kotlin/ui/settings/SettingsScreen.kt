@@ -124,6 +124,7 @@ import me.him188.ani.app.ui.foundation.widgets.BackNavigationIconButton
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.acknowledgements
+import me.him188.ani.app.ui.lang.bilibili_import_title
 import me.him188.ani.app.ui.lang.developer_list
 import me.him188.ani.app.ui.lang.settings_about_build_info
 import me.him188.ani.app.ui.lang.settings
@@ -152,6 +153,7 @@ import me.him188.ani.app.ui.lang.settings_tab_storage
 import me.him188.ani.app.ui.lang.settings_tab_theme
 import me.him188.ani.app.ui.lang.settings_tab_update
 import me.him188.ani.app.ui.settings.account.BangumiSyncTab
+import me.him188.ani.app.ui.settings.account.BilibiliImportPage
 import me.him188.ani.app.ui.settings.account.GithubAccountTab
 import me.him188.ani.app.ui.settings.account.ProfileGroup
 import me.him188.ani.app.ui.settings.account.SelfInfoBanner
@@ -373,6 +375,9 @@ fun SettingsScreen(
                                     navigateTo(DetailPaneRoutes.GithubAccount)
                                 },
                                 onNavigateToQrLogin = onNavigateToQrLogin,
+                                onNavigateToBilibiliImport = {
+                                    navigateTo(DetailPaneRoutes.BilibiliImport)
+                                },
                             )
 
                             SettingsTab.APPEARANCE -> AppearanceGroup(vm.uiSettings)
@@ -885,6 +890,27 @@ internal fun SettingsPageLayout(
                             }
                         }
                     }
+                    entry<DetailPaneRoutes.BilibiliImport> {
+                        DetailPaneRoute(
+                            topAppBar = {
+                                AniTopAppBar(
+                                    title = { AniTopAppBarDefaults.Title(stringResource(Lang.bilibili_import_title)) },
+                                    navigationIcon = {
+                                        BackNavigationIconButton(navigateUp)
+                                    },
+                                    colors = topAppBarColors,
+                                    windowInsets = topAppBarWindowInsets,
+                                    size = topAppBarSize,
+                                    scrollBehavior = detailPaneTopAppBarScrollBehavior,
+                                )
+                            },
+                            detailPaneTopAppBarScrollBehavior,
+                        ) {
+                            RouteContent(scrollable = false) {
+                                BilibiliImportPage()
+                            }
+                        }
+                    }
                     entry<DetailPaneRoutes.GithubAccount> {
                         DetailPaneRoute(
                             topAppBar = {
@@ -1087,6 +1113,9 @@ sealed class DetailPaneRoutes : NavKey {
     data object BangumiSync : DetailPaneRoutes()
 
     @Serializable
+    data object BilibiliImport : DetailPaneRoutes()
+
+    @Serializable
     data object GithubAccount : DetailPaneRoutes()
 
     @Serializable
@@ -1124,6 +1153,7 @@ private val DetailPaneBackStackSaver: Saver<SnapshotStateList<DetailPaneRoutes>,
                     "Developers" -> DetailPaneRoutes.Developers
                     "BuildInfo" -> DetailPaneRoutes.BuildInfo
                     "BangumiSync" -> DetailPaneRoutes.BangumiSync
+                    "BilibiliImport" -> DetailPaneRoutes.BilibiliImport
                     "GithubAccount" -> DetailPaneRoutes.GithubAccount
                     "DevBuilds" -> DetailPaneRoutes.DevBuilds
                     else -> DetailPaneRoutes.Main

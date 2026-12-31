@@ -344,6 +344,7 @@ internal fun TvEpisodeScreen(
             )
             TvPlayerPanel.VideoSettings -> TvPlayerVideoSettingsPanel(
                 enhancementMode = uiState.options.enhancementMode,
+                enhancementModes = uiState.options.enhancementModes,
                 statsVisible = presentationState.statsVisible,
                 onSetEnhancement = { dispatch(TvEpisodeIntent.SetEnhancement(it)) },
                 onToggleStats = { presentationState.statsVisible = !presentationState.statsVisible },

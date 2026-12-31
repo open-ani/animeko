@@ -14,17 +14,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
+import me.him188.ani.app.domain.cast.danmaku.CastDanmakuStyle
+import me.him188.ani.app.domain.cast.transcode.CastTranscoder
+import me.him188.ani.app.domain.cast.transcode.FakeCastFFmpeg
 import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider
 import me.him188.ani.app.domain.media.hls.HlsFixtureOrigin
 import me.him188.ani.app.domain.media.hls.PlatformHlsPlaybackPreparer
 import me.him188.ani.app.domain.media.hls.httpGet
 import me.him188.ani.app.domain.media.player.data.AniSystemFileMediaData
 import me.him188.ani.app.domain.settings.NoProxyProvider
+import me.him188.ani.danmaku.api.DanmakuContent
+import me.him188.ani.danmaku.api.DanmakuInfo
+import me.him188.ani.danmaku.api.DanmakuLocation
+import me.him188.ani.danmaku.api.DanmakuServiceId
+import me.him188.ani.danmaku.ui.DanmakuConfig
+import me.him188.ani.utils.platform.Arch
+import me.him188.ani.utils.platform.Platform
 import org.openani.mediamp.source.MediaData
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.SystemFileMediaData
@@ -42,6 +58,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * 用真实的 socket 验证 [CastMediaPublisher]: 源站是本机的 [HlsFixtureOrigin], 测试代码扮演投屏设备来取媒体.
@@ -64,12 +82,18 @@ class CastMediaPublisherTest {
         ): PublishedCastMedia = publisher.publish(data, localAddress = "127.0.0.1", options)
     }
 
-    private fun withFixture(block: suspend Fixture.() -> Unit) = runBlocking {
+    /**
+     * @param ffmpeg 本机的 FFmpeg. 为 `null` 时本机不能转码.
+     */
+    private fun withFixture(ffmpeg: FakeCastFFmpeg? = null, block: suspend Fixture.() -> Unit) = runBlocking {
         val origin = HlsFixtureOrigin()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val provider = DefaultHttpClientProvider(NoProxyProvider, scope)
+        val transcoder = ffmpeg?.let {
+            CastTranscoder(it, platform = Platform.MacOS(Arch.AARCH64), findFallbackFont = { null })
+        }
         try {
-            Fixture(origin, CastMediaPublisher(provider, PlatformHlsPlaybackPreparer(provider))).block()
+            Fixture(origin, CastMediaPublisher(provider, PlatformHlsPlaybackPreparer(provider), transcoder)).block()
         } finally {
             provider.forceReleaseAll()
             scope.cancel()
@@ -351,6 +375,208 @@ class CastMediaPublisherTest {
             for ((range, result) in ranges.zip(results)) {
                 assertEquals(206, result.status)
                 assertContentEquals(bytes.copyOfRange(range.first, range.last + 1), result.body, "range $range")
+            }
+        }
+    }
+
+    // ---------- 弹幕 ----------
+
+    private val danmaku = flowOf(
+        CastDanmaku(
+            listOf(
+                DanmakuInfo(
+                    "1", DanmakuServiceId.Animeko, "sender",
+                    DanmakuContent(1_000, 0xFFFFFF, "第一条弹幕", DanmakuLocation.NORMAL),
+                ),
+            ),
+            CastDanmakuStyle.from(DanmakuConfig.Default),
+        ),
+    )
+
+    @Test
+    fun `media is transcoded with the danmaku when they are requested`() {
+        val ffmpeg = FakeCastFFmpeg(segmentCount = 12)
+        withFixture(ffmpeg) {
+            val uri = origin.url("/video/ep1.mp4")
+
+            publish(UriMediaData(uri, referer), CastMediaOptions(danmaku = danmaku)).use { media ->
+                assertTrue(media.hasDanmaku)
+                assertTrue(media.isRelayed)
+                assertEquals("application/vnd.apple.mpegurl", media.mimeType)
+                assertTrue(media.uri.startsWith("http://127.0.0.1:"), media.uri)
+                assertTrue(media.uri.endsWith("/video.m3u8"), media.uri)
+
+                val playlist = request(media.uri)
+                assertEquals(200, playlist.status)
+                assertEquals("application/vnd.apple.mpegurl", playlist.headers["content-type"])
+                val lines = playlist.body.decodeToString().lines()
+                assertEquals(12, lines.count { it.endsWith(".ts") })
+                assertTrue("#EXT-X-ENDLIST" in lines)
+
+                val base = media.uri.substringBeforeLast('/')
+                val segment = request("$base/0.ts")
+                assertEquals(200, segment.status)
+                assertEquals("video/mp2t", segment.headers["content-type"])
+                assertEquals("run=1;segment=0", segment.body.decodeToString())
+                assertEquals("run=1;segment=1", request("$base/1.ts").body.decodeToString())
+
+                // 弹幕交给了 FFmpeg, 画面尺寸取自源
+                val subtitle = ffmpeg.runs().first().subtitle
+                assertTrue("第一条弹幕" in subtitle)
+                assertTrue("PlayResX: 1280" in subtitle)
+
+                // FFmpeg 读的是回环地址上的转发, 带着数据源的请求头去取源站
+                val input = ffmpeg.probedInputs.single()
+                assertTrue(input.startsWith("http://127.0.0.1:"), input)
+                assertFalse(input.startsWith(origin.baseUrl))
+                origin.requiredHeaders["referer"] = "https://site.example/play"
+                assertContentEquals(videoBytes, request(input).body)
+            }
+        }
+    }
+
+    @Test
+    fun `danmaku left over from the previous episode are not drawn`() {
+        fun danmakuOf(text: String) = CastDanmaku(
+            listOf(DanmakuInfo("1", DanmakuServiceId.Animeko, "sender", DanmakuContent(1_000, 0xFFFFFF, text, DanmakuLocation.NORMAL))),
+            CastDanmakuStyle.from(DanmakuConfig.Default),
+        )
+        // 刚换到下一集: 流里先是上一集的弹幕, 随即变成加载中, 稍后才是这一集的
+        val changing = flow {
+            emit(danmakuOf("上一集的弹幕"))
+            delay(50.milliseconds)
+            emit(null)
+            delay(600.milliseconds)
+            emit(danmakuOf("这一集的弹幕"))
+            awaitCancellation()
+        }
+        val ffmpeg = FakeCastFFmpeg(segmentCount = 12)
+        withFixture(ffmpeg) {
+            publish(UriMediaData(origin.url("/video/ep1.mp4")), CastMediaOptions(danmaku = changing)).use { media ->
+                assertEquals(200, request(media.uri.substringBeforeLast('/') + "/0.ts").status)
+                val subtitles = ffmpeg.runs().map { it.subtitle }
+                assertTrue(subtitles.none { "上一集的弹幕" in it }, subtitles.toString())
+                assertTrue("这一集的弹幕" in subtitles.first())
+            }
+        }
+    }
+
+    @Test
+    fun `transcoding starts without danmaku when they take too long to load`() {
+        val loading = flow<CastDanmaku?> {
+            emit(null)
+            awaitCancellation()
+        }
+        val ffmpeg = FakeCastFFmpeg(segmentCount = 12)
+        withFixture(ffmpeg) {
+            publish(UriMediaData(origin.url("/video/ep1.mp4")), CastMediaOptions(danmaku = loading)).use { media ->
+                assertTrue(media.hasDanmaku)
+                assertEquals(200, request(media.uri.substringBeforeLast('/') + "/0.ts").status)
+                assertFalse("Dialogue:" in ffmpeg.runs().first().subtitle)
+            }
+        }
+    }
+
+    @Test
+    fun `segments support range requests and head`() {
+        withFixture(FakeCastFFmpeg(segmentCount = 12)) {
+            publish(UriMediaData(origin.url("/video/ep1.mp4")), CastMediaOptions(danmaku = danmaku)).use { media ->
+                val base = media.uri.substringBeforeLast('/')
+                val head = request("$base/0.ts", method = "HEAD")
+                assertEquals(200, head.status)
+                assertEquals("run=1;segment=0".length.toString(), head.headers["content-length"])
+                val partial = request("$base/0.ts", range = "bytes=4-8")
+                assertEquals(206, partial.status)
+                assertEquals("1;seg", partial.body.decodeToString())
+            }
+        }
+    }
+
+    @Test
+    fun `unknown paths and segments that do not exist are not found`() {
+        withFixture(FakeCastFFmpeg(segmentCount = 12)) {
+            publish(UriMediaData(origin.url("/video/ep1.mp4")), CastMediaOptions(danmaku = danmaku)).use { media ->
+                val base = media.uri.substringBeforeLast('/')
+                assertEquals(404, request("$base/12.ts").status)
+                assertEquals(404, request("$base/abc.ts").status)
+                assertEquals(404, request("$base/other.m3u8").status)
+                assertEquals(404, request(base.substringBeforeLast('/') + "/x/0.ts").status)
+                assertEquals(405, request(media.uri, method = "POST").status)
+            }
+        }
+    }
+
+    @Test
+    fun `a failing transcode is reported to the device as a server error`() {
+        val ffmpeg = FakeCastFFmpeg(segmentCount = 12)
+        ffmpeg.failuresToInject = 100
+        withFixture(ffmpeg) {
+            publish(UriMediaData(origin.url("/video/ep1.mp4")), CastMediaOptions(danmaku = danmaku)).use { media ->
+                assertEquals(500, request(media.uri.substringBeforeLast('/') + "/0.ts").status)
+            }
+        }
+    }
+
+    @Test
+    fun `media is cast without danmaku when this device cannot transcode`() {
+        val ffmpeg = FakeCastFFmpeg(segmentCount = 12)
+        ffmpeg.capable = false
+        withFixture(ffmpeg) {
+            val uri = origin.url("/video/ep1.mp4")
+            val media = publish(UriMediaData(uri), CastMediaOptions(danmaku = danmaku))
+            assertFalse(media.hasDanmaku)
+            assertEquals(uri, media.uri)
+        }
+        withFixture(ffmpeg = null) {
+            val uri = origin.url("/video/ep1.mp4")
+            val media = publish(UriMediaData(uri), CastMediaOptions(danmaku = danmaku))
+            assertFalse(media.hasDanmaku)
+            assertEquals(uri, media.uri)
+        }
+    }
+
+    @Test
+    fun `media is cast without danmaku when the encoder does not put key frames where requested`() {
+        // 这样的编码器转出来的分片对不上事先给设备的播放列表
+        val ffmpeg = FakeCastFFmpeg(segmentCount = 12)
+        ffmpeg.checkSegmentDurations = listOf("1.500000", "1.000000", "0.500000")
+        withFixture(ffmpeg) {
+            val uri = origin.url("/video/ep1.mp4")
+            val media = publish(UriMediaData(uri), CastMediaOptions(danmaku = danmaku))
+            assertFalse(media.hasDanmaku)
+            assertEquals(uri, media.uri)
+            assertTrue(ffmpeg.runs().isEmpty())
+        }
+    }
+
+    @Test
+    fun `media is cast without danmaku when ffmpeg cannot read it`() {
+        val ffmpeg = FakeCastFFmpeg(segmentCount = 12)
+        ffmpeg.probeOutput = listOf("Invalid data found when processing input")
+        withFixture(ffmpeg) {
+            val uri = origin.url("/video/ep1.mp4")
+            val media = publish(UriMediaData(uri), CastMediaOptions(danmaku = danmaku))
+            assertFalse(media.hasDanmaku)
+            assertEquals(uri, media.uri)
+            assertTrue(ffmpeg.runs().isEmpty())
+        }
+    }
+
+    @Test
+    fun `closing the media stops the transcoding and the servers`() {
+        val ffmpeg = FakeCastFFmpeg(segmentCount = 12, segmentInterval = 200.milliseconds)
+        withFixture(ffmpeg) {
+            val media = publish(UriMediaData(origin.url("/video/ep1.mp4")), CastMediaOptions(danmaku = danmaku))
+            val base = media.uri.substringBeforeLast('/')
+            assertEquals(200, request("$base/0.ts").status)
+            val input = ffmpeg.probedInputs.single()
+
+            media.close()
+
+            assertFailsWith<IOException> { request(media.uri) }
+            assertFailsWith<IOException> { request(input) }
+            withTimeout(10.seconds) {
+                while (ffmpeg.runs().any { !it.cancelled && !it.finished }) delay(10.milliseconds)
             }
         }
     }

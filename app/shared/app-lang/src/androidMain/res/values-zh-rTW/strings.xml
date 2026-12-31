@@ -840,6 +840,7 @@
     <string name="video_player_off">關閉</string>
     <string name="video_player_on">開啟</string>
     <string name="video_player_performance">效能優先</string>
+    <string name="video_player_balanced">均衡</string>
     <string name="video_player_quality">最高品質</string>
     <string name="video_player_video_enhancement">畫質增強</string>
     <string name="video_player_subtitle">字幕</string>
@@ -859,6 +860,10 @@
     <string name="video_player_cast_always_relay">由本機轉送影片</string>
     <string name="video_player_cast_always_relay_description">電視無法自行播放時開啟. 開啟後投放期間需保持應用程式執行</string>
     <string name="video_player_cast_limitations">投放時電視上不顯示彈幕和外掛字幕</string>
+    <string name="video_player_cast_limitations_subtitles">投放時電視上不顯示外掛字幕</string>
+    <string name="video_player_cast_danmaku">在電視上顯示彈幕</string>
+    <string name="video_player_cast_danmaku_description">由本機將彈幕即時畫進影片. 較耗電, 投放期間需保持應用程式執行</string>
+    <string name="video_player_cast_danmaku_hint">彈幕由本機畫進影片, 投放期間請保持應用程式執行</string>
     <string name="video_player_cast_permission_required">需要允許存取區域網路中的裝置, 才能找到電視</string>
     <string name="video_player_cast_check_permission">如果一直找不到裝置, 請在系統設定中允許 Animeko 存取區域網路</string>
     <string name="video_player_cast_open_settings">前往設定</string>
@@ -1874,6 +1879,11 @@
     <string name="subject_episode_danmaku_text_conversion_reset_overrides">重設個別設定</string>
     <string name="subject_episode_danmaku_sources_empty">暫無可用彈幕來源</string>
     <string name="video_player_screenshot">截圖</string>
+    <string name="video_player_back">返回</string>
+    <string name="video_player_enter_fullscreen">全螢幕</string>
+    <string name="video_player_exit_fullscreen">結束全螢幕</string>
+    <string name="video_player_lock_screen">鎖定螢幕</string>
+    <string name="video_player_unlock_screen">解除鎖定螢幕</string>
     <string name="video_player_screenshot_share">分享</string>
     <string name="video_player_screenshot_copy">複製</string>
     <string name="video_player_screenshot_copy_failed">複製截圖失敗</string>
@@ -2004,6 +2014,37 @@
     <string name="settings_storage_backup_op_restore_warning">這會覆蓋當前應用的所有設定，且無法復原，確認匯入嗎？</string>
     <string name="settings_storage_backup_op_restore_error">剪下板中內容無效或者不是設定備份內容</string>
     <string name="settings_storage_backup_op_restore_succees">匯入設定成功</string>
+    <string name="bilibili_import_title">從嗶哩嗶哩匯入</string>
+    <string name="bilibili_import_settings_description">把嗶哩嗶哩的追番和觀看進度匯入收藏</string>
+    <string name="bilibili_import_intro">掃碼登入嗶哩嗶哩後，Ani 讀取你的追番，對應到 Bangumi 條目，先列出要做的修改，確認後才匯入。收藏只會新增或推進，不會撤銷已有的進度。嗶哩嗶哩的登入只用於這次匯入，不會儲存。</string>
+    <string name="bilibili_import_limitations">只能對應 bangumi-data 收錄的番。“看到第 N 話”會把第 N 話之前的劇集標為看過。</string>
+    <string name="bilibili_import_start">掃碼登入</string>
+    <string name="bilibili_import_qr_content_description">嗶哩嗶哩登入 QR Code</string>
+    <string name="bilibili_import_qr_waiting">使用嗶哩嗶哩 App 掃碼</string>
+    <string name="bilibili_import_qr_scanned">已掃碼，請在嗶哩嗶哩 App 中確認登入</string>
+    <string name="bilibili_import_qr_expired">QR Code 已失效</string>
+    <string name="bilibili_import_qr_refresh">重新整理</string>
+    <string name="bilibili_import_open_app">在嗶哩嗶哩 App 中開啟</string>
+    <string name="bilibili_import_fetching">正在讀取追番：%1$d / %2$d</string>
+    <string name="bilibili_import_matching">正在對應條目：%1$d / %2$d</string>
+    <string name="bilibili_import_summary">%1$d 部將修改，%2$d 部無需修改，%3$d 部無法對應</string>
+    <string name="bilibili_import_confirm">匯入</string>
+    <string name="bilibili_import_cancel">取消</string>
+    <string name="bilibili_import_section_changes">將修改</string>
+    <string name="bilibili_import_section_up_to_date">無需修改</string>
+    <string name="bilibili_import_section_unmatched">bangumi-data 未收錄</string>
+    <string name="bilibili_import_section_ambiguous">對應多個條目，進度無法分到各季</string>
+    <string name="bilibili_import_section_duplicate">與另一部追番對應同一條目，按那一部匯入</string>
+    <string name="bilibili_import_section_failed">讀取條目失敗</string>
+    <string name="bilibili_import_change_type">收藏為%1$s</string>
+    <string name="bilibili_import_change_episodes">標記 %1$d 集看過</string>
+    <string name="bilibili_import_bilibili_state">嗶哩嗶哩：%1$s</string>
+    <string name="bilibili_import_importing">正在匯入：%1$d / %2$d</string>
+    <string name="bilibili_import_done">已匯入 %1$d 部，劇集進度會在背景同步。</string>
+    <string name="bilibili_import_done_failed">%1$d 部失敗，可以稍後再匯入一次。</string>
+    <string name="bilibili_import_error">匯入失敗：%1$s</string>
+    <string name="bilibili_import_retry">重新開始</string>
+    <string name="bilibili_import_nothing">沒有需要匯入的內容</string>
 </resources>
 
 <!--@formatter:on-->

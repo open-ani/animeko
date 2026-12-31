@@ -1424,6 +1424,17 @@ jobs:
         overwrite: 'true'
         archive: 'false'
       if: '${{ steps.step-83.outcome == ''failure'' }}'
+    - id: 'step-85'
+      name: 'Check (build-logic) (Attempt #1)'
+      continue-on-error: true
+      timeout-minutes: 30
+      run: './gradlew :build-logic:test "--scan" "-Porg.gradle.daemon.idletimeout=60000" "-Dfile.encoding=UTF-8" "-Dorg.gradle.jvmargs=-Xmx8g" "-Pkotlin.compiler.execution.strategy=in-process"'
+    - id: 'step-86'
+      name: 'Check (build-logic) (Attempt #2)'
+      continue-on-error: false
+      timeout-minutes: 30
+      run: './gradlew :build-logic:test "--scan" "-Porg.gradle.daemon.idletimeout=60000" "-Dfile.encoding=UTF-8" "-Dorg.gradle.jvmargs=-Xmx8g" "-Pkotlin.compiler.execution.strategy=in-process"'
+      if: '${{ steps.step-85.outcome == ''failure'' }}'
   build_self-hosted-macos-15:
     name: 'Build (macOS 15 AArch64 (Self-Hosted))'
     runs-on:
@@ -2581,57 +2592,67 @@ jobs:
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "anitorrent-load-test"'
     - id: 'step-6'
+      name: 'Check that MediaMP FFmpeg can run'
+      timeout-minutes: 5
+      shell: 'powershell'
+      run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "mediamp-ffmpeg-smoke-test"'
+    - id: 'step-7'
+      name: 'Check that MediaMP mpv can be loaded'
+      timeout-minutes: 5
+      shell: 'powershell'
+      run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "mediamp-mpv-load-test"'
+    - id: 'step-8'
       name: 'Check that Dandanplay APP ID is valid'
       timeout-minutes: 5
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "dandanplay-app-id"'
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-7'
+    - id: 'step-9'
       name: 'Check that sentryDsn is valid'
       timeout-minutes: 5
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "sentry-dsn"'
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-8'
+    - id: 'step-10'
       name: 'Check that OS touch and mouse input reach Compose'
       timeout-minutes: 5
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "windows-native-input-test"'
-    - id: 'step-9'
+    - id: 'step-11'
       name: 'Download update E2E runner (Attempt #1)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-x64'
         path: '${{ github.workspace }}/update-e2e-runner'
-    - id: 'step-10'
+    - id: 'step-12'
       name: 'Download update E2E runner (Attempt #2)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-x64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-9.outcome == ''failure'' }}'
-    - id: 'step-11'
+      if: '${{ steps.step-11.outcome == ''failure'' }}'
+    - id: 'step-13'
       name: 'Download update E2E runner (Attempt #3)'
       continue-on-error: false
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-x64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-10.outcome == ''failure'' }}'
-    - id: 'step-12'
+      if: '${{ steps.step-12.outcome == ''failure'' }}'
+    - id: 'step-14'
       name: 'Setup JDK 25 for the update E2E test'
       uses: 'gmitch215/setup-java@6d2c5e1f82f180ae79f799f0ed6e3e5efb4e664d'
       with:
         java-version: '25'
         distribution: 'microsoft'
-    - id: 'step-13'
+    - id: 'step-15'
       name: 'Desktop update E2E test'
       timeout-minutes: 40
       shell: 'bash'
       run: 'java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar "${{ github.workspace }}/update-e2e-runner/desktop-update-e2e.jar" --app "${{ github.workspace }}/ci-helper/verify" --work-dir "${{ github.workspace }}/update-e2e"'
-    - id: 'step-14'
+    - id: 'step-16'
       name: 'Upload desktop update E2E logs'
       uses: 'actions/upload-artifact@v4'
       with:
@@ -2691,57 +2712,67 @@ jobs:
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "anitorrent-load-test"'
     - id: 'step-6'
+      name: 'Check that MediaMP FFmpeg can run'
+      timeout-minutes: 5
+      shell: 'powershell'
+      run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "mediamp-ffmpeg-smoke-test"'
+    - id: 'step-7'
+      name: 'Check that MediaMP mpv can be loaded'
+      timeout-minutes: 5
+      shell: 'powershell'
+      run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "mediamp-mpv-load-test"'
+    - id: 'step-8'
       name: 'Check that Dandanplay APP ID is valid'
       timeout-minutes: 5
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "dandanplay-app-id"'
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-7'
+    - id: 'step-9'
       name: 'Check that sentryDsn is valid'
       timeout-minutes: 5
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "sentry-dsn"'
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-8'
+    - id: 'step-10'
       name: 'Check that OS touch and mouse input reach Compose'
       timeout-minutes: 5
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "windows-native-input-test"'
-    - id: 'step-9'
+    - id: 'step-11'
       name: 'Download update E2E runner (Attempt #1)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-x64'
         path: '${{ github.workspace }}/update-e2e-runner'
-    - id: 'step-10'
+    - id: 'step-12'
       name: 'Download update E2E runner (Attempt #2)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-x64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-9.outcome == ''failure'' }}'
-    - id: 'step-11'
+      if: '${{ steps.step-11.outcome == ''failure'' }}'
+    - id: 'step-13'
       name: 'Download update E2E runner (Attempt #3)'
       continue-on-error: false
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-x64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-10.outcome == ''failure'' }}'
-    - id: 'step-12'
+      if: '${{ steps.step-12.outcome == ''failure'' }}'
+    - id: 'step-14'
       name: 'Setup JDK 25 for the update E2E test'
       uses: 'gmitch215/setup-java@6d2c5e1f82f180ae79f799f0ed6e3e5efb4e664d'
       with:
         java-version: '25'
         distribution: 'microsoft'
-    - id: 'step-13'
+    - id: 'step-15'
       name: 'Desktop update E2E test'
       timeout-minutes: 40
       shell: 'bash'
       run: 'java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar "${{ github.workspace }}/update-e2e-runner/desktop-update-e2e.jar" --app "${{ github.workspace }}/ci-helper/verify" --work-dir "${{ github.workspace }}/update-e2e"'
-    - id: 'step-14'
+    - id: 'step-16'
       name: 'Upload desktop update E2E logs'
       uses: 'actions/upload-artifact@v4'
       with:
@@ -2794,50 +2825,55 @@ jobs:
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "mediamp-ffmpeg-smoke-test"'
     - id: 'step-5'
+      name: 'Check that MediaMP mpv can be loaded'
+      timeout-minutes: 5
+      shell: 'powershell'
+      run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "mediamp-mpv-load-test"'
+    - id: 'step-6'
       name: 'Check that bundled SQLite can be loaded'
       timeout-minutes: 5
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "sqlite-bundled-load-test"'
-    - id: 'step-6'
+    - id: 'step-7'
       name: 'Check that OS touch and mouse input reach Compose'
       timeout-minutes: 5
       shell: 'powershell'
       run: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "${{ github.workspace }}\ci-helper\verify" "windows-native-input-test"'
-    - id: 'step-7'
+    - id: 'step-8'
       name: 'Download update E2E runner (Attempt #1)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-    - id: 'step-8'
+    - id: 'step-9'
       name: 'Download update E2E runner (Attempt #2)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-7.outcome == ''failure'' }}'
-    - id: 'step-9'
+      if: '${{ steps.step-8.outcome == ''failure'' }}'
+    - id: 'step-10'
       name: 'Download update E2E runner (Attempt #3)'
       continue-on-error: false
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-windows-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-8.outcome == ''failure'' }}'
-    - id: 'step-10'
+      if: '${{ steps.step-9.outcome == ''failure'' }}'
+    - id: 'step-11'
       name: 'Setup JDK 25 for the update E2E test'
       uses: 'gmitch215/setup-java@6d2c5e1f82f180ae79f799f0ed6e3e5efb4e664d'
       with:
         java-version: '25'
         distribution: 'microsoft'
-    - id: 'step-11'
+    - id: 'step-12'
       name: 'Desktop update E2E test'
       timeout-minutes: 40
       shell: 'bash'
       run: 'java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar "${{ github.workspace }}/update-e2e-runner/desktop-update-e2e.jar" --app "${{ github.workspace }}/ci-helper/verify" --work-dir "${{ github.workspace }}/update-e2e"'
-    - id: 'step-12'
+    - id: 'step-13'
       name: 'Upload desktop update E2E logs'
       uses: 'actions/upload-artifact@v4'
       with:
@@ -2894,39 +2930,47 @@ jobs:
       timeout-minutes: 5
       run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg anitorrent-load-test'
     - id: 'step-6'
+      name: 'Check that MediaMP FFmpeg can run'
+      timeout-minutes: 5
+      run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg mediamp-ffmpeg-smoke-test'
+    - id: 'step-7'
+      name: 'Check that MediaMP mpv can be loaded'
+      timeout-minutes: 5
+      run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg mediamp-mpv-load-test'
+    - id: 'step-8'
       name: 'Check that Dandanplay APP ID is valid'
       timeout-minutes: 5
       run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg dandanplay-app-id'
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-7'
+    - id: 'step-9'
       name: 'Check that sentryDsn is valid'
       timeout-minutes: 5
       run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg sentry-dsn'
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-8'
+    - id: 'step-10'
       name: 'Download update E2E runner (Attempt #1)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-macos-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-    - id: 'step-9'
+    - id: 'step-11'
       name: 'Download update E2E runner (Attempt #2)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-macos-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-8.outcome == ''failure'' }}'
-    - id: 'step-10'
+      if: '${{ steps.step-10.outcome == ''failure'' }}'
+    - id: 'step-12'
       name: 'Download update E2E runner (Attempt #3)'
       continue-on-error: false
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-macos-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-9.outcome == ''failure'' }}'
-    - id: 'step-11'
+      if: '${{ steps.step-11.outcome == ''failure'' }}'
+    - id: 'step-13'
       name: 'Extract DMG for the update E2E test'
       shell: 'bash'
       run: |-
@@ -2936,18 +2980,18 @@ jobs:
         for app in "$MOUNT_POINT"/*.app; do ditto "$app" "extracted_dmg/$(basename "$app")"; done
         hdiutil detach "$MOUNT_POINT"
         ls -l extracted_dmg extracted_dmg/*/Contents/MacOS
-    - id: 'step-12'
+    - id: 'step-14'
       name: 'Setup JDK 25 for the update E2E test'
       uses: 'gmitch215/setup-java@6d2c5e1f82f180ae79f799f0ed6e3e5efb4e664d'
       with:
         java-version: '25'
         distribution: 'microsoft'
-    - id: 'step-13'
+    - id: 'step-15'
       name: 'Desktop update E2E test'
       timeout-minutes: 40
       shell: 'bash'
       run: 'java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar "${{ github.workspace }}/update-e2e-runner/desktop-update-e2e.jar" --app "${{ github.workspace }}/extracted_dmg" --work-dir "${{ github.workspace }}/update-e2e"'
-    - id: 'step-14'
+    - id: 'step-16'
       name: 'Upload desktop update E2E logs'
       uses: 'actions/upload-artifact@v4'
       with:
@@ -3004,39 +3048,47 @@ jobs:
       timeout-minutes: 5
       run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg anitorrent-load-test'
     - id: 'step-6'
+      name: 'Check that MediaMP FFmpeg can run'
+      timeout-minutes: 5
+      run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg mediamp-ffmpeg-smoke-test'
+    - id: 'step-7'
+      name: 'Check that MediaMP mpv can be loaded'
+      timeout-minutes: 5
+      run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg mediamp-mpv-load-test'
+    - id: 'step-8'
       name: 'Check that Dandanplay APP ID is valid'
       timeout-minutes: 5
       run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg dandanplay-app-id'
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-7'
+    - id: 'step-9'
       name: 'Check that sentryDsn is valid'
       timeout-minutes: 5
       run: '"$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg sentry-dsn'
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-8'
+    - id: 'step-10'
       name: 'Download update E2E runner (Attempt #1)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-macos-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-    - id: 'step-9'
+    - id: 'step-11'
       name: 'Download update E2E runner (Attempt #2)'
       continue-on-error: true
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-macos-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-8.outcome == ''failure'' }}'
-    - id: 'step-10'
+      if: '${{ steps.step-10.outcome == ''failure'' }}'
+    - id: 'step-12'
       name: 'Download update E2E runner (Attempt #3)'
       continue-on-error: false
       uses: 'actions/download-artifact@v4'
       with:
         name: 'ani-update-e2e-macos-aarch64'
         path: '${{ github.workspace }}/update-e2e-runner'
-      if: '${{ steps.step-9.outcome == ''failure'' }}'
-    - id: 'step-11'
+      if: '${{ steps.step-11.outcome == ''failure'' }}'
+    - id: 'step-13'
       name: 'Extract DMG for the update E2E test'
       shell: 'bash'
       run: |-
@@ -3046,18 +3098,18 @@ jobs:
         for app in "$MOUNT_POINT"/*.app; do ditto "$app" "extracted_dmg/$(basename "$app")"; done
         hdiutil detach "$MOUNT_POINT"
         ls -l extracted_dmg extracted_dmg/*/Contents/MacOS
-    - id: 'step-12'
+    - id: 'step-14'
       name: 'Setup JDK 25 for the update E2E test'
       uses: 'gmitch215/setup-java@6d2c5e1f82f180ae79f799f0ed6e3e5efb4e664d'
       with:
         java-version: '25'
         distribution: 'microsoft'
-    - id: 'step-13'
+    - id: 'step-15'
       name: 'Desktop update E2E test'
       timeout-minutes: 40
       shell: 'bash'
       run: 'java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar "${{ github.workspace }}/update-e2e-runner/desktop-update-e2e.jar" --app "${{ github.workspace }}/extracted_dmg" --work-dir "${{ github.workspace }}/update-e2e"'
-    - id: 'step-14'
+    - id: 'step-16'
       name: 'Upload desktop update E2E logs'
       uses: 'actions/upload-artifact@v4'
       with:
@@ -3105,6 +3157,25 @@ jobs:
         path: '${{ github.workspace }}/ci-helper/verify'
       if: '${{ steps.step-2.outcome == ''failure'' }}'
     - id: 'step-4'
+      name: 'Install desktop libraries the player links'
+      run: 'sudo apt-get update && sudo apt-get install -y libpulse0 libasound2t64 libvulkan1 libgl1 libegl1 libdrm2 libfontconfig1'
+    - id: 'step-5'
+      name: 'Check that MediaMP FFmpeg can run'
+      timeout-minutes: 5
+      shell: 'bash'
+      run: |-
+        ANI_APPIMAGE="${{ github.workspace }}/ci-helper/verify/ani-linux-x64.AppImage"
+        chmod +x "$ANI_APPIMAGE"
+        ANIMEKO_DESKTOP_TEST_TASK="mediamp-ffmpeg-smoke-test" "$ANI_APPIMAGE"
+    - id: 'step-6'
+      name: 'Check that MediaMP mpv can be loaded'
+      timeout-minutes: 5
+      shell: 'bash'
+      run: |-
+        ANI_APPIMAGE="${{ github.workspace }}/ci-helper/verify/ani-linux-x64.AppImage"
+        chmod +x "$ANI_APPIMAGE"
+        ANIMEKO_DESKTOP_TEST_TASK="mediamp-mpv-load-test" "$ANI_APPIMAGE"
+    - id: 'step-7'
       name: 'Check that Dandanplay APP ID is valid'
       timeout-minutes: 5
       shell: 'bash'
@@ -3113,7 +3184,7 @@ jobs:
         chmod +x "$ANI_APPIMAGE"
         ANIMEKO_DESKTOP_TEST_TASK="dandanplay-app-id" "$ANI_APPIMAGE"
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-5'
+    - id: 'step-8'
       name: 'Check that sentryDsn is valid'
       timeout-minutes: 5
       shell: 'bash'
@@ -3122,7 +3193,7 @@ jobs:
         chmod +x "$ANI_APPIMAGE"
         ANIMEKO_DESKTOP_TEST_TASK="sentry-dsn" "$ANI_APPIMAGE"
       if: '${{ (github.repository == ''open-ani/animeko'') && ((!(github.event_name == ''pull_request'')) || (github.event.pull_request.head.repo.full_name == github.repository)) }}'
-    - id: 'step-6'
+    - id: 'step-9'
       name: 'Check that bundled SQLite can be loaded'
       timeout-minutes: 5
       shell: 'bash'
@@ -3130,7 +3201,7 @@ jobs:
         ANI_APPIMAGE="${{ github.workspace }}/ci-helper/verify/ani-linux-x64.AppImage"
         chmod +x "$ANI_APPIMAGE"
         ANIMEKO_DESKTOP_TEST_TASK="sqlite-bundled-load-test" "$ANI_APPIMAGE"
-    - id: 'step-7'
+    - id: 'step-10'
       name: 'Check that JCEF can be initialized'
       timeout-minutes: 5
       shell: 'bash'

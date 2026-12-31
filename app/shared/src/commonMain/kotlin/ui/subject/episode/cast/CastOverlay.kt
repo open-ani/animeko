@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.video_player_cast_casting_to
+import me.him188.ani.app.ui.lang.video_player_cast_danmaku_hint
 import me.him188.ani.app.ui.lang.video_player_cast_relay_hint
 import me.him188.ani.app.ui.lang.video_player_cast_stop
 import me.him188.ani.app.ui.lang.video_player_cast_switch_device
@@ -54,11 +55,13 @@ internal fun CastBackdrop(modifier: Modifier = Modifier) {
  * 加载进度与错误仍由播放器原有的加载提示显示.
  *
  * @param isRelaying 视频由本机转发, 此时提示用户保持应用运行.
+ * @param hasDanmaku 弹幕由本机画进了视频, 同样需要保持应用运行.
  */
 @Composable
 internal fun CastStatus(
     deviceName: String,
     isRelaying: Boolean,
+    hasDanmaku: Boolean,
     onClickSwitchDevice: () -> Unit,
     onClickStop: () -> Unit,
     modifier: Modifier = Modifier,
@@ -85,9 +88,11 @@ internal fun CastStatus(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (isRelaying) {
+        if (isRelaying || hasDanmaku) {
             Text(
-                stringResource(Lang.video_player_cast_relay_hint),
+                stringResource(
+                    if (hasDanmaku) Lang.video_player_cast_danmaku_hint else Lang.video_player_cast_relay_hint,
+                ),
                 Modifier.padding(top = 4.dp),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

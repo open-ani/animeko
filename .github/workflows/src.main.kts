@@ -180,6 +180,10 @@ data class MatrixInstance(
     val composeResourceTriple: String,
     val runTests: Boolean = true,
     /**
+     * 运行 build-logic 自己的测试. 它们与平台无关, Build workflow 里恰好一台机器是 true.
+     */
+    val runBuildLogicTests: Boolean = false,
+    /**
      * 每种机器必须至少有一个是 true, 否则 release 时传不全
      */
     val uploadDesktopInstallers: Boolean = true,
@@ -471,6 +475,7 @@ run {
         runAndroidInstrumentedTests = true,
         composeResourceTriple = "linux-x64",
         runTests = true,
+        runBuildLogicTests = true,
         uploadDesktopInstallers = true,
         extraGradleArgs = listOf(
         ),
@@ -530,6 +535,9 @@ run {
             runAndroidInstrumentedTests = true,
         ),
     )
+    check(buildMatrixInstances.count { it.runBuildLogicTests } == 1) {
+        "Exactly one build machine must run the build-logic tests"
+    }
 
     releaseMatrixInstances = listOf(
         ghWin, // win installer
@@ -585,6 +593,7 @@ fun getBuildJobBody(matrix: MatrixInstance): JobBuilder<BuildJobOutputs>.() -> U
         if (!matrix.isUbuntu) {
             gradleCheck() // save time
         }
+        buildLogicTest()
         // Instrumented test 在单独的 job 中运行, 见 addAndroidInstrumentedTestJobs.
 
         cleanupTempFiles()
@@ -813,12 +822,16 @@ fun getVerifyJobBody(
             step = "Check that Anitorrent can be loaded",
             disabledOn = listOf(Runner.GithubUbuntu2404, Runner.GithubWindows11Arm64),
         ),
-        // Windows ARM64 FFmpeg uses a new packaging path; verify it explicitly because
-        // startup only logs native load failures.
+        // The app only logs native load failures at startup, so a runtime library that the OS cannot
+        // load would otherwise ship unnoticed. Both tasks load the packaged mediamp natives: FFmpegKit,
+        // and libmpv with the FFmpeg libraries it links.
         VerifyTask(
             name = "mediamp-ffmpeg-smoke-test",
             step = "Check that MediaMP FFmpeg can run",
-            enabledOnlyOn = listOf(Runner.GithubWindows11Arm64),
+        ),
+        VerifyTask(
+            name = "mediamp-mpv-load-test",
+            step = "Check that MediaMP mpv can be loaded",
         ),
         VerifyTask(
             name = "dandanplay-app-id",
@@ -924,6 +937,11 @@ fun getVerifyJobBody(
                     path = "${expr { github.workspace }}/ci-helper/verify",
                     _customVersion = "v8",
                 ),
+            )
+            // libmpv 与 FFmpeg 链接这些宿主库而不打包它们, 桌面系统一般都有; GitHub 的 runner 缺 libpulse 等.
+            run(
+                name = "Install desktop libraries the player links",
+                command = "sudo apt-get update && sudo apt-get install -y libpulse0 libasound2t64 libvulkan1 libgl1 libegl1 libdrm2 libfontconfig1",
             )
             tasksToExecute.forEach { task ->
                 val appimagePath =
@@ -2018,6 +2036,19 @@ class WithMatrix(
                     timeoutMinutes = 120,
                 )
             }
+        }
+    }
+
+    /**
+     * build-logic 是 included build, 按名字选任务 (`./gradlew test`) 不会选中它的任务, 要写出带 build 名的路径.
+     */
+    fun JobBuilder<*>.buildLogicTest() {
+        if (matrix.runBuildLogicTests) {
+            runGradle(
+                name = "Check (build-logic)",
+                tasks = arrayOf(":build-logic:test"),
+                timeoutMinutes = 30,
+            )
         }
     }
 

@@ -379,7 +379,16 @@ class TvPlayerI18nUiTest {
         runAniComposeUiTest {
             val fixture = Fixture("en-US").apply {
                 fontScale = 1.3f
-                state = state.copy(options = state.options.copy(enhancementMode = VideoEnhancementMode.PERFORMANCE))
+                state = state.copy(
+                    options = state.options.copy(
+                        enhancementMode = VideoEnhancementMode.PERFORMANCE,
+                        enhancementModes = listOf(
+                            VideoEnhancementMode.OFF,
+                            VideoEnhancementMode.PERFORMANCE,
+                            VideoEnhancementMode.QUALITY,
+                        ),
+                    ),
+                )
             }
             showPlayer(fixture)
             onNodeWithTag("tv-player-chip-VideoSettings").performSemanticsAction(SemanticsActions.RequestFocus) { it() }

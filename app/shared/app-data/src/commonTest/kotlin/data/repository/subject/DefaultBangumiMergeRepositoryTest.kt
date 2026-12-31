@@ -84,6 +84,7 @@ class DefaultBangumiMergeRepositoryTest {
 
         override fun subjectCollectionCountsFlow(): Flow<SubjectCollectionCounts?> = unsupported()
         override fun subjectCollectionFlow(subjectId: Int): Flow<SubjectCollectionInfo> = unsupported()
+        override suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo? = unsupported()
         override fun subjectCollectionsPager(
             query: CollectionsFilterQuery,
             pagingConfig: PagingConfig,

@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.flowOf
 import me.him188.ani.app.domain.cast.CastDevice
 import me.him188.ani.app.platform.LocalContext
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBarPadding
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_close
 import me.him188.ani.app.ui.lang.video_player_cast
@@ -68,8 +69,11 @@ import me.him188.ani.app.ui.lang.video_player_cast_always_relay
 import me.him188.ani.app.ui.lang.video_player_cast_always_relay_description
 import me.him188.ani.app.ui.lang.video_player_cast_check_permission
 import me.him188.ani.app.ui.lang.video_player_cast_connected
+import me.him188.ani.app.ui.lang.video_player_cast_danmaku
+import me.him188.ani.app.ui.lang.video_player_cast_danmaku_description
 import me.him188.ani.app.ui.lang.video_player_cast_devices
 import me.him188.ani.app.ui.lang.video_player_cast_limitations
+import me.him188.ani.app.ui.lang.video_player_cast_limitations_subtitles
 import me.him188.ani.app.ui.lang.video_player_cast_no_devices
 import me.him188.ani.app.ui.lang.video_player_cast_open_settings
 import me.him188.ani.app.ui.lang.video_player_cast_permission_required
@@ -86,6 +90,7 @@ internal const val TAG_CAST_SHEET = "CastSheet"
 internal const val TAG_CAST_DEVICE_ITEM = "CastDeviceItem"
 internal const val TAG_CAST_STOP = "CastStop"
 internal const val TAG_CAST_ALWAYS_RELAY = "CastAlwaysRelay"
+internal const val TAG_CAST_DANMAKU = "CastDanmaku"
 internal const val TAG_CAST_VOLUME = "CastVolume"
 internal const val TAG_CAST_GRANT_PERMISSION = "CastGrantPermission"
 internal const val TAG_CAST_CHECK_PERMISSION = "CastCheckPermission"
@@ -126,6 +131,8 @@ fun EpisodeVideoSideSheets.CastSheet(
     val castPlayer by state.castPlayer.collectAsStateWithLifecycle()
     val volume by remember(castPlayer) { castPlayer?.volume ?: flowOf(null) }.collectAsStateWithLifecycle(null)
     val alwaysRelay by state.alwaysRelay.collectAsStateWithLifecycle(false)
+    val danmaku by state.danmaku.collectAsStateWithLifecycle(false)
+    val danmakuSupported by state.danmakuSupported.collectAsStateWithLifecycle(false)
 
     val content: @Composable () -> Unit = {
         CastSheetContent(
@@ -133,6 +140,8 @@ fun EpisodeVideoSideSheets.CastSheet(
             devices = devices,
             volume = volume,
             alwaysRelay = alwaysRelay,
+            danmaku = danmaku,
+            danmakuSupported = danmakuSupported,
             permissionDenied = permissionGranted == false,
             permissionUnknown = state.mayLackLocalNetworkPermission,
             onClickDevice = {
@@ -145,6 +154,7 @@ fun EpisodeVideoSideSheets.CastSheet(
             },
             onVolumeChange = { castPlayer?.setVolume(it) },
             onAlwaysRelayChange = state::setAlwaysRelay,
+            onDanmakuChange = state::setDanmaku,
             onRequestPermission = { state.openPermissionSettings(context) },
             Modifier.testTag(TAG_CAST_SHEET),
         )
@@ -166,7 +176,9 @@ fun EpisodeVideoSideSheets.CastSheet(
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+            // iOS 的弹窗图层有时用无限高度测量 sheet; fillMaxHeight 不限制无限的高度, 里面的设备列表 (verticalScroll) 会因此闪退.
             modifier = Modifier
+                .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
                 .desktopTitleBarPadding()
                 .statusBarsPadding(),
         ) {
@@ -180,6 +192,8 @@ fun EpisodeVideoSideSheets.CastSheet(
 /**
  * @param castingDevice 正在投屏到的设备.
  * @param volume 正在投屏的设备的音量 (`0..100`), 不支持调节或尚未取得时为 `null`.
+ * @param danmaku 设置项 "在电视上显示弹幕" 的值.
+ * @param danmakuSupported 本机能否把弹幕画进视频. 不能时不显示这个设置项, 并说明电视上没有弹幕.
  * @param permissionDenied 用户拒绝了访问局域网的权限, 此时无法搜索设备.
  * @param permissionUnknown 系统不告诉应用用户是否允许了访问局域网. 搜不到设备时提示用户去系统设置里检查.
  * @param onRequestPermission 用户想要到系统设置里授权.
@@ -190,12 +204,15 @@ internal fun CastSheetContent(
     devices: List<CastDevice>,
     volume: Int?,
     alwaysRelay: Boolean,
+    danmaku: Boolean,
+    danmakuSupported: Boolean,
     permissionDenied: Boolean,
     permissionUnknown: Boolean,
     onClickDevice: (CastDevice) -> Unit,
     onStopCasting: () -> Unit,
     onVolumeChange: (Int) -> Unit,
     onAlwaysRelayChange: (Boolean) -> Unit,
+    onDanmakuChange: (Boolean) -> Unit,
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -334,6 +351,21 @@ internal fun CastSheetContent(
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
+        if (danmakuSupported) {
+            ListItem(
+                headlineContent = { Text(stringResource(Lang.video_player_cast_danmaku)) },
+                modifier = Modifier.clickable { onDanmakuChange(!danmaku) },
+                supportingContent = { Text(stringResource(Lang.video_player_cast_danmaku_description)) },
+                trailingContent = {
+                    Switch(
+                        checked = danmaku,
+                        onCheckedChange = onDanmakuChange,
+                        Modifier.testTag(TAG_CAST_DANMAKU),
+                    )
+                },
+                colors = listItemColors,
+            )
+        }
         ListItem(
             headlineContent = { Text(stringResource(Lang.video_player_cast_always_relay)) },
             modifier = Modifier.clickable { onAlwaysRelayChange(!alwaysRelay) },
@@ -349,7 +381,9 @@ internal fun CastSheetContent(
         )
 
         Text(
-            stringResource(Lang.video_player_cast_limitations),
+            stringResource(
+                if (danmakuSupported) Lang.video_player_cast_limitations_subtitles else Lang.video_player_cast_limitations,
+            ),
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

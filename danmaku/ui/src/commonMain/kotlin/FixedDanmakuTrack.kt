@@ -55,9 +55,11 @@ internal class FixedDanmakuTrack<T : SizeSpecifiedDanmaku>(
         if (currentDanmaku != null || pendingDanmaku != null) return false
         // 未放置的弹幕一定可以放置
         if (placeFrameTimeNanos == DanmakuTrack.NOT_PLACED) return true
-        // 当前没有正在显示的弹幕并且弹幕可以被显示
-        return frameTimeNanosState.longValue - placeFrameTimeNanos < durationMillis.longValue
+        return !isExpired(placeFrameTimeNanos)
     }
+
+    private fun isExpired(placeFrameTimeNanos: Long): Boolean =
+        frameTimeNanosState.longValue - placeFrameTimeNanos >= durationMillis.longValue * 1_000_000L
 
     /**
      * 设置待发送的弹幕. 当前弹幕显示完后一定显示这条弹幕.
@@ -84,8 +86,7 @@ internal class FixedDanmakuTrack<T : SizeSpecifiedDanmaku>(
 
     override fun tick() {
         val current = currentDanmaku ?: return
-        val danmakuTime = current.placeFrameTimeNanos
-        if (frameTimeNanosState.longValue - danmakuTime >= durationMillis.longValue * 1_000_000) {
+        if (isExpired(current.placeFrameTimeNanos)) {
             currentDanmaku = null
 
             val pending = pendingDanmaku

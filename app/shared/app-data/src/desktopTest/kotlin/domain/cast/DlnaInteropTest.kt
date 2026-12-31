@@ -19,6 +19,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -33,6 +34,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
+import me.him188.ani.app.domain.cast.danmaku.CastDanmakuStyle
 import me.him188.ani.app.domain.cast.dlna.DlnaRendererClient
 import me.him188.ani.app.domain.cast.dlna.DlnaTransportState
 import me.him188.ani.app.domain.cast.dlna.JvmSsdpTransport
@@ -41,12 +44,18 @@ import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider
 import me.him188.ani.app.domain.media.hls.PlatformHlsPlaybackPreparer
 import me.him188.ani.app.domain.media.player.data.AniSystemFileMediaData
 import me.him188.ani.app.domain.settings.NoProxyProvider
+import me.him188.ani.danmaku.api.DanmakuContent
+import me.him188.ani.danmaku.api.DanmakuInfo
+import me.him188.ani.danmaku.api.DanmakuLocation
+import me.him188.ani.danmaku.api.DanmakuServiceId
+import me.him188.ani.danmaku.ui.DanmakuConfig
 import me.him188.ani.utils.ktor.createDefaultHttpClient
 import me.him188.ani.utils.ktor.engineDirectConnection
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.PlaybackException
 import org.openani.mediamp.errorOrNull
+import org.openani.mediamp.ffmpeg.FFmpegKit
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.SystemFileMediaData
 import org.openani.mediamp.source.UriMediaData
@@ -89,6 +98,8 @@ import kotlin.time.TimeSource
  *   可以再放一份 `hls-ad/index.m3u8`: 同样的内容, 在第 28 秒处用 `#EXT-X-DISCONTINUITY` 插入一段另行编码的广告.
  * - `ANI_CAST_INTEROP_MPV_SOCKET` (可选): 设备用 mpv 播放时 (例如 Macast), mpv 的 IPC socket 路径.
  *   给出后测试直接向播放器核对播放位置与暂停状态, 而不只是相信设备经 UPnP 上报的值.
+ * - `ANI_CAST_INTEROP_SCREENSHOTS` (可选): 一个目录. 给出了它和 mpv 的 socket 时, 把弹幕画进画面的用例把 mpv 的画面存到这里,
+ *   供人查看弹幕画得对不对.
  *
  * 测试会让设备实际播放这些片段, 所以不要对着别人正在看的电视运行.
  */
@@ -509,6 +520,70 @@ class DlnaInteropTest {
         closeAndAwaitStopped(player)
     }
 
+    @Test
+    fun `draws danmaku into the video`() = withInterop {
+        assumeTrue(danmakuSupported, "This machine cannot draw danmaku into the video")
+        val player = newPlayer()
+        player.mediaOptions = CastMediaOptions(title = "Interop danmaku", danmaku = flowOf(interopDanmaku()))
+
+        player.setMediaData(fileMedia("clip.mkv"), playWhenReady = true, startPositionMillis = 20_000)
+        trace(player)
+
+        assertEquals(MediaStatus.Ready, player.state.value.mediaStatus)
+        assertTrue(player.hasDanmaku.value)
+        assertTrue(player.isRelaying.value)
+        val uri = assertNotNull(remote.getPositionInfo().trackUri)
+        assertTrue(uri.startsWith("http://${origin.host}:"), "the device should fetch from this machine, got $uri")
+        assertTrue(uri.endsWith("/video.m3u8"), uri)
+        mpv?.let { ipc -> awaitUntil("mpv to open the transcoded address", player) { ipc.path() == uri } }
+
+        // 设备拿到的是列出了全部分片的播放列表: 它知道总时长, 并从接续的位置开始播
+        awaitUntil("playback to advance from the start position", player, timeout = 30.seconds) {
+            player.currentPositionMillis.value >= 22_000
+        }
+        assertTrue(awaitDuration(player) >= 45_000)
+        delay(3.seconds)
+        assertPositionWithin(player, 22_000L..45_000L)
+        saveScreenshot("danmaku-playing")
+
+        // 往后跳到还没有转码的地方, 再跳回已经丢弃的地方
+        onMain { player.seekTo(40_000) }
+        awaitUntil("device to land on the forward seek target", player, timeout = 30.seconds) {
+            devicePositionMillis() in 39_000L..46_000L
+        }
+        onMain { player.seekTo(5_000) }
+        awaitUntil("device to land on the backward seek target", player, timeout = 30.seconds) {
+            devicePositionMillis() in 4_000L..10_000L
+        }
+        delay(3.seconds)
+        assertPositionWithin(player, 6_000L..18_000L)
+        saveScreenshot("danmaku-after-seeking")
+
+        closeAndAwaitStopped(player)
+    }
+
+    @Test
+    fun `plays a transcoded video to the end`() = withInterop {
+        assumeTrue(danmakuSupported, "This machine cannot draw danmaku into the video")
+        val player = newPlayer()
+        player.mediaOptions = CastMediaOptions(danmaku = flowOf(interopDanmaku()))
+
+        player.setMediaData(fileMedia("clip.mkv"), playWhenReady = true, startPositionMillis = 0)
+        trace(player)
+        val duration = awaitDuration(player)
+        awaitUntil("playback to start", player, timeout = 30.seconds) { player.currentPositionMillis.value >= 1_000 }
+
+        onMain { player.seekTo(duration - 8_000) }
+
+        // 最后一个分片比别的短, 设备照样播到结尾并停下
+        awaitUntil("media to end", player, timeout = 40.seconds) {
+            player.state.value.mediaStatus == MediaStatus.Ended
+        }
+        assertEquals(null, player.state.value.errorOrNull)
+
+        closeAndAwaitStopped(player)
+    }
+
     // region fixture
 
     private class Interop(
@@ -517,7 +592,10 @@ class DlnaInteropTest {
         /** 独立于被测播放器的另一个控制端, 相当于电视遥控器或另一个投屏应用. */
         val remote: DlnaRendererClient,
         val mpv: MpvIpc?,
+        /** 本机能否把弹幕画进视频. */
+        val danmakuSupported: Boolean,
         private val mediaDirectory: File,
+        private val screenshotDirectory: File?,
         private val service: DlnaCastService,
         private val scope: CoroutineScope,
     ) {
@@ -538,6 +616,33 @@ class DlnaInteropTest {
 
         fun log(message: String) {
             println("[interop +${startedAt.elapsedNow().inWholeMilliseconds}ms] $message")
+        }
+
+        /** 一批铺满前一分钟的弹幕. */
+        fun interopDanmaku(): CastDanmaku {
+            val texts = listOf("哈哈哈哈", "前方高能", "这也太好看了吧", "awsl", "2333333", "名场面", "完结撒花~")
+            val colors = listOf(0xFFFFFF, 0xFFFFFF, 0xFF3333, 0x66CCFF, 0xFFFF00)
+            val items = List(240) { index ->
+                DanmakuInfo(
+                    id = "interop-$index",
+                    serviceId = DanmakuServiceId.Animeko,
+                    senderId = "interop",
+                    content = DanmakuContent(
+                        playTimeMillis = index * 250L,
+                        color = colors[index % colors.size],
+                        text = texts[index % texts.size],
+                        location = if (index % 12 == 0) DanmakuLocation.TOP else DanmakuLocation.NORMAL,
+                    ),
+                )
+            }
+            return CastDanmaku(items, CastDanmakuStyle.from(DanmakuConfig.Default))
+        }
+
+        /** 设备用 mpv 播放并且指定了存放截图的目录时, 把它此刻的画面存下来, 供人查看弹幕画得对不对. */
+        fun saveScreenshot(name: String) {
+            val file = File(screenshotDirectory ?: return, "$name.png")
+            mpv?.screenshot(file) ?: return
+            log("screenshot: $file")
         }
 
         /** 每秒记录一次播放器与设备的状态, 失败时用来还原经过. */
@@ -588,6 +693,8 @@ class DlnaInteropTest {
             assertTrue(File(mediaDirectory, name).isFile, "$mediaPath should contain $name")
         }
         val mpv = System.getenv("ANI_CAST_INTEROP_MPV_SOCKET")?.takeIf { it.isNotBlank() }?.let(::MpvIpc)
+        val screenshotDirectory = System.getenv("ANI_CAST_INTEROP_SCREENSHOTS")?.takeIf { it.isNotBlank() }
+            ?.let { File(it).apply { mkdirs() } }
 
         runBlocking {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -597,6 +704,8 @@ class DlnaInteropTest {
                 expectSuccess = false
             }
             try {
+                // 应用启动时做的事: 让内置的 FFmpeg 找到它的运行库
+                FFmpegKit.useDefaultRuntimeLibraryDirectory()
                 val service = DlnaCastService(provider, PlatformHlsPlaybackPreparer(provider), scope)
                 val device = withTimeoutOrNull(20.seconds) {
                     service.discovery.devices
@@ -607,7 +716,11 @@ class DlnaInteropTest {
                 val remote = DlnaRendererClient(lanClient, device)
 
                 FileOrigin(mediaDirectory, localAddress).use { origin ->
-                    val interop = Interop(device, origin, remote, mpv, mediaDirectory, service, scope)
+                    val interop = Interop(
+                        device, origin, remote, mpv,
+                        danmakuSupported = service.danmakuSupport.isSupported(),
+                        mediaDirectory, screenshotDirectory, service, scope,
+                    )
                     interop.log("device: $device")
                     try {
                         withTimeout(timeout) { interop.block() }
@@ -783,6 +896,11 @@ private class MpvIpc(private val socketPath: String) {
     }
 
     fun timePos(): Double? = property("time-pos")?.toDoubleOrNull()
+
+    /** 把正在显示的那一帧存到 [file]. */
+    fun screenshot(file: File) {
+        request("""{"command":["screenshot-to-file",${JsonPrimitive(file.path)},"video"],"request_id":7}""")
+    }
     fun paused(): Boolean? = property("pause")?.toBooleanStrictOrNull()
     fun path(): String? = property("path")
 

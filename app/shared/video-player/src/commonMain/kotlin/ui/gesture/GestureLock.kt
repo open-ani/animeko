@@ -35,11 +35,16 @@ import kotlinx.coroutines.delay
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.input.LocalActiveInputSource
 import me.him188.ani.app.ui.foundation.theme.slightlyWeaken
+import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.video_player_lock_screen
+import me.him188.ani.app.ui.lang.video_player_unlock_screen
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.PlaybackSpeedControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerFullscreenState
+import me.him188.ani.app.videoplayer.ui.PlayerTooltip
 import me.him188.ani.app.videoplayer.ui.progress.PlayerProgressSliderState
+import org.jetbrains.compose.resources.stringResource
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.features.PlaybackSpeed
 import kotlin.time.Duration.Companion.seconds
@@ -72,17 +77,24 @@ fun GestureLock(
         color = MaterialTheme.colorScheme.background.copy(0.05f),
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.slightlyWeaken()),
     ) {
-        IconButton(onClick) {
-            val color = if (isLocked) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                Color.White
-            }
-            CompositionLocalProvider(LocalContentColor provides color) {
-                if (isLocked) {
-                    Icon(Icons.Outlined.Lock, contentDescription = "UnLock screen")
+        val text = if (isLocked) {
+            stringResource(Lang.video_player_unlock_screen)
+        } else {
+            stringResource(Lang.video_player_lock_screen)
+        }
+        PlayerTooltip(text) {
+            IconButton(onClick) {
+                val color = if (isLocked) {
+                    MaterialTheme.colorScheme.primary
                 } else {
-                    Icon(Icons.Outlined.LockOpen, contentDescription = "Lock screen")
+                    Color.White
+                }
+                CompositionLocalProvider(LocalContentColor provides color) {
+                    if (isLocked) {
+                        Icon(Icons.Outlined.Lock, contentDescription = text)
+                    } else {
+                        Icon(Icons.Outlined.LockOpen, contentDescription = text)
+                    }
                 }
             }
         }

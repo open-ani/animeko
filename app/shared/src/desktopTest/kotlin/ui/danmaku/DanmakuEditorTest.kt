@@ -29,10 +29,13 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.network.danmaku.DanmakuRejectedException
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
+import me.him188.ani.app.ui.framework.boundsInNormalAndUnboundedDialogLayers
+import me.him188.ani.app.ui.framework.hasPaneTitle
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.subject.episode.DetachedDanmakuEditorSheet
 import me.him188.ani.danmaku.api.DanmakuContent
@@ -159,6 +162,24 @@ class DanmakuEditorTest {
             assertEquals(1, dismissed)
             assertEquals("", state.text)
         }
+    }
+
+    /**
+     * iOS 的弹窗图层有时用无限高度测量 sheet (#3724). 编辑器是 verticalScroll 的 Column, 不能因此闪退, sheet 仍在原来的位置.
+     */
+    @Test
+    fun `phone sheet measures in an unbounded dialog layer`() {
+        val (normal, unbounded) = boundsInNormalAndUnboundedDialogLayers(hasPaneTitle()) {
+            ProvideCompositionLocalsForPreview {
+                DetachedDanmakuEditorSheet(
+                    remember { DanmakuEditorState(onPost = { error("not sent") }, onPostSuccess = {}) },
+                    currentPositionMillis = { 0L },
+                    onDismiss = {},
+                )
+            }
+        }
+        assertTrue(normal.top >= 0.dp && normal.top < 768.dp, "normal=$normal")
+        assertEquals(normal, unbounded)
     }
 
     @Test

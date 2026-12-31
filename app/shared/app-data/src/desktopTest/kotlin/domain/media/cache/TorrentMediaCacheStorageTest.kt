@@ -51,6 +51,7 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -407,6 +408,30 @@ class TorrentMediaCacheStorageTest : AbstractTorrentMediaCacheEngineTest() {
         available.value = true
         runCurrent()
         assertSame(cache, restored.listFlow.value.single())
+    }
+
+    @Test
+    fun `an unavailable save directory fails new downloads and keeps the records`() = runTest {
+        val original = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        original.cache(testMedia, mediaCacheMetadata(), resume = false)
+        original.close()
+
+        // 网络盘没有挂载: 父路径是普通文件, 保存目录无法创建.
+        val offlineDrive = dir.resolve("offline-drive").apply { writeText("") }
+        val engine = createTestAnitorrentEngine(coroutineContext, saveDir = offlineDrive.resolve("anitorrent"))
+        val restored = createStorage(createEngine(engine = engine, onDownloadStarted = { it.onTorrentChecked() }))
+        restored.restorePersistedCaches()
+        advanceUntilIdle()
+
+        // 新的下载报错, 不在不可用的目录上开始任务. cache 要等启动时的恢复结束才能拿到锁.
+        assertFailsWith<IllegalStateException> {
+            restored.cache(testMedia, mediaCacheMetadata(episodeId = "2"), resume = false)
+        }
+        // 这次运行不恢复, 记录保留到目录可用时.
+        assertTrue(restored.listFlow.value.isEmpty())
+        assertTrue(restored.hasRecordForMedia(testMedia.mediaId))
+        assertNotNull(torrentInfoDatabase.get(testMedia.mediaId))
+        assertEquals(listOf("1"), metadataFlow.first().map { it.metadata.episodeId })
     }
 
     private suspend fun TorrentMediaCacheEngine.TorrentMediaCache.requestingPriority(): FilePriority {
