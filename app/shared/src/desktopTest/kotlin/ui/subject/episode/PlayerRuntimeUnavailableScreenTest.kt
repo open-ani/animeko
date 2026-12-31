@@ -212,8 +212,9 @@ class PlayerRuntimeUnavailableScreenTest {
         }
 
         assertTrue(onNodeWithTag(PlayerRuntimeUnavailableTestTags.LOADING).exists())
-        // 加载一直没有结束时也能返回
-        assertTrue(onNodeWithTag(BACK).exists())
+        // 加载一直没有结束时也能返回.
+        // Windows 上顶栏外层的 WindowDragArea 带双击最大化的 clickable, 会合并子节点的语义, 所以查未合并的树.
+        assertTrue(onNodeWithTag(BACK, useUnmergedTree = true).exists())
         assertTrue(onNodeWithTag(CONTENT).doesNotExist())
     }
 
