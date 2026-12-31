@@ -68,6 +68,7 @@ import me.him188.ani.app.ui.lang.episode_player_unavailable_directory
 import me.him188.ani.app.ui.lang.episode_player_unavailable_error_code
 import me.him188.ani.app.ui.lang.episode_player_unavailable_exception
 import me.him188.ani.app.ui.lang.episode_player_unavailable_failed_file
+import me.him188.ani.app.ui.lang.episode_player_unavailable_failed_file_or_dependency
 import me.him188.ani.app.ui.lang.episode_player_unavailable_missing_files
 import me.him188.ani.app.ui.lang.episode_player_unavailable_open_website
 import me.him188.ani.app.ui.lang.episode_player_unavailable_solution_antivirus
@@ -80,6 +81,7 @@ import me.him188.ani.app.ui.settings.tabs.AniHelperDestination
 import me.him188.ani.app.videoplayer.player.PlayerRuntimeFailure
 import me.him188.ani.app.videoplayer.player.PlayerRuntimeState
 import me.him188.ani.app.videoplayer.player.PlayerRuntimeStatus
+import me.him188.ani.app.videoplayer.player.formatSystemErrorMessage
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.logger
 import org.jetbrains.compose.resources.stringResource
@@ -95,6 +97,7 @@ object PlayerRuntimeUnavailableTestTags {
 
 /**
  * 播放器原生组件可用时才组合 [content]; 不可用时显示 [PlayerRuntimeUnavailableScreen], 还在加载时显示进度.
+ * 后两种页面的顶栏都显示 [navigationIcon].
  *
  * [content] 会创建播放器 (例如 [EpisodeViewModel]), 组件不可用时它不进入组合, 应用的其他页面照常使用.
  */
@@ -109,12 +112,7 @@ fun PlayerRuntimeGate(
         PlayerRuntimeState.Available -> content()
 
         PlayerRuntimeState.Loading -> {
-            Box(
-                modifier.fillMaxSize().testTag(PlayerRuntimeUnavailableTestTags.LOADING),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
+            PlayerRuntimeLoadingScreen(modifier, navigationIcon = navigationIcon)
         }
 
         is PlayerRuntimeState.Unavailable -> {
@@ -123,6 +121,32 @@ fun PlayerRuntimeGate(
                 modifier,
                 navigationIcon = navigationIcon,
             )
+        }
+    }
+}
+
+/**
+ * 应用启动后原生组件还没有加载完时代替播放页显示. 有返回按钮, 加载一直没有结束时也能离开.
+ */
+@Composable
+private fun PlayerRuntimeLoadingScreen(
+    modifier: Modifier = Modifier,
+    navigationIcon: @Composable () -> Unit = {},
+) {
+    Scaffold(
+        modifier = modifier.testTag(PlayerRuntimeUnavailableTestTags.LOADING),
+        topBar = {
+            AniTopAppBar(
+                title = {},
+                navigationIcon = navigationIcon,
+                colors = AniThemeDefaults.topAppBarColors(),
+                windowInsets = AniWindowInsets.forTopAppBarWithoutDesktopTitle(),
+            )
+        },
+        containerColor = AniThemeDefaults.pageContentBackgroundColor,
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
         }
     }
 }
@@ -226,7 +250,13 @@ private fun PlayerRuntimeFailureCause(failure: PlayerRuntimeFailure) {
                         stringResource(Lang.episode_player_unavailable_failed_file, failedFile),
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    val message = failure.systemErrorMessage.orEmpty()
+                    // Windows 的说明里 %1 指加载失败的模块. 文件本身能加载时, 出错的可能是它依赖的文件
+                    val subject = if (failure.systemErrorMayBeCausedByDependency) {
+                        stringResource(Lang.episode_player_unavailable_failed_file_or_dependency, failedFile)
+                    } else {
+                        failedFile
+                    }
+                    val message = failure.formatSystemErrorMessage(subject).orEmpty()
                     val code = failure.systemErrorCode
                     Text(
                         if (code != null) {

@@ -27,6 +27,30 @@ class MpvRuntimeStatus : PlayerRuntimeStatus {
     fun markUnavailable(failure: PlayerRuntimeFailure) {
         _state.value = PlayerRuntimeState.Unavailable(failure)
     }
+
+    /**
+     * 运行加载 mpv 的 [load], 保证它结束后状态不再是 [PlayerRuntimeState.Loading], 否则播放页会一直显示加载中.
+     *
+     * [load] 自己用 [markAvailable] 或 [markUnavailable] 记下结果. 它没有记下结果就抛出了异常 (例如加载之前的启动步骤失败,
+     * 或诊断本身出错) 时, 用这个异常标记为不可用, 再把异常抛出. 它没有记下结果就返回时, 也标记为不可用.
+     *
+     * @param appVersion 写进复制的诊断信息里.
+     */
+    suspend fun trackLoading(appVersion: String, load: suspend () -> Unit) {
+        try {
+            load()
+        } catch (e: Throwable) {
+            markUnavailableIfLoading(e, appVersion)
+            throw e
+        }
+        markUnavailableIfLoading(IllegalStateException("Loading the mpv runtime finished without a result"), appVersion)
+    }
+
+    private fun markUnavailableIfLoading(cause: Throwable, appVersion: String) {
+        if (_state.value != PlayerRuntimeState.Loading) return
+        val failure = createMpvRuntimeFailure(cause, null, appVersion)
+        _state.compareAndSet(PlayerRuntimeState.Loading, PlayerRuntimeState.Unavailable(failure))
+    }
 }
 
 /**
@@ -56,10 +80,10 @@ fun createMpvRuntimeFailure(
                 appendLine("Missing files (${diagnosis.missingFiles.size}): ${diagnosis.missingFiles.joinToString(", ")}")
             }
             if (loadFailure == null) {
-                appendLine("First load failure: none, every present file loads")
+                appendLine("First load failure: none, every present library loads")
             } else {
                 val code = loadFailure.error.code?.let { "error $it: " }.orEmpty()
-                appendLine("First load failure: ${loadFailure.fileName}: $code${loadFailure.error.message}")
+                appendLine("First load failure: ${loadFailure.fileName}: $code${loadFailure.describeError()}")
             }
         }
         appendLine("Exception:")
@@ -71,6 +95,7 @@ fun createMpvRuntimeFailure(
         failedFile = loadFailure?.fileName,
         systemErrorCode = loadFailure?.error?.code,
         systemErrorMessage = loadFailure?.error?.message,
+        systemErrorMayBeCausedByDependency = loadFailure?.error?.mayBeCausedByDependency == true,
         exceptionMessage = cause.toString(),
         details = details,
     )

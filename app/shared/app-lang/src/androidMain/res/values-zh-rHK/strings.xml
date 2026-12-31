@@ -175,6 +175,7 @@
     <string name="episode_player_unavailable_description">影片播放組件 (mpv) 未能載入，暫時無法播放影片。瀏覽、搜尋和設置等其他功能不受影響。</string>
     <string name="episode_player_unavailable_cause">原因</string>
     <string name="episode_player_unavailable_failed_file">無法載入 %1$s</string>
+    <string name="episode_player_unavailable_failed_file_or_dependency">%1$s 或它依賴的檔案</string>
     <string name="episode_player_unavailable_error_code">錯誤代碼 %1$d：%2$s</string>
     <string name="episode_player_unavailable_missing_files">缺少 %1$d 個檔案：%2$s</string>
     <string name="episode_player_unavailable_exception">錯誤訊息：%1$s</string>

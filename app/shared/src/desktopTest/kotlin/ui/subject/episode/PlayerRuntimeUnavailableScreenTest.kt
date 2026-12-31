@@ -39,10 +39,16 @@ import me.him188.ani.app.ui.lang.episode_player_unavailable_directory
 import me.him188.ani.app.ui.lang.episode_player_unavailable_error_code
 import me.him188.ani.app.ui.lang.episode_player_unavailable_exception
 import me.him188.ani.app.ui.lang.episode_player_unavailable_failed_file
+import me.him188.ani.app.ui.lang.episode_player_unavailable_failed_file_or_dependency
 import me.him188.ani.app.ui.lang.episode_player_unavailable_missing_files
 import me.him188.ani.app.videoplayer.player.PlayerRuntimeFailure
+import me.him188.ani.app.videoplayer.player.MpvRuntimeStatus
 import me.him188.ani.app.videoplayer.player.PlayerRuntimeState
+import me.him188.ani.app.videoplayer.player.PlayerRuntimeStatus
 import org.jetbrains.compose.resources.getString
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -50,6 +56,7 @@ import kotlin.test.assertTrue
 class PlayerRuntimeUnavailableScreenTest {
     private companion object {
         const val CONTENT = "player-content"
+        const val BACK = "back"
     }
 
     private val failure = PlayerRuntimeFailure(
@@ -58,6 +65,7 @@ class PlayerRuntimeUnavailableScreenTest {
         failedFile = "libmpv-2.dll",
         systemErrorCode = 126,
         systemErrorMessage = "找不到指定的模块。",
+        systemErrorMayBeCausedByDependency = false,
         exceptionMessage = "java.lang.UnsatisfiedLinkError: garbled",
         details = "mpv runtime failed to load\nMissing files (1): libass-9.dll",
     )
@@ -103,6 +111,7 @@ class PlayerRuntimeUnavailableScreenTest {
             failedFile = null,
             systemErrorCode = null,
             systemErrorMessage = null,
+            systemErrorMayBeCausedByDependency = false,
             exceptionMessage = "java.lang.IllegalStateException: mpv native runtime not found",
             details = "details",
         )
@@ -146,6 +155,129 @@ class PlayerRuntimeUnavailableScreenTest {
         assertTrue(onNodeWithTag(CONTENT).exists())
         assertTrue(onNodeWithTag(PlayerRuntimeUnavailableTestTags.LOADING).doesNotExist())
         assertTrue(onNodeWithTag(PlayerRuntimeUnavailableTestTags.PAGE).doesNotExist())
+    }
+
+    @Test
+    fun `windows error text names the failed file or a file it depends on`() = runAniComposeUiTest {
+        fun bad(file: String, mayBeCausedByDependency: Boolean) = PlayerRuntimeFailure(
+            runtimeDirectory = "D:\\Ani\\app",
+            missingFiles = emptyList(),
+            failedFile = file,
+            systemErrorCode = 193,
+            systemErrorMessage = "%1 不是有效的 Win32 应用程序。",
+            systemErrorMayBeCausedByDependency = mayBeCausedByDependency,
+            exceptionMessage = "java.lang.UnsatisfiedLinkError: garbled",
+            details = "details",
+        )
+
+        var state: PlayerRuntimeState by mutableStateOf(
+            PlayerRuntimeState.Unavailable(bad("libass-9.dll", mayBeCausedByDependency = false)),
+        )
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                Box(Modifier.size(800.dp, 1200.dp)) {
+                    PlayerRuntimeGate(state = state) {}
+                }
+            }
+        }
+
+        // libass-9.dll 自己不是 PE 文件: 说的就是它
+        val ownText = runBlocking {
+            getString(Lang.episode_player_unavailable_error_code, 193, "libass-9.dll 不是有效的 Win32 应用程序。")
+        }
+        assertTrue(onNodeWithText(ownText).exists())
+
+        // libharfbuzz-0.dll 本身完好, 依赖的 libfreetype-6.dll 损坏时也得到 193
+        state = PlayerRuntimeState.Unavailable(bad("libharfbuzz-0.dll", mayBeCausedByDependency = true))
+        waitForIdle()
+        val dependencyText = runBlocking {
+            val subject = getString(Lang.episode_player_unavailable_failed_file_or_dependency, "libharfbuzz-0.dll")
+            getString(Lang.episode_player_unavailable_error_code, 193, "$subject 不是有效的 Win32 应用程序。")
+        }
+        assertTrue(onNodeWithText(dependencyText).exists())
+        assertTrue(onNodeWithText("%1", substring = true).doesNotExist())
+    }
+
+    @Test
+    fun `loading page has the back button`() = runAniComposeUiTest {
+        setContent {
+            ProvideCompositionLocalsForPreview {
+                PlayerRuntimeGate(
+                    state = PlayerRuntimeState.Loading,
+                    navigationIcon = { Text("back", Modifier.testTag(BACK)) },
+                ) {
+                    Text("player", Modifier.testTag(CONTENT))
+                }
+            }
+        }
+
+        assertTrue(onNodeWithTag(PlayerRuntimeUnavailableTestTags.LOADING).exists())
+        // 加载一直没有结束时也能返回
+        assertTrue(onNodeWithTag(BACK).exists())
+        assertTrue(onNodeWithTag(CONTENT).doesNotExist())
+    }
+
+    @Test
+    fun `gate follows the runtime status that the desktop app binds in Koin`() {
+        // 与 DesktopModules 一样绑定, AniDesktop 从 Koin 取 MpvRuntimeStatus 记下加载结果
+        val koin = startKoin {
+            modules(
+                module {
+                    single<MpvRuntimeStatus> { MpvRuntimeStatus() }
+                    single<PlayerRuntimeStatus> { get<MpvRuntimeStatus>() }
+                },
+            )
+        }.koin
+        try {
+            runAniComposeUiTest {
+                var contentCompositions = 0
+                setContent {
+                    ProvideCompositionLocalsForPreview {
+                        Box(Modifier.size(800.dp, 1200.dp)) {
+                            PlayerRuntimeGate {
+                                contentCompositions++
+                                Text("player", Modifier.testTag(CONTENT))
+                            }
+                        }
+                    }
+                }
+
+                assertTrue(onNodeWithTag(PlayerRuntimeUnavailableTestTags.LOADING).exists())
+                assertTrue(onNodeWithTag(CONTENT).doesNotExist())
+
+                koin.get<MpvRuntimeStatus>().markUnavailable(failure)
+                waitUntil { onNodeWithTag(PlayerRuntimeUnavailableTestTags.PAGE).exists() }
+
+                assertTrue(onNodeWithTag(PlayerRuntimeUnavailableTestTags.LOADING).doesNotExist())
+                assertTrue(onNodeWithTag(CONTENT).doesNotExist())
+                assertEquals(0, contentCompositions)
+            }
+        } finally {
+            stopKoin()
+        }
+    }
+
+    @Test
+    fun `gate composes the player at once when no runtime status is bound`() {
+        // Android 和 iOS 不提供 PlayerRuntimeStatus
+        startKoin { }
+        try {
+            runAniComposeUiTest {
+                setContent {
+                    ProvideCompositionLocalsForPreview {
+                        PlayerRuntimeGate {
+                            Text("player", Modifier.testTag(CONTENT))
+                        }
+                    }
+                }
+
+                assertTrue(onNodeWithTag(CONTENT).exists())
+                assertTrue(onNodeWithTag(PlayerRuntimeUnavailableTestTags.LOADING).doesNotExist())
+                assertTrue(onNodeWithTag(PlayerRuntimeUnavailableTestTags.PAGE).doesNotExist())
+            }
+        } finally {
+            stopKoin()
+        }
     }
 
     @Test

@@ -9,9 +9,12 @@
 
 package me.him188.ani.app.videoplayer.player
 
+import kotlinx.coroutines.test.runTest
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -32,6 +35,50 @@ class MpvRuntimeStatusTest {
         val failure = createMpvRuntimeFailure(UnsatisfiedLinkError("x"), null, "1.0.0", windows)
         status.markUnavailable(failure)
         assertSame(failure, assertIs<PlayerRuntimeState.Unavailable>(status.state.value).failure)
+    }
+
+    @Test
+    fun `loading that fails before recording a result marks the runtime unavailable`() = runTest {
+        val status = MpvRuntimeStatus()
+        val cause = IllegalStateException("reading the proxy settings failed")
+
+        val thrown = assertFailsWith<IllegalStateException> {
+            status.trackLoading("6.7.0") { throw cause }
+        }
+
+        assertSame(cause, thrown)
+        // 否则播放页一直显示加载中
+        val failure = assertIs<PlayerRuntimeState.Unavailable>(status.state.value).failure
+        assertEquals(cause.toString(), failure.exceptionMessage)
+        assertTrue("Ani: 6.7.0" in failure.details, failure.details)
+    }
+
+    @Test
+    fun `loading that returns without a result marks the runtime unavailable`() = runTest {
+        val status = MpvRuntimeStatus()
+
+        status.trackLoading("6.7.0") { }
+
+        val failure = assertIs<PlayerRuntimeState.Unavailable>(status.state.value).failure
+        assertTrue("without a result" in failure.exceptionMessage.orEmpty(), failure.exceptionMessage)
+    }
+
+    @Test
+    fun `loading keeps the result it recorded`() = runTest {
+        val available = MpvRuntimeStatus()
+        available.trackLoading("6.7.0") { available.markAvailable() }
+        assertEquals(PlayerRuntimeState.Available, available.state.value)
+
+        // 记下诊断结果之后才抛出异常: 保留诊断结果
+        val unavailable = MpvRuntimeStatus()
+        val recorded = createMpvRuntimeFailure(UnsatisfiedLinkError("x"), null, "6.7.0", windows)
+        assertFailsWith<IllegalStateException> {
+            unavailable.trackLoading("6.7.0") {
+                unavailable.markUnavailable(recorded)
+                throw IllegalStateException("later")
+            }
+        }
+        assertSame(recorded, assertIs<PlayerRuntimeState.Unavailable>(unavailable.state.value).failure)
     }
 
     @Test
@@ -63,6 +110,41 @@ class MpvRuntimeStatusTest {
         assertTrue("First load failure: libmpv-2.dll: error 126: 找不到指定的模块。" in details, details)
         assertTrue("java.lang.UnsatisfiedLinkError: garbled message" in details, details)
         assertTrue("at ${MpvRuntimeStatusTest::class.qualifiedName}" in details, details)
+    }
+
+    @Test
+    fun `error that may come from a dependency is not blamed on the failed file alone`() {
+        val diagnosis = MpvRuntimeDiagnosis(
+            runtimeDirectory = runtimeDirectory,
+            missingFiles = emptyList(),
+            loadFailure = NativeLibraryLoadFailure(
+                "libharfbuzz-0.dll",
+                NativeLibraryLoadError(193, "%1 不是有效的 Win32 应用程序。", mayBeCausedByDependency = true),
+            ),
+        )
+
+        val failure = createMpvRuntimeFailure(UnsatisfiedLinkError("x"), diagnosis, "6.7.0", windows)
+
+        assertTrue(failure.systemErrorMayBeCausedByDependency)
+        assertEquals("%1 不是有效的 Win32 应用程序。", failure.systemErrorMessage)
+        assertEquals("X 不是有效的 Win32 应用程序。", failure.formatSystemErrorMessage("X"))
+        assertTrue(
+            "First load failure: libharfbuzz-0.dll: error 193: libharfbuzz-0.dll or a file it depends on 不是有效的 Win32 应用程序。" in failure.details,
+            failure.details,
+        )
+
+        val ownFailure = createMpvRuntimeFailure(
+            UnsatisfiedLinkError("x"),
+            MpvRuntimeDiagnosis(
+                runtimeDirectory,
+                emptyList(),
+                NativeLibraryLoadFailure("libass-9.dll", NativeLibraryLoadError(193, "%1 不是有效的 Win32 应用程序。")),
+            ),
+            "6.7.0",
+            windows,
+        )
+        assertFalse(ownFailure.systemErrorMayBeCausedByDependency)
+        assertTrue("First load failure: libass-9.dll: error 193: libass-9.dll 不是有效的 Win32 应用程序。" in ownFailure.details)
     }
 
     @Test

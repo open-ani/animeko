@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -214,7 +215,7 @@ object AniDesktop {
                     "mpv runtime diagnosis: directory=${diagnosis.runtimeDirectory.absolutePath}, " +
                             "missing=${diagnosis.missingFiles}, " +
                             "firstLoadFailure=${loadFailure?.fileName}, " +
-                            "code=${loadFailure?.error?.code}, message=${loadFailure?.error?.message}"
+                            "code=${loadFailure?.error?.code}, message=${loadFailure?.describeError()}"
                 }
             }
             status.markUnavailable(createMpvRuntimeFailure(e, diagnosis, currentAniBuildConfig.versionName))
@@ -420,13 +421,24 @@ object AniDesktop {
             // Load anitorrent libraries before JCEF, so they won't load at the same time.
             // We suspect concurrent loading of native libraries may cause some issues #1121.
 
+            // mpv 的 native 库先于 JCEF 加载, 两者不同时加载. mpv 不使用代理, 在读取代理设置之前加载:
+            // 读取失败时播放页仍然拿到 mpv 的加载结果, 不会一直显示加载中.
+            val mpvRuntimeStatus = koin.koin.get<MpvRuntimeStatus>()
+            try {
+                mpvRuntimeStatus.trackLoading(currentAniBuildConfig.versionName) {
+                    withContext(Dispatchers.IO) {
+                        prepareMpvLibraries(composeResDir, mpvRuntimeStatus)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // trackLoading 已把 mpv 标记为不可用, 播放页显示这个异常. JCEF 照常初始化.
+                logger.error(e) { "Failed to load the mpv runtime." }
+            }
+
             val proxySettings = koin.koin.get<ProxyProvider>()
                 .proxy.first()
-
-            // mpv 的 native 库先于 JCEF 加载, 两者不同时加载.
-            withContext(Dispatchers.IO) {
-                prepareMpvLibraries(composeResDir, koin.koin.get<MpvRuntimeStatus>())
-            }
 
             logger.info { "[JCEF init] initializing AniCefApp." }
             AniCefApp.initialize(

@@ -22,6 +22,7 @@ import kotlin.test.assertTrue
 class MpvRuntimeDiagnosticsTest {
     private val windows = MpvRuntimePlatform("windows", "x64")
     private val linux = MpvRuntimePlatform("linux", "x64")
+    private val macos = MpvRuntimePlatform("macos", "arm64")
 
     private val runtimeDirectory: File = Files.createTempDirectory("mpv-runtime-diagnostics").toFile()
 
@@ -119,7 +120,8 @@ class MpvRuntimeDiagnosticsTest {
     }
 
     @Test
-    fun `deleted library makes its versioned names missing`() {
+    fun `deleted library makes each of its versioned copies missing`() {
+        // 包里 libmpv.so.2.6.0、libmpv.so.2、libmpv.so 是三份独立的拷贝, 不是符号链接
         writeManifest(linux, "libass.so.9", "libmpv.so.2.6.0", "libmpv.so.2", "libmpv.so", "libmediampv.so")
         createFiles("libmediampv.so")
         createFiles("libass.so.9", directory = runtimeDirectory.resolve("native"))
@@ -137,12 +139,108 @@ class MpvRuntimeDiagnosticsTest {
     }
 
     @Test
+    fun `only the soname copy of each Linux library is loaded`() {
+        writeManifest(
+            linux,
+            "libbz2.so.1.0", "libglib-2.0.so.0",
+            "libavutil.so.60.8.100", "libavutil.so.60", "libavutil.so",
+            "libmpv.so.2.6.0", "libmpv.so.2", "libmpv.so",
+            "libmediampv.so",
+        )
+        createFiles("libmediampv.so")
+        createFiles(
+            "libbz2.so.1.0", "libglib-2.0.so.0",
+            "libavutil.so.60.8.100", "libavutil.so.60", "libavutil.so",
+            "libmpv.so.2.6.0", "libmpv.so.2", "libmpv.so",
+            directory = runtimeDirectory.resolve("native"),
+        )
+        val probe = FakeProbe()
+
+        val diagnosis = MpvRuntimeDiagnostics.diagnose(runtimeDirectory, probe, linux)
+
+        assertTrue(diagnosis.isHealthy)
+        // 每份拷贝都会被系统加载器当成另一个库映射一次, 所以只加载 libmpv.so.2 这样的 SONAME 拷贝
+        assertEquals(
+            listOf("libbz2.so.1.0", "libglib-2.0.so.0", "libavutil.so.60", "libmpv.so.2", "libmediampv.so"),
+            probe.loaded,
+        )
+    }
+
+    @Test
+    fun `only the install name copy of each macOS library is loaded`() {
+        writeManifest(
+            macos,
+            "libavutil.60.dylib", "libavutil.dylib", "libmpv.dylib", "libmpv.2.dylib", "libmediampv.dylib",
+        )
+        createFiles("libavutil.60.dylib", "libavutil.dylib", "libmpv.dylib", "libmpv.2.dylib", "libmediampv.dylib")
+        val probe = FakeProbe()
+
+        val diagnosis = MpvRuntimeDiagnostics.diagnose(runtimeDirectory, probe, macos)
+
+        assertTrue(diagnosis.isHealthy)
+        // libmpv.dylib 是另一份拷贝, 加载它会把 libmpv 里的 Objective-C 和 Swift 类再定义一次
+        assertEquals(listOf("libavutil.60.dylib", "libmpv.2.dylib", "libmediampv.dylib"), probe.loaded)
+    }
+
+    @Test
+    fun `another copy is loaded when the soname copy is missing`() {
+        writeManifest(linux, "libmpv.so.2.6.0", "libmpv.so.2", "libmpv.so", "libmediampv.so")
+        createFiles("libmpv.so.2.6.0", "libmpv.so", "libmediampv.so")
+        val probe = FakeProbe(
+            mapOf("libmediampv.so" to NativeLibraryLoadError(null, "libmpv.so.2: cannot open shared object file: No such file or directory")),
+        )
+
+        val diagnosis = MpvRuntimeDiagnostics.diagnose(runtimeDirectory, probe, linux)
+
+        assertEquals(listOf("libmpv.so.2"), diagnosis.missingFiles)
+        assertEquals("libmediampv.so", diagnosis.loadFailure?.fileName)
+        // 其他拷贝能加载, 说明问题只是缺了 libmpv.so.2
+        assertEquals(listOf("libmpv.so.2.6.0", "libmediampv.so"), probe.loaded)
+    }
+
+    @Test
+    fun `names that resolve to the same file are loaded once`() {
+        createFiles("libmpv.so.2")
+        try {
+            // 不同库名指向同一个文件: 按版本名分组认不出来, 靠 isSameFile
+            Files.createSymbolicLink(runtimeDirectory.resolve("libmpv-alias.so.2").toPath(), runtimeDirectory.resolve("libmpv.so.2").toPath())
+        } catch (_: Exception) {
+            return // 创建符号链接需要权限 (Windows)
+        }
+        writeManifest(linux, "libmpv.so.2", "libmpv-alias.so.2", "libmediampv.so")
+        createFiles("libmediampv.so")
+        val probe = FakeProbe()
+
+        val diagnosis = MpvRuntimeDiagnostics.diagnose(runtimeDirectory, probe, linux)
+
+        assertTrue(diagnosis.isHealthy)
+        assertEquals(listOf("libmpv.so.2", "libmediampv.so"), probe.loaded)
+    }
+
+    @Test
+    fun `versioned library names are grouped by library`() {
+        fun parse(name: String, os: String) = VersionedLibraryName.parse(name, os)?.let { it.library to it.versionComponents }
+
+        assertEquals("libavutil" to 3, parse("libavutil.so.60.8.100", "linux"))
+        assertEquals("libavutil" to 1, parse("libavutil.so.60", "linux"))
+        assertEquals("libavutil" to 0, parse("libavutil.so", "linux"))
+        assertEquals("libglib-2.0" to 1, parse("libglib-2.0.so.0", "linux"))
+        assertEquals("libbz2" to 2, parse("libbz2.so.1.0", "linux"))
+        assertEquals("libavutil" to 3, parse("libavutil.60.8.100.dylib", "macos"))
+        assertEquals("libmpv" to 1, parse("libmpv.2.dylib", "macos"))
+        assertEquals("libmpv" to 0, parse("libmpv.dylib", "macos"))
+        assertNull(parse("libmpv-2.dll", "windows"))
+        assertNull(parse("mpv-natives-linux-x64.txt", "linux"))
+    }
+
+    @Test
     fun `dangling symbolic link counts as missing`() {
+        // 打包的库是普通文件. 这里覆盖用户 (或解压工具) 把某个名字换成了指向已删除文件的符号链接的情况
         val native = runtimeDirectory.resolve("native").apply { mkdirs() }
         try {
             Files.createSymbolicLink(native.resolve("libmpv.so.2").toPath(), native.resolve("libmpv.so.2.6.0").toPath())
         } catch (_: Exception) {
-            return // 创建符号链接需要权限 (Windows), 这种布局只出现在 Linux 包里
+            return // 创建符号链接需要权限 (Windows)
         }
         writeManifest(linux, "libmpv.so.2", "libmediampv.so")
         createFiles("libmediampv.so")
@@ -194,6 +292,24 @@ class MpvRuntimeDiagnosticsTest {
 
         assertTrue(diagnosis.isHealthy)
         assertEquals(listOf("libmpv-2.dll", "mediampv.dll"), probe.loaded)
+    }
+
+    @Test
+    fun `error description names the failed file or its dependencies`() {
+        val ownError = NativeLibraryLoadFailure("libass-9.dll", NativeLibraryLoadError(193, "%1 is not a valid Win32 application."))
+        assertEquals("libass-9.dll is not a valid Win32 application.", ownError.describeError())
+
+        val dependencyError = NativeLibraryLoadFailure(
+            "libharfbuzz-0.dll",
+            NativeLibraryLoadError(193, "%1 is not a valid Win32 application.", mayBeCausedByDependency = true),
+        )
+        assertEquals(
+            "libharfbuzz-0.dll or a file it depends on is not a valid Win32 application.",
+            dependencyError.describeError(),
+        )
+
+        val noInsert = NativeLibraryLoadFailure("libmpv-2.dll", NativeLibraryLoadError(126, "The specified module could not be found."))
+        assertEquals("The specified module could not be found.", noInsert.describeError())
     }
 
     @Test

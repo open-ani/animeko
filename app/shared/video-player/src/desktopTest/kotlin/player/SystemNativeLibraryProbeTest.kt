@@ -14,6 +14,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -53,11 +54,27 @@ class SystemNativeLibraryProbeTest {
         assertTrue(error.message.isNotBlank())
         if (platform.os == "windows") {
             assertEquals(193, error.code, error.message) // ERROR_BAD_EXE_FORMAT
-            assertTrue("%1" !in error.message, error.message)
+            // 文件自己没有 PE 头, 说明里的 %1 指它自己, 不说"或它依赖的文件"
+            assertFalse(error.mayBeCausedByDependency, error.message)
+            val description = NativeLibraryLoadFailure(file.name, error).describeError()
+            assertTrue("%1" !in description, description)
+            assertTrue(file.name in description, description)
         } else {
             assertNull(error.code)
             assertTrue(error.message.contains(file.name), error.message)
         }
+    }
+
+    @Test
+    fun `native libraries of the running JVM are recognized as PE images only on Windows`() {
+        val javaHome = File(System.getProperty("java.home"))
+        val library = when (platform.os) {
+            "windows" -> javaHome.resolve("bin/java.dll")
+            "macos" -> javaHome.resolve("lib/libjava.dylib")
+            else -> javaHome.resolve("lib/libjava.so")
+        }
+
+        assertEquals(platform.os == "windows", PeImage.isLoadableByCurrentProcess(library))
     }
 
     @Test

@@ -58,8 +58,14 @@ class PlayerRuntimeFailure(
     val systemErrorCode: Int?,
     /**
      * [failedFile] 的系统错误说明. Windows 上为 `FormatMessageW` 的结果, 其他系统为 `dlerror` 的结果.
+     * Windows 的说明可能含有 `%1`, 指加载失败的模块, 用 [formatSystemErrorMessage] 替换后展示.
      */
     val systemErrorMessage: String?,
+    /**
+     * [failedFile] 本身是本机能加载的库, [systemErrorMessage] 中的 `%1` 可能指它依赖的文件, 不能只写 [failedFile].
+     * 例如 Windows 上 `libharfbuzz-0.dll` 依赖的 `libfreetype-6.dll` 损坏时, 加载 `libharfbuzz-0.dll` 得到错误 193.
+     */
+    val systemErrorMayBeCausedByDependency: Boolean,
     /**
      * 加载组件时抛出的异常的描述. 诊断没有找到具体原因时展示它.
      */
@@ -69,3 +75,8 @@ class PlayerRuntimeFailure(
      */
     val details: String,
 )
+
+/**
+ * 把 [PlayerRuntimeFailure.systemErrorMessage] 中的 `%1` 换成 [subject] (加载失败的文件名, 或 "文件名或它依赖的文件"). 没有说明时为 `null`.
+ */
+fun PlayerRuntimeFailure.formatSystemErrorMessage(subject: String): String? = systemErrorMessage?.replace("%1", subject)
