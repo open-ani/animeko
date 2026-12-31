@@ -331,6 +331,37 @@ class EpisodePlayerOpenDeadlineTest : AbstractPlayerExtensionTest() {
     }
 
     @Test
+    fun `a timeout after a load that opened is given up even when an earlier load of the episode timed out`() = runTest {
+        // 只有连续的超时才不放弃: a 超时被放弃, b 正常打开并播放, 播放中出错换到 c, c 超时时还有 d, 要放弃 c
+        val case = createCase(sources = listOf("a", "b", "c", "d"))
+        case.holdOpen()
+        case.selector.selectAutomatically(case.first, expectedSelection = null, SelectTrigger.AUTO_STARTUP)
+        advanceTimeBy(timeout + 1.milliseconds)
+        runCurrent()
+        assertIs<VideoLoadingState.OpenTimedOut>(case.loadingState)
+
+        case.player.openBehavior = TestMediampPlayer.OpenBehavior.Immediate
+        advanceTimeBy(5.seconds)
+        runCurrent()
+        assertEquals(case.second, case.selector.selected.value)
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+
+        case.holdOpen()
+        case.player.injectError(PlaybackException(PlaybackErrorCode.IO, "connection reset"))
+        advanceTimeBy(5.seconds)
+        runCurrent()
+        assertEquals(case.media[2], case.selector.selected.value)
+
+        case.player.openBehavior = TestMediampPlayer.OpenBehavior.Immediate
+        advanceTimeBy(timeout)
+        runCurrent()
+        assertEquals(case.media[3], case.selector.selected.value)
+        assertIs<VideoLoadingState.Succeed>(case.loadingState)
+
+        case.scope.cancel()
+    }
+
+    @Test
     fun `manually selected media keeps waiting and only shows that the connection is slow`() = runTest {
         val case = createCase()
         case.holdOpen()
