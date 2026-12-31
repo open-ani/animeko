@@ -870,6 +870,7 @@
     <string name="video_player_pip_action_play">Play</string>
     <string name="video_player_pip_action_pause">Pause</string>
     <string name="video_player_mute">Mute</string>
+    <string name="video_player_picture_and_sound">Picture and sound</string>
     <string name="video_player_volume_boost">Volume boost</string>
     <string name="video_player_volume_boost_unavailable">Unavailable</string>
     <string name="video_player_volume">Volume</string>

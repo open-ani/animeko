@@ -35,6 +35,7 @@ data class TvPlayerOptionsState(
     val selectedSubtitleId: String? = null,
     val supportsSubtitles: Boolean = false,
     val boostLevel: BoostLevel? = null,
+    val boostAvailable: Boolean = false,
     val enhancementMode: VideoEnhancementMode? = null,
     /** The modes the player's video enhancement offers, empty while the player has none. */
     val enhancementModes: List<VideoEnhancementMode> = emptyList(),

@@ -346,6 +346,7 @@ internal fun TvEpisodeScreen(
                 enhancementMode = uiState.options.enhancementMode,
                 enhancementModes = uiState.options.enhancementModes,
                 boostLevel = uiState.options.boostLevel,
+                boostAvailable = uiState.options.boostAvailable,
                 onSetBoost = { dispatch(TvEpisodeIntent.SetVolumeBoost(it)) },
                 statsVisible = presentationState.statsVisible,
                 onSetEnhancement = { dispatch(TvEpisodeIntent.SetEnhancement(it)) },

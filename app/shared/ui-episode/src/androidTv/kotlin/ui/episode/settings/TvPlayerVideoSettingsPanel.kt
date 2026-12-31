@@ -49,11 +49,14 @@ import me.him188.ani.app.videoplayer.media.BoostLevel
 import me.him188.ani.app.videoplayer.ui.label
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import me.him188.ani.tv.ui.episode.components.TvPlayerOptionPanelLayout
+import me.him188.ani.tv.ui.episode.components.tvStepKeys
 import me.him188.ani.tv.ui.episode.presentation.TvPlayerPanel
 import me.him188.ani.tv.ui.foundation.widgets.TvOptionDefaults
 import me.him188.ani.tv.ui.foundation.widgets.TvOptionRow
 import me.him188.ani.tv.ui.foundation.widgets.tvOptionSurfaceColors
 import org.jetbrains.compose.resources.stringResource
+
+internal const val TAG_TV_VOLUME_BOOST = "tv-volume-boost"
 
 @Composable
 internal fun TvEnhancementSelector(
@@ -119,6 +122,7 @@ internal fun TvPlayerVideoSettingsPanel(
     enhancementMode: VideoEnhancementMode?,
     enhancementModes: List<VideoEnhancementMode>,
     boostLevel: BoostLevel?,
+    boostAvailable: Boolean,
     onSetBoost: (BoostLevel) -> Unit,
     statsVisible: Boolean,
     onSetEnhancement: (VideoEnhancementMode) -> Unit,
@@ -139,13 +143,18 @@ internal fun TvPlayerVideoSettingsPanel(
             item {
                 TvOptionRow(
                     stringResource(Lang.video_player_volume_boost),
-                    value = boostLevel.label(),
+                    value = boostLevel.label(boostAvailable),
+                    adjustable = true,
                     modifier = (if (enhancementMode == null) entryModifier else Modifier)
-                        .testTag("tv-volume-boost"),
+                        .testTag(TAG_TV_VOLUME_BOOST)
+                        .tvStepKeys { step ->
+                            val index = (boostLevel.ordinal + step).coerceIn(BoostLevel.entries.indices)
+                            onSetBoost(BoostLevel.entries[index])
+                        },
                 ) {
                     onSetBoost(
                         when (boostLevel) {
-                            BoostLevel.OFF, BoostLevel.UNAVAILABLE -> BoostLevel.LOW
+                            BoostLevel.OFF -> BoostLevel.LOW
                             BoostLevel.LOW -> BoostLevel.HIGH
                             BoostLevel.HIGH -> BoostLevel.OFF
                         },

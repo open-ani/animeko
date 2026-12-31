@@ -33,6 +33,7 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
@@ -91,8 +92,10 @@ import me.him188.ani.app.ui.watchtogether.LocalWatchTogetherPlayerController
 import me.him188.ani.app.ui.watchtogether.WatchTogetherPlayerController
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.subject_episode_more_options
+import me.him188.ani.app.ui.lang.video_player_volume_boost
 import me.him188.ani.app.videoplayer.media.BoostLevel
 import me.him188.ani.app.videoplayer.media.VolumeBoost
+import me.him188.ani.app.videoplayer.media.VolumeBoostState
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.NoOpPlaybackSpeedController
 import me.him188.ani.app.videoplayer.ui.NoOpVideoAspectRatio
@@ -574,26 +577,33 @@ class EpisodeVideoControllerTest {
     @Test
     fun `touch player menu applies local volume boost`() = runAniComposeUiTest {
         val boost = object : VolumeBoost {
-            override val boostLevel = MutableStateFlow(BoostLevel.OFF)
+            override val boostState = MutableStateFlow(VolumeBoostState(BoostLevel.LOW, true))
             override fun setBoostLevel(level: BoostLevel) {
-                boostLevel.value = level
+                boostState.value = VolumeBoostState(level, true)
             }
         }
         val visible = PlayerControllerState(NORMAL_VISIBLE)
         lateinit var moreOptions: String
+        lateinit var title: String
         setContent {
             moreOptions = stringResource(Lang.subject_episode_more_options)
+            title = stringResource(Lang.video_player_volume_boost)
             Player(GestureFamily.TOUCH, playerControllerState = visible, volumeBoost = boost)
         }
 
         onNodeWithContentDescription(moreOptions).performTouchInput { click() }
-        val menu = onNodeWithTag("volume-boost")
+        val menu = onNodeWithTag(TAG_VOLUME_BOOST)
         waitUntil(timeoutMillis = WAIT_TIMEOUT) { menu.exists() }
         menu.performTouchInput { click() }
         val high = onNodeWithText("+6 dB")
         waitUntil(timeoutMillis = WAIT_TIMEOUT) { high.exists() }
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { !menu.exists() }
+        onNodeWithText(title).assertIsDisplayed()
+        onNodeWithText("+3 dB").assertIsSelected()
         high.performTouchInput { click() }
-        runOnIdle { assertEquals(BoostLevel.HIGH, boost.boostLevel.value) }
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { !high.exists() }
+        menu.assertDoesNotExist()
+        runOnIdle { assertEquals(BoostLevel.HIGH, boost.boostState.value.level) }
     }
 
     @Test

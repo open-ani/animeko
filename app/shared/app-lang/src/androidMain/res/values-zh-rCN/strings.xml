@@ -910,6 +910,7 @@
     <string name="video_player_pip_action_play">播放</string>
     <string name="video_player_pip_action_pause">暂停</string>
     <string name="video_player_mute">静音</string>
+    <string name="video_player_picture_and_sound">画面与声音</string>
     <string name="video_player_volume_boost">音量增强</string>
     <string name="video_player_volume_boost_unavailable">不可用</string>
     <string name="video_player_volume">音量</string>

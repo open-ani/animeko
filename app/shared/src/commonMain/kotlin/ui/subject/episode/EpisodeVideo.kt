@@ -123,6 +123,7 @@ import me.him188.ani.app.ui.subject.episode.cast.EpisodeCastState
 import me.him188.ani.app.ui.subject.episode.details.components.ShareEpisodeDropdown
 import me.him188.ani.app.ui.subject.episode.details.components.VideoAspectRatioDropdown
 import me.him188.ani.app.ui.subject.episode.details.components.VideoEnhancementDropdown
+import me.him188.ani.app.ui.subject.episode.details.components.VolumeBoostDropdown
 import me.him188.ani.app.ui.subject.episode.video.DEFAULT_OP_ED_SKIP_DURATION
 import me.him188.ani.app.ui.subject.episode.video.components.EpisodeVideoSideSheetPage
 import me.him188.ani.app.ui.subject.episode.video.components.EpisodeVideoSideSheets
@@ -135,7 +136,6 @@ import me.him188.ani.app.ui.subject.episode.video.sidesheet.MediaSelectorSheet
 import me.him188.ani.app.ui.subject.episode.video.sidesheet.rememberTestEpisodeSelectorState
 import me.him188.ani.app.ui.subject.episode.video.topbar.EpisodePlayerTitle
 import me.him188.ani.app.ui.watchtogether.LocalWatchTogetherPlayerController
-import me.him188.ani.app.videoplayer.media.BoostLevel
 import me.him188.ani.app.videoplayer.media.VolumeBoost
 import me.him188.ani.app.videoplayer.ui.label
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
@@ -206,6 +206,7 @@ internal const val TAG_EPISODE_VIDEO_TOP_BAR = "EpisodeVideoTopBar"
 internal const val TAG_DANMAKU_SETTINGS_SHEET = "DanmakuSettingsSheet"
 internal const val TAG_SHOW_MEDIA_SELECTOR = "ShowMediaSelector"
 internal const val TAG_SHOW_CAST = "ShowCast"
+internal const val TAG_VOLUME_BOOST = "volume-boost"
 internal const val TAG_VIDEO_ENHANCEMENT = "VideoEnhancement"
 internal const val TAG_SHOW_SETTINGS = "ShowSettings"
 internal const val TAG_COLLAPSE_SIDEBAR = "collapseSidebar"
@@ -741,7 +742,7 @@ private fun EpisodeVideoTopBarActions(
 ) {
     var showShareDropdown by rememberSaveable { mutableStateOf(false) }
     var showMoreDropdown by rememberSaveable { mutableStateOf(false) }
-    var showBoostDropdown by remember(volumeBoost) { mutableStateOf(false) }
+    var showBoostDropdown by rememberSaveable(volumeBoost) { mutableStateOf(false) }
     var showVideoEnhancementDropdown by rememberSaveable { mutableStateOf(false) }
     var showAspectRatioDropdown by rememberSaveable { mutableStateOf(false) }
 
@@ -861,26 +862,6 @@ private fun EpisodeVideoTopBarActions(
                 Icon(Icons.Rounded.MoreVert, contentDescription = moreOptionsText)
             }
         }
-        if (volumeBoost != null && showBoostDropdown) {
-            val current by volumeBoost.boostLevel.collectAsState()
-            DropdownMenu(
-                expanded = true,
-                onDismissRequest = { showBoostDropdown = false },
-            ) {
-                for (level in BoostLevel.entries) {
-                    if (level == BoostLevel.UNAVAILABLE) continue
-                    DropdownMenuItem(
-                        text = { Text(level.label()) },
-                        trailingIcon = { if (level == current) Text("✓") },
-                        onClick = {
-                            volumeBoost.setBoostLevel(level)
-                            showBoostDropdown = false
-                            showMoreDropdown = true
-                        },
-                    )
-                }
-            }
-        }
         DropdownMenu(
             expanded = showMoreDropdown,
             onDismissRequest = { showMoreDropdown = false },
@@ -895,16 +876,16 @@ private fun EpisodeVideoTopBarActions(
                 modifier = Modifier.testTag(TAG_WATCH_TOGETHER_MENU_ITEM),
             )
             if (volumeBoost != null) {
-                val level by volumeBoost.boostLevel.collectAsState()
+                val boost by volumeBoost.boostState.collectAsState()
                 DropdownMenuItem(
                     text = { Text(stringResource(Lang.video_player_volume_boost)) },
                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, null) },
-                    trailingIcon = { Text(level.label()) },
+                    trailingIcon = { Text(boost.level.label(boost.available)) },
                     onClick = {
                         showMoreDropdown = false
                         showBoostDropdown = true
                     },
-                    modifier = Modifier.testTag("volume-boost"),
+                    modifier = Modifier.testTag(TAG_VOLUME_BOOST),
                 )
             }
             if (!expanded && videoEnhancement != null) {
@@ -979,6 +960,13 @@ private fun EpisodeVideoTopBarActions(
             showShareDropdown,
             onDismissRequest = { showShareDropdown = false },
         )
+        if (volumeBoost != null) {
+            VolumeBoostDropdown(
+                volumeBoost,
+                showBoostDropdown,
+                onDismissRequest = { showBoostDropdown = false },
+            )
+        }
         if (videoEnhancement != null && !expanded) {
             VideoEnhancementDropdown(
                 videoEnhancement,

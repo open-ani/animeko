@@ -757,8 +757,8 @@ class TvEpisodeViewModel(
             }
         }
         backgroundScope.launch {
-            volumeBoost?.boostLevel?.collect { level ->
-                playerOptions.update { it.copy(boostLevel = level) }
+            volumeBoost?.boostState?.collect { boost ->
+                playerOptions.update { it.copy(boostLevel = boost.level, boostAvailable = boost.available) }
             }
         }
         backgroundScope.launch {

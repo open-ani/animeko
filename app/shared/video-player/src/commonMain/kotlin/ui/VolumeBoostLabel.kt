@@ -17,8 +17,8 @@ import me.him188.ani.app.videoplayer.media.BoostLevel
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun BoostLevel.label(): String = when (this) {
-    BoostLevel.OFF -> stringResource(Lang.video_player_off)
-    BoostLevel.UNAVAILABLE -> stringResource(Lang.video_player_volume_boost_unavailable)
+fun BoostLevel.label(available: Boolean = true): String = when {
+    this == BoostLevel.OFF -> stringResource(Lang.video_player_off)
+    !available -> stringResource(Lang.video_player_volume_boost_unavailable)
     else -> "+$decibels dB"
 }

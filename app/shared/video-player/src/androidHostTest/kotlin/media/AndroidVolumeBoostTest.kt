@@ -15,9 +15,14 @@ import kotlin.test.assertTrue
 
 class AndroidVolumeBoostTest {
     private val events = mutableListOf<String>()
+    private lateinit var control: (Boolean) -> Unit
     private val boost = AndroidVolumeBoost { id ->
         events += "create $id"
         object : GainEffect {
+            override fun watchControl(onChange: (Boolean) -> Unit) {
+                control = onChange
+            }
+
             override fun applyGain(millibels: Int) {
                 events += "gain $millibels"
             }
@@ -30,8 +35,9 @@ class AndroidVolumeBoostTest {
 
     @Test
     fun `off by default and never attaches to the global mix`() {
+        boost.onOutputChanged(true)
         boost.onAudioSessionIdChanged(9)
-        assertEquals(BoostLevel.OFF, boost.boostLevel.value)
+        assertEquals(BoostLevel.OFF, boost.boostState.value.level)
         boost.onAudioSessionIdChanged(0)
         boost.setBoostLevel(BoostLevel.LOW)
         assertTrue(events.isEmpty())
@@ -41,6 +47,7 @@ class AndroidVolumeBoostTest {
 
     @Test
     fun `reuses the effect until turned off`() {
+        boost.onOutputChanged(true)
         boost.onAudioSessionIdChanged(5)
         boost.setBoostLevel(BoostLevel.LOW)
         boost.onAudioSessionIdChanged(5)
@@ -53,28 +60,31 @@ class AndroidVolumeBoostTest {
     @Test
     fun `session replacement restores gain and close releases once`() {
         boost.setBoostLevel(BoostLevel.HIGH)
+        boost.onOutputChanged(true)
         boost.onAudioSessionIdChanged(1)
         boost.onAudioSessionIdChanged(2)
         boost.close()
         boost.close()
         assertEquals(listOf("create 1", "gain 600", "release", "create 2", "gain 600", "release"), events)
-        assertEquals(BoostLevel.OFF, boost.boostLevel.value)
+        assertEquals(BoostLevel.OFF, boost.boostState.value.level)
     }
 
     @Test
     fun `unsupported device falls back without breaking playback`() {
         val controller = AndroidVolumeBoost { throw UnsupportedOperationException() }
+        controller.onOutputChanged(true)
         controller.onAudioSessionIdChanged(1)
         controller.setBoostLevel(BoostLevel.LOW)
-        assertEquals(BoostLevel.UNAVAILABLE, controller.boostLevel.value)
+        assertEquals(VolumeBoostState(BoostLevel.LOW, false), controller.boostState.value)
         controller.onAudioSessionIdChanged(2)
-        assertEquals(BoostLevel.OFF, controller.boostLevel.value)
+        assertEquals(VolumeBoostState(BoostLevel.LOW, false), controller.boostState.value)
     }
 
     @Test
     fun `failed enable releases the effect even if audio service fails`() {
         val controller = AndroidVolumeBoost {
             object : GainEffect {
+                override fun watchControl(onChange: (Boolean) -> Unit) = Unit
                 override fun applyGain(millibels: Int) = error("rejected")
                 override fun release() {
                     events += "release"
@@ -82,10 +92,39 @@ class AndroidVolumeBoostTest {
                 }
             }
         }
+        controller.onOutputChanged(true)
         controller.onAudioSessionIdChanged(1)
         controller.setBoostLevel(BoostLevel.HIGH)
-        assertEquals(BoostLevel.UNAVAILABLE, controller.boostLevel.value)
+        assertEquals(VolumeBoostState(BoostLevel.HIGH, false), controller.boostState.value)
         controller.close()
         assertEquals(listOf("release"), events)
+    }
+
+    @Test
+    fun gainWaitsForPcmAndSurvivesUnsupportedOutput() {
+        boost.onAudioSessionIdChanged(3)
+        boost.setBoostLevel(BoostLevel.HIGH)
+        assertTrue(events.isEmpty())
+        assertEquals(VolumeBoostState(BoostLevel.HIGH, false), boost.boostState.value)
+        boost.onOutputChanged(true)
+        boost.onOutputChanged(false)
+        assertEquals(VolumeBoostState(BoostLevel.HIGH, false), boost.boostState.value)
+        boost.onOutputChanged(true)
+        assertEquals(VolumeBoostState(BoostLevel.HIGH, true), boost.boostState.value)
+        assertEquals(listOf("create 3", "gain 600", "release", "create 3", "gain 600"), events)
+    }
+
+    @Test
+    fun lostControlMarksGainUnavailableAndNewSessionRestoresSelection() {
+        boost.onOutputChanged(true)
+        boost.onAudioSessionIdChanged(1)
+        boost.setBoostLevel(BoostLevel.LOW)
+        val oldControl = control
+        oldControl(false)
+        assertEquals(VolumeBoostState(BoostLevel.LOW, false), boost.boostState.value)
+        boost.onAudioSessionIdChanged(2)
+        oldControl(false)
+        assertEquals(VolumeBoostState(BoostLevel.LOW, true), boost.boostState.value)
+        assertEquals(listOf("create 1", "gain 300", "release", "create 2", "gain 300"), events)
     }
 }

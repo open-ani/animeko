@@ -13,10 +13,15 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** Local playback gain, independent of device volume. */
 interface VolumeBoost {
-    val boostLevel: StateFlow<BoostLevel>
+    val boostState: StateFlow<VolumeBoostState>
     fun setBoostLevel(level: BoostLevel)
 }
 
+data class VolumeBoostState(
+    val level: BoostLevel = BoostLevel.OFF,
+    val available: Boolean = false,
+)
+
 enum class BoostLevel(val decibels: Int) {
-    OFF(0), LOW(3), HIGH(6), UNAVAILABLE(0)
+    OFF(0), LOW(3), HIGH(6)
 }

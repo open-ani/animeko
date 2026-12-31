@@ -11,11 +11,11 @@ package me.him188.ani.app.videoplayer.media
 
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.LoudnessEnhancer
-import androidx.media3.common.Player
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal interface GainEffect {
+    fun watchControl(onChange: (Boolean) -> Unit)
     fun applyGain(millibels: Int)
     fun release()
 }
@@ -23,46 +23,71 @@ internal interface GainEffect {
 private class SessionGain(sessionId: Int) : GainEffect {
     private val effect = LoudnessEnhancer(sessionId)
 
+    override fun watchControl(onChange: (Boolean) -> Unit) {
+        effect.setControlStatusListener { _, granted -> onChange(granted) }
+    }
+
     override fun applyGain(millibels: Int) {
+        check(effect.hasControl())
         effect.setTargetGain(millibels)
         check(effect.setEnabled(true) == AudioEffect.SUCCESS)
     }
 
-    override fun release() = effect.release()
+    override fun release() {
+        try {
+            effect.setControlStatusListener(null)
+        } finally {
+            effect.release()
+        }
+    }
 }
 
 /** Owned by the local player and called on its application thread. */
 internal class AndroidVolumeBoost(
     private val createEffect: (Int) -> GainEffect = ::SessionGain,
-) : VolumeBoost, Player.Listener {
-    private val level = MutableStateFlow(BoostLevel.OFF)
-    override val boostLevel = level.asStateFlow()
+) : VolumeBoost {
+    private val state = MutableStateFlow(VolumeBoostState())
+    override val boostState = state.asStateFlow()
     private var sessionId = 0
+    private var pcmOutput = false
     private var effect: GainEffect? = null
 
-    override fun onAudioSessionIdChanged(audioSessionId: Int) {
+    fun onAudioSessionIdChanged(audioSessionId: Int) {
         if (sessionId == audioSessionId) return
         releaseEffect()
         sessionId = audioSessionId
-        setBoostLevel(if (level.value == BoostLevel.UNAVAILABLE) BoostLevel.OFF else level.value)
+        setBoostLevel(state.value.level)
+    }
+
+    fun onOutputChanged(supportsEffects: Boolean) {
+        releaseEffect()
+        pcmOutput = supportsEffects
+        setBoostLevel(state.value.level)
     }
 
     override fun setBoostLevel(level: BoostLevel) {
-        if (level == BoostLevel.UNAVAILABLE) return
-        this.level.value = level
-        if (level == BoostLevel.OFF) {
+        // Session zero is the global mix. Direct and offloaded tracks bypass session effects.
+        if (sessionId <= 0 || !pcmOutput || level == BoostLevel.OFF) {
             releaseEffect()
+            state.value = VolumeBoostState(level, available = sessionId > 0 && pcmOutput)
             return
         }
-        // Session zero is the global output mix. Wait for a private playback session.
-        if (sessionId <= 0) return
         try {
-            val active = effect ?: createEffect(sessionId).also { effect = it }
+            val active = effect ?: createEffect(sessionId).also { created ->
+                effect = created
+                created.watchControl { granted ->
+                    // A callback queued before a session change can outlive its effect.
+                    if (!granted && effect === created) {
+                        releaseEffect()
+                        state.value = state.value.copy(available = false)
+                    }
+                }
+            }
             active.applyGain(level.decibels * 100)
+            state.value = VolumeBoostState(level, available = effect === active)
         } catch (_: RuntimeException) {
-            // Some devices reject effects for the current audio route.
             releaseEffect()
-            this.level.value = BoostLevel.UNAVAILABLE
+            state.value = VolumeBoostState(level, available = false)
         }
     }
 
@@ -78,6 +103,7 @@ internal class AndroidVolumeBoost(
 
     fun close() {
         sessionId = 0
+        pcmOutput = false
         setBoostLevel(BoostLevel.OFF)
     }
 }
