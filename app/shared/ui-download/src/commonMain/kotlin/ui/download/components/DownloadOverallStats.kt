@@ -11,6 +11,9 @@ package me.him188.ani.app.ui.download.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -82,7 +85,31 @@ private fun Stat(
     totalText: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(top = 12.dp)) {
+        val compact = maxWidth < 350.dp
+        if (compact) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    title()
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProvideTextStyle(MaterialTheme.typography.labelMedium) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp))
+                            speedText()
+                        }
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.DownloadDone, null, Modifier.size(18.dp))
+                            totalText()
+                        }
+                    }
+                }
+            }
+        } else {
+    Row(Modifier, verticalAlignment = Alignment.CenterVertically) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -113,6 +140,8 @@ private fun Stat(
                     totalText()
                 }
             }
+        }
+    }
         }
     }
 }

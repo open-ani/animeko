@@ -251,6 +251,7 @@ fun CollectionPage(
     actions: @Composable RowScope.() -> Unit = {},
     windowInsets: WindowInsets = AniWindowInsets.forPageContent(),
     enableAnimation: Boolean = true,
+    showToolbarShortcuts: Boolean = true,
 
     ) {
     val scope = rememberCoroutineScope()
@@ -260,8 +261,8 @@ fun CollectionPage(
     // 如果有缓存, 列表区域要展示缓存, 错误就用图标放在角落
     CollectionPageLayout(
         settingsIcon = {
-            if (selfInfo.isSessionValid == false // #1269 游客模式下无法打开设置界面
-                || currentWindowAdaptiveInfo1().windowSizeClass.isWidthAtLeastMedium
+            if (showToolbarShortcuts && (selfInfo.isSessionValid == false
+                || currentWindowAdaptiveInfo1().windowSizeClass.isWidthAtLeastMedium)
             ) {
                 IconButton(onClick = onClickSettings) {
                     Icon(Icons.Rounded.Settings, stringResource(Lang.settings))

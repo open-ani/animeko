@@ -22,15 +22,22 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
@@ -52,10 +59,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -71,6 +83,7 @@ import me.him188.ani.app.platform.LocalContext
 import me.him188.ani.app.ui.adaptive.navigation.AniNavigationSuite
 import me.him188.ani.app.ui.adaptive.navigation.AniNavigationSuiteDefaults
 import me.him188.ani.app.ui.adaptive.navigation.AniNavigationSuiteLayout
+import me.him188.ani.app.ui.adaptive.navigation.currentDuoNativeBarGeometry
 import me.him188.ani.app.ui.bangumi.merge.BangumiConflictNotifier
 import me.him188.ani.app.ui.exploration.ExplorationPageViewModel
 import me.him188.ani.app.ui.download.DownloadManagementScreen
@@ -99,6 +112,7 @@ import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.foundation.widgets.showLoadError
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.exploration_search
+import me.him188.ani.app.ui.lang.subject_episode_more_options
 import me.him188.ani.app.ui.lang.settings
 import me.him188.ani.app.ui.lang.settings_update_version_expired_copied_to_clipboard
 import me.him188.ani.app.ui.lang.settings_update_version_expired_export_settings
@@ -115,10 +129,32 @@ import me.him188.ani.app.ui.update.AppUpdateViewModel
 import me.him188.ani.app.ui.update.UpdateNotifier
 import me.him188.ani.app.ui.user.SelfInfoUiState
 import me.him188.ani.utils.platform.isAndroid
+import me.him188.ani.utils.platform.isIos
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
 
+
+/** Keep the right dock when at least one usable content column remains. */
+internal fun shouldUseIosEndDock(width: Dp, height: Dp): Boolean =
+    width >= 360.dp && height >= 320.dp
+
+@Composable
+internal fun defaultMainNavigationLayoutType(): NavigationSuiteType {
+    if (LocalPlatform.current.isIos() && currentDuoNativeBarGeometry() != null) {
+        val size = LocalWindowInfo.current.containerSize
+        val insets = WindowInsets.safeDrawing
+        val direction = LocalLayoutDirection.current
+        return with(LocalDensity.current) {
+            val usableWidth = (size.width - insets.getLeft(this, direction) - insets.getRight(this, direction)).coerceAtLeast(0)
+            val usableHeight = (size.height - insets.getTop(this) - insets.getBottom(this)).coerceAtLeast(0)
+            if (shouldUseIosEndDock(usableWidth.toDp(), usableHeight.toDp()))
+                NavigationSuiteType.NavigationRail
+            else NavigationSuiteType.NavigationBar
+        }
+    }
+    return AniNavigationSuiteDefaults.calculateLayoutType(currentWindowAdaptiveInfo1())
+}
 
 @Composable
 fun MainScreen(
@@ -129,9 +165,7 @@ fun MainScreen(
     onNavigateToSettings: (tab: SettingsTab?) -> Unit,
     onNavigateToSearch: () -> Unit,
     showNotificationDot: Boolean,
-    navigationLayoutType: NavigationSuiteType = AniNavigationSuiteDefaults.calculateLayoutType(
-        currentWindowAdaptiveInfo1(),
-    ),
+    navigationLayoutType: NavigationSuiteType = defaultMainNavigationLayoutType(),
 ) {
     if (LocalPlatform.current.isAndroid()) {
         val context = LocalContext.current
@@ -162,9 +196,7 @@ private fun MainScreenContent(
     onNavigateToSearch: () -> Unit,
     showNotificationDot: Boolean,
     modifier: Modifier = Modifier,
-    navigationLayoutType: NavigationSuiteType = AniNavigationSuiteDefaults.calculateLayoutType(
-        currentWindowAdaptiveInfo1(),
-    ),
+    navigationLayoutType: NavigationSuiteType = defaultMainNavigationLayoutType(),
 ) {
     val explorationPageViewModel = viewModel { ExplorationPageViewModel() }
     val userCollectionsViewModel = viewModel<UserCollectionsViewModel> { UserCollectionsViewModel() }
@@ -242,30 +274,39 @@ private fun MainScreenNavigationLayout(
     userCollectionsViewModel: UserCollectionsViewModel,
     downloadManagementViewModel: DownloadManagementViewModel,
     modifier: Modifier = Modifier,
-    navigationLayoutType: NavigationSuiteType = AniNavigationSuiteDefaults.calculateLayoutType(
-        currentWindowAdaptiveInfo1(),
-    ),
+    navigationLayoutType: NavigationSuiteType = defaultMainNavigationLayoutType(),
 ) {
     val scope = rememberCoroutineScope()
     val navigatorState = rememberUpdatedState(LocalNavigator.current)
     val navigator by navigatorState
 
+    val nativeBar = if (LocalPlatform.current.isIos()) currentDuoNativeBarGeometry() else null
+    val iosEndDock = nativeBar != null
+    val iosIconDock = iosEndDock && navigationLayoutType == NavigationSuiteType.NavigationRail
+    var showDockOverflow by remember { mutableStateOf(false) }
     AniNavigationSuiteLayout(
         navigationSuite = {
             AniNavigationSuite(
                 layoutType = navigationLayoutType,
+                navigationRailAtEnd = iosEndDock,
+                iconOnlyRail = iosIconDock,
                 colors = NavigationSuiteDefaults.colors(
                     navigationDrawerContainerColor = AniThemeDefaults.navigationContainerColor,
                     navigationBarContainerColor = AniThemeDefaults.navigationContainerColor,
                     navigationRailContainerColor = AniThemeDefaults.navigationContainerColor,
                 ),
                 navigationRailHeader = {
-                    FloatingActionButton(
+                    if (iosIconDock) {
+                        if (nativeBar == null || nativeBar.height >= 280) {
+                            IconButton(onNavigateToSearch, Modifier.size(48.dp)) {
+                                Icon(Icons.Rounded.Search, stringResource(Lang.exploration_search), Modifier.size(22.dp))
+                            }
+                        }
+                    } else FloatingActionButton(
                         onNavigateToSearch,
                         Modifier
                             .desktopTitleBarPadding()
-                            .ifThen(currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium) {
-                                // 移动端横屏不增加额外 padding
+                            .ifThen(!iosEndDock && currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium) {
                                 padding(vertical = 48.dp)
                             },
                         elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
@@ -274,10 +315,33 @@ private fun MainScreenNavigationLayout(
                     }
                 },
                 navigationRailFooter = {
-                    NavigationRailItem(
+                    if (iosIconDock && (nativeBar == null || nativeBar.height >= 280)) {
+                        IconButton({ onNavigateToSettings(null) }, Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Settings, stringResource(Lang.settings), Modifier.size(22.dp))
+                        }
+                    } else if (iosIconDock && nativeBar != null) {
+                        Box {
+                            IconButton(onClick = { showDockOverflow = true }, Modifier.size(48.dp).testTag("DuoDockOverflow")) {
+                                Icon(Icons.Rounded.MoreHoriz, stringResource(Lang.subject_episode_more_options), Modifier.size(22.dp))
+                            }
+                            DropdownMenu(expanded = showDockOverflow, onDismissRequest = { showDockOverflow = false }) {
+                                if (nativeBar.height < 280) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(Lang.exploration_search)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                        onClick = { showDockOverflow = false; onNavigateToSearch() },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Lang.settings)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                                    onClick = { showDockOverflow = false; onNavigateToSettings(null) },
+                                )
+                            }
+                        }
+                    } else NavigationRailItem(
                         modifier = Modifier.padding(bottom = itemSpacing)
-                            .ifThen(currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium) {
-                                // 移动端横屏不增加额外 padding
+                            .ifThen(!iosEndDock && currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium) {
                                 padding(vertical = 16.dp)
                             },
                         selected = false,
@@ -289,7 +353,7 @@ private fun MainScreenNavigationLayout(
                         colors = itemColors,
                     )
                 },
-                navigationRailItemSpacing = 8.dp,
+                navigationRailItemSpacing = if (iosEndDock) 2.dp else 8.dp,
             ) {
                 for (entry in MainScreenPage.visibleEntries) {
                     item(
@@ -312,14 +376,23 @@ private fun MainScreenNavigationLayout(
                                 }
                             }
                         },
-                        icon = { Icon(entry.getIcon(), null) },
-                        label = { Text(text = entry.getText()) },
+                        icon = {
+                            if (iosIconDock) {
+                                Icon(
+                                    if (entry == MainScreenPage.Exploration) Icons.Rounded.Explore else entry.getIcon(),
+                                    entry.getText(),
+                                    Modifier.size(22.dp),
+                                )
+                            } else Icon(entry.getIcon(), null)
+                        },
+                        label = if (iosIconDock) null else { { Text(text = entry.getText()) } },
                     )
                 }
             }
         },
         modifier,
         layoutType = navigationLayoutType,
+        navigationRailAtEnd = iosEndDock,
     ) {
         val coroutineScope = rememberCoroutineScope()
         // Windows caption button 在右侧, 没有足够空间放置按钮, 需要保留 title bar insets
@@ -328,6 +401,7 @@ private fun MainScreenNavigationLayout(
 
         TabContent(
             layoutType = navigationLayoutType,
+            navigationRailAtEnd = iosEndDock && nativeBar?.onLeft != true,
             selfInfo = selfInfo,
             modifier = Modifier.ifThen(navigationLayoutType != NavigationSuiteType.NavigationBar && !isRightCaptionButton) {
                 // macos 标题栏只会在 NavigationRail 的区域内, TabContent 区域无需这些 padding.
@@ -352,6 +426,7 @@ private fun MainScreenNavigationLayout(
                             selfInfo,
                             onSearch = onNavigateToSearch,
                             onClickSettings = { navigator.navigateSettings() },
+                            showToolbarShortcuts = !iosIconDock,
                             onClickLogin = onLogin,
                             modifier = Modifier.fillMaxSize(),
                             windowInsets = pageWindowInsets,
@@ -366,6 +441,7 @@ private fun MainScreenNavigationLayout(
                             onClickSearch = onNavigateToSearch,
                             onClickLogin = onLogin,
                             onClickSettings = { navigator.navigateSettings() },
+                            showToolbarShortcuts = !iosIconDock,
                             onCollectionUpdate = { subjectId, episode ->
                                 coroutineScope.launch {
                                     userCollectionsViewModel.toggleEpisodeCollection(
@@ -403,6 +479,7 @@ private fun MainScreenNavigationLayout(
 @Composable
 private fun TabContent(
     layoutType: NavigationSuiteType,
+    navigationRailAtEnd: Boolean,
     selfInfo: SelfInfoUiState,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -412,10 +489,11 @@ private fun TabContent(
         NavigationSuiteType.None -> RectangleShape
 
         NavigationSuiteType.NavigationRail,
-        NavigationSuiteType.NavigationDrawer -> MaterialTheme.shapes.extraLarge.copy(
-            topEnd = CornerSize(0.dp),
-            bottomEnd = CornerSize(0.dp),
-        )
+        NavigationSuiteType.NavigationDrawer -> if (navigationRailAtEnd) {
+            MaterialTheme.shapes.extraLarge.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp))
+        } else {
+            MaterialTheme.shapes.extraLarge.copy(topEnd = CornerSize(0.dp), bottomEnd = CornerSize(0.dp))
+        }
 
         else -> RectangleShape
     }

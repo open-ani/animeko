@@ -13,6 +13,7 @@ import me.him188.ani.app.platform.Context
 import me.him188.ani.app.platform.MainViewControllerPropertyProvider
 import me.him188.ani.app.platform.SwiftBridge
 import platform.Foundation.NSThread
+import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UINavigationController
 import platform.UIKit.attemptRotationToDeviceOrientation
 import platform.UIKit.setNeedsUpdateOfHomeIndicatorAutoHidden
@@ -38,6 +39,12 @@ actual suspend fun Context.setRequestFullScreen(
 actual fun Context.setSystemBarVisible(window: PlatformWindowMP, visible: Boolean) {
     ensureMainThread {
         window.uiViewController.statusBarHidden = !visible
+        // SwiftUI owns the root hosting controller. Forward the status-bar state through
+        // a local notification so hiding the Compose child also hides the window status strip.
+        NSNotificationCenter.defaultCenter.postNotificationName(
+            if (visible) "AnimekoSystemBarsVisible" else "AnimekoSystemBarsHidden",
+            null,
+        )
 
         MainViewControllerPropertyProvider.prefersHomeIndicatorAutoHidden = !visible
         window.uiViewController.setNeedsUpdateOfHomeIndicatorAutoHidden()

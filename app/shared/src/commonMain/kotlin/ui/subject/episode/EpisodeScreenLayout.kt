@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 
@@ -39,6 +40,25 @@ enum class EpisodeScreenLayoutMode {
      */
     WIDE,
 }
+
+/** 使用当前可用窗口尺寸决定 iOS 侧边栏，而非设备型号或四舍五入的 size class. */
+internal fun shouldShowIosExpandedUi(width: Dp, height: Dp): Boolean =
+    width >= 740.dp && width > height
+
+/** Both Duo displays have a near-square aspect ratio; fullscreen must not reserve an
+ * asymmetric status strip on either display. Ordinary widescreen phones keep safe-area behavior. */
+internal fun isDuoFullscreenLandscape(width: Dp, height: Dp): Boolean =
+    width >= 560.dp && height >= 400.dp && width > height && width / height < 1.65f
+
+internal fun isDuoInnerScreen(width: Dp, height: Dp): Boolean {
+    val short = minOf(width, height)
+    val long = maxOf(width, height)
+    return short in 600.dp..740.dp && long in 840.dp..1100.dp && long / short < 1.65f
+}
+
+internal fun episodeSidebarWidth(width: Dp, isIos: Boolean): Dp =
+    if (isIos) (width * 0.44f).coerceIn(360.dp, 480.dp)
+    else (width * 0.25f).coerceIn(340.dp, 460.dp)
 
 /** 桌面端宽屏布局在全屏时也由侧边栏开关决定是否显示次要内容. */
 internal fun episodeScreenLayoutMode(
@@ -87,6 +107,7 @@ fun EpisodeScreenLayout(
     video: @Composable () -> Unit,
     secondary: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    isIos: Boolean = false,
 ) {
     val secondaryContent = if (mode == EpisodeScreenLayoutMode.VIDEO_ONLY) EmptyContent else secondary
     Layout(
@@ -115,7 +136,7 @@ fun EpisodeScreenLayout(
             }
 
             EpisodeScreenLayoutMode.WIDE -> {
-                val sidebarWidth = (width.toDp() * 0.25f).coerceIn(340.dp, 460.dp).roundToPx().coerceAtMost(width)
+                val sidebarWidth = episodeSidebarWidth(width.toDp(), isIos).roundToPx().coerceAtMost(width)
                 val videoWidth = width - sidebarWidth
                 val videoPlaceables = videoMeasurables.map { it.measure(Constraints.fixed(videoWidth, height)) }
                 val secondaryPlaceables = secondaryMeasurables.map { it.measure(Constraints.fixed(sidebarWidth, height)) }

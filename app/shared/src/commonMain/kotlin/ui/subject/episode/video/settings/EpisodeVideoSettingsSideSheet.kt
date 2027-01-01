@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.foundation.text.ProvideTextStyleContentColor
+import me.him188.ani.app.ui.foundation.LocalPlatform
+import me.him188.ani.utils.platform.isIos
 import me.him188.ani.app.videoplayer.ui.LocalVideoScaffoldSheetWindowInsets
 
 /**
@@ -99,7 +101,11 @@ fun SideSheetSurface(
         val horizontalInsets = windowInsets.only(WindowInsetsSides.Horizontal).asPaddingValues()
         val endInset = horizontalInsets.calculateEndPadding(layoutDirection)
         val availableWidth = maxWidth - horizontalInsets.calculateStartPadding(layoutDirection) - endInset
-        val contentWidth = (availableWidth * 0.28f).coerceIn(300.dp, 400.dp)
+        val contentWidth = if (LocalPlatform.current.isIos()) {
+            (availableWidth * 0.52f).coerceIn(360.dp, 560.dp).coerceAtMost(availableWidth)
+        } else {
+            (availableWidth * 0.28f).coerceIn(300.dp, 400.dp).coerceAtMost(availableWidth)
+        }
 
         Surface(
             modifier

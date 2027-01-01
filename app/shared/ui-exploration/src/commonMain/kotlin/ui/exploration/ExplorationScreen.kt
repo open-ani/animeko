@@ -169,6 +169,7 @@ fun ExplorationScreen(
     modifier: Modifier = Modifier,
     actions: @Composable () -> Unit = {},
     windowInsets: WindowInsets = AniWindowInsets.forPageContent(),
+    showToolbarShortcuts: Boolean = true,
 ) {
     val isHeightAtLeastMedium = currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium
     val scrollBehavior = if (LocalPlatform.current.hasScrollingBug() || isHeightAtLeastMedium) {
@@ -186,8 +187,8 @@ fun ExplorationScreen(
                 Modifier.fillMaxWidth(),
                 actions = {
                     actions()
-                    if (selfInfo.isSessionValid == false // #1269 游客模式下无法打开设置界面
-                        || currentWindowAdaptiveInfo1().windowSizeClass.isWidthAtLeastMedium
+                    if (showToolbarShortcuts && (selfInfo.isSessionValid == false
+                        || currentWindowAdaptiveInfo1().windowSizeClass.isWidthAtLeastMedium)
                     ) {
                         IconButton(onClick = onClickSettings) {
                             Icon(Icons.Rounded.Settings, stringResource(Lang.exploration_settings))
@@ -202,12 +203,12 @@ fun ExplorationScreen(
                     )
                 },
                 searchIconButton = {
-                    IconButton(onSearch) {
+                    if (showToolbarShortcuts) IconButton(onSearch) {
                         Icon(Icons.Rounded.Search, stringResource(Lang.exploration_search))
                     }
                 },
                 searchBar = {
-                    IconButton(onSearch) {
+                    if (showToolbarShortcuts) IconButton(onSearch) {
                         Icon(Icons.Rounded.Search, stringResource(Lang.exploration_search))
                     }
                 },

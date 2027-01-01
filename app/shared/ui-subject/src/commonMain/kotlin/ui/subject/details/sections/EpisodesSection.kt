@@ -25,6 +25,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -211,12 +216,47 @@ fun PagedEpisodesGrid(
     cellMinWidth: Dp = 128.dp,
     cellSpacing: Dp = 12.dp,
     rowsPerPage: Int = 2,
+    scrollInsteadOfPaging: Boolean = false,
     header: @Composable (pager: (@Composable () -> Unit)?) -> Unit = { it?.invoke() },
     showImages: Boolean = LocalEpisodeProgressSettings.current.showEpisodeImages,
 ) {
     BoxWithConstraints(modifier) {
         val columns = remember(maxWidth, cellMinWidth, cellSpacing) {
             (((maxWidth + cellSpacing) / (cellMinWidth + cellSpacing)).toInt()).coerceAtLeast(1)
+        }
+        if (scrollInsteadOfPaging) {
+            val cellWidth = ((maxWidth - cellSpacing * (columns - 1)) / columns).coerceAtLeast(cellMinWidth)
+            val gridState = rememberLazyGridState()
+            val currentIndex = remember(episodes, currentEpisodeId) {
+                if (currentEpisodeId == null) -1 else episodes.indexOfFirst { it.episodeId == currentEpisodeId }
+            }
+            LaunchedEffect(currentIndex) {
+                if (currentIndex >= 0) gridState.scrollToItem(currentIndex)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(cellSpacing)) {
+                header(null)
+                LazyHorizontalGrid(
+                    rows = GridCells.Fixed(rowsPerPage),
+                    state = gridState,
+                    modifier = Modifier.fillMaxWidth()
+                        .height(80.dp * rowsPerPage + cellSpacing * (rowsPerPage - 1))
+                        .testTag("DuoEpisodeStrip"),
+                    horizontalArrangement = Arrangement.spacedBy(cellSpacing),
+                    verticalArrangement = Arrangement.spacedBy(cellSpacing),
+                ) {
+                    items(episodes, key = { it.episodeId }) { item ->
+                        EpisodeGridCell(
+                            item,
+                            isPlaying = item.episodeId == currentEpisodeId,
+                            onClick = { onEpisodeClick(item) },
+                            onLongClick = { onEpisodeLongClick(item) },
+                            modifier = Modifier.width(cellWidth),
+                            showImage = showImages,
+                        )
+                    }
+                }
+            }
+            return@BoxWithConstraints
         }
         val capacity = (columns * rowsPerPage).coerceAtLeast(1)
         val paging = remember(episodes.size, capacity) { EpisodePaging(episodes.size, capacity) }

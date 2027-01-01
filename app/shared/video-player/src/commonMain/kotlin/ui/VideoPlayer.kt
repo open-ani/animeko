@@ -25,3 +25,11 @@ expect fun VideoPlayer(
     player: MediampPlayer,
     modifier: Modifier,
 )
+
+/** Platform-reported picture size when the common media properties do not include it. */
+@Composable
+expect fun rememberNativeVideoAspectRatio(player: MediampPlayer): Float?
+
+/** Native playback clock state; null means the portable player state remains authoritative. */
+@Composable
+expect fun rememberNativePlaybackBuffering(player: MediampPlayer): Boolean?

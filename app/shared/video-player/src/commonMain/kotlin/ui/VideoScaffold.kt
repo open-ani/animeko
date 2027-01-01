@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -48,14 +50,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.foundation.animation.LocalAniMotionScheme
@@ -72,6 +78,9 @@ import me.him188.ani.app.videoplayer.ui.top.PlayerTopBar
  * 如果框架像对待其他控件那样在外层加边距, 侧边栏就会悬浮在离屏幕边缘一段距离的地方, 四周露出视频.
  */
 val LocalVideoScaffoldSheetWindowInsets = compositionLocalOf<WindowInsets> { WindowInsets(0) }
+
+/** Offset from the gesture hit region's center to the actual FIT picture center. */
+internal val LocalVideoPictureCenterOffset = compositionLocalOf { 0.dp }
 
 /**
  * 视频播放器框架, 可以自定义组合控制器等部分.
@@ -133,10 +142,18 @@ fun VideoScaffold(
     centerOverlay: @Composable BoxScope.() -> Unit = {},
     framePreviewOverlay: @Composable BoxScope.() -> Unit = {},
     playerStatsOverlay: @Composable BoxScope.() -> Unit = {},
+    /** Actual video width/height in FIT mode. Null uses the normal overlay. */
+    letterboxAspectRatio: Float? = null,
+    /** In immersive playback, controls float without changing the actual picture size. */
+    reserveLetterboxControlBands: Boolean = true,
+    /** Stable camera clearance for displays whose natural FIT letterbox starts too high. */
+    minimumVideoTop: Dp = 0.dp,
     screenshotOverlay: @Composable BoxScope.(bottomControllerHeight: Dp) -> Unit = {},
 ) {
     val inlineSliderOnly = controllerState.visibility == ControllerVisibility.InlineSliderOnly
     var bottomControllerHeightPx by remember { mutableIntStateOf(0) }
+    var topControllerHeightPx by remember { mutableIntStateOf(0) }
+    var reservedBottomHeightPx by remember { mutableIntStateOf(0) }
     val controllerVisibility = controllerState.visibility
         .withGestureLocked(gestureLocked)
         .withExpanded(expanded)
@@ -154,6 +171,27 @@ fun VideoScaffold(
             contentAlignment = Alignment.Center,
         ) { // 16:9 box
             val scaffoldHeight = maxHeight
+            val scaffoldWidth = maxWidth
+            val topInset = with(LocalDensity.current) { contentWindowInsets.getTop(this).toDp() }
+            val bottomInset = with(LocalDensity.current) { contentWindowInsets.getBottom(this).toDp() }
+            val layoutDirection = LocalLayoutDirection.current
+            val leftInset = with(LocalDensity.current) { contentWindowInsets.getLeft(this, layoutDirection).toDp() }
+            val rightInset = with(LocalDensity.current) { contentWindowInsets.getRight(this, layoutDirection).toDp() }
+            val videoAvailableWidth = (maxWidth - leftInset - rightInset).coerceAtLeast(0.dp)
+            val measuredTop = with(LocalDensity.current) { topControllerHeightPx.toDp() }
+            val measuredBottom = with(LocalDensity.current) { reservedBottomHeightPx.toDp() }
+            val letterbox = if (reserveLetterboxControlBands && expanded && !maintainAspectRatio && !videoOnly && layout == VideoScaffoldLayout.Overlay) {
+                letterboxAspectRatio?.let {
+                    calculateLetterboxBands(videoAvailableWidth, maxHeight, it, topInset, bottomInset,
+                        measuredTop = measuredTop, measuredBottom = measuredBottom)
+                }
+            } else null
+            val cameraFit = if (
+                minimumVideoTop > 0.dp && expanded && !maintainAspectRatio && !videoOnly &&
+                layout == VideoScaffoldLayout.Overlay
+            ) letterboxAspectRatio?.let { calculateCameraSafeFit(scaffoldWidth, scaffoldHeight, it, minimumVideoTop) }
+            else null
+            val pictureCenterOffset = cameraFit?.let { it.top + it.videoHeight / 2f - scaffoldHeight / 2f } ?: 0.dp
             Box(
                 Modifier
                     .then(
@@ -166,7 +204,17 @@ fun VideoScaffold(
             ) {
                 val verticalSplit = layout == VideoScaffoldLayout.VerticalSplit
                 val mediaPaneModifier = when (layout) {
-                    VideoScaffoldLayout.Overlay -> Modifier.matchParentSize()
+                    VideoScaffoldLayout.Overlay -> if (cameraFit != null) {
+                        Modifier.width(cameraFit.videoWidth).height(cameraFit.videoHeight)
+                            .align(Alignment.TopCenter)
+                            .absoluteOffset(y = cameraFit.top)
+                            .clipToBounds()
+                    } else if (letterbox != null) {
+                        Modifier.width(letterbox.videoWidth).height(letterbox.videoHeight)
+                            .align(Alignment.TopCenter)
+                            .absoluteOffset(x = (leftInset - rightInset) / 2f, y = letterbox.top)
+                            .clipToBounds()
+                    } else Modifier.matchParentSize()
                     VideoScaffoldLayout.VerticalSplit -> Modifier
                         .fillMaxWidth()
                         .fillMaxHeight(0.5f)
@@ -187,19 +235,28 @@ fun VideoScaffold(
                 }
 
                 Box(
-                    mediaPaneModifier.background(Color.Transparent), // no window insets for video
+                    mediaPaneModifier.background(Color.Transparent).testTag("DuoVideoFrame"), // no window insets for video
                 ) {
                     video()
                     Box(Modifier.matchParentSize()) // 防止点击事件传播到 video 里
                 }
                 if (videoOnly) return@Box
 
-                // 弹幕
+                // 弹幕的裁剪区域必须和实际 FIT 画面一致，不能绘制到标题栏、进度条或黑边。
+                // 无独立控制栏的常规全屏场景也可能存在由 AVPlayer 产生的黑边。
+                val danmakuPaneModifier = if (
+                    cameraFit == null && letterbox == null && expanded && !verticalSplit && letterboxAspectRatio != null
+                    && letterboxAspectRatio.isFinite() && letterboxAspectRatio > 0f
+                ) {
+                    val fittedHeight = minOf(scaffoldHeight, scaffoldWidth / letterboxAspectRatio)
+                    Modifier.width(fittedHeight * letterboxAspectRatio).height(fittedHeight)
+                        .align(Alignment.Center)
+                } else mediaPaneModifier
                 Box(
-                    mediaPaneModifier
-                        .fillMaxWidth()
+                    danmakuPaneModifier
+                        .clipToBounds()
                         .padding(vertical = 8.dp)
-                        .windowInsetsPadding(contentWindowInsets.only(WindowInsetsSides.Vertical)),
+                        .clipToBounds(),
                 ) {
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
                         danmakuHost()
@@ -209,7 +266,9 @@ fun VideoScaffold(
                 // 控制手势
                 // 分屏布局中手势层仍覆盖整个播放器, 使控制器隐藏时下半区也能响应交互.
                 BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-                    gestureHost()
+                    CompositionLocalProvider(LocalVideoPictureCenterOffset provides pictureCenterOffset) {
+                        gestureHost()
+                    }
                 }
 
                 Box(
@@ -225,16 +284,18 @@ fun VideoScaffold(
                     Column(Modifier.fillMaxSize().background(Color.Transparent)) {
                         // 顶部控制栏: 返回键, 标题, 设置
                         AniAnimatedVisibility(
-                            visible = controllerVisibility.topBar || inlineSliderOnly,
+                            visible = controllerVisibility.topBar || (inlineSliderOnly && reserveLetterboxControlBands) ||
+                                (letterbox != null && !gestureLocked),
                             enter = enterTransition,
                             exit = exitTransition,
                         ) {
-                            Box {
+                            Box(Modifier.onSizeChanged { topControllerHeightPx = it.height }.testTag("DuoPlayerTopBar")) {
                                 Box(
                                     Modifier
                                         .matchParentSize()
                                         .background(
-                                            Brush.verticalGradient(
+                                            if (letterbox != null) Brush.verticalGradient(0f to Color.Black, 1f to Color.Black)
+                                            else Brush.verticalGradient(
                                                 0f to Color.Transparent.copy(0.72f),
                                                 0.32f to Color.Transparent.copy(0.45f),
                                                 1f to Color.Transparent,
@@ -266,7 +327,7 @@ fun VideoScaffold(
                                             topBar()
                                         }
                                     }
-                                    Spacer(Modifier.height(16.dp))
+                                    Spacer(Modifier.height(if (letterbox == null) 16.dp else 0.dp))
                                 }
 
                                 Box(
@@ -277,7 +338,7 @@ fun VideoScaffold(
                                     contentAlignment = Alignment.TopCenter,
                                 ) {
                                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-                                        centerOverlay()
+                                        if (letterbox == null) centerOverlay()
                                     }
                                 }
                             }
@@ -294,7 +355,12 @@ fun VideoScaffold(
                                         Modifier
                                     },
                                 )
-                                .onSizeChanged { bottomControllerHeightPx = it.height },
+                                .onSizeChanged {
+                                    bottomControllerHeightPx = it.height
+                                    if (!verticalSplit && it.height > reservedBottomHeightPx) {
+                                        reservedBottomHeightPx = it.height
+                                    }
+                                }.testTag("DuoPlayerBottomControls"),
                             verticalArrangement = Arrangement.Bottom,
                         ) {
                             // 底部控制栏: 播放/暂停, 进度条, 切换全屏
@@ -345,7 +411,7 @@ fun VideoScaffold(
                                         ),
                                 ) {
                                     if (!verticalSplit) {
-                                        Spacer(Modifier.height(if (expanded) 12.dp else 6.dp))
+                                        Spacer(Modifier.height(if (letterbox != null) 0.dp else if (expanded) 12.dp else 6.dp))
                                     }
                                     Row(
                                         Modifier.then(if (verticalSplit) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
@@ -466,6 +532,43 @@ fun VideoScaffold(
             }
         }
     }
+}
+
+/** Fit video at its real aspect ratio; use the surplus space for controls only when both bands fit. */
+internal data class LetterboxBands(val top: Dp, val videoHeight: Dp, val bottom: Dp, val videoWidth: Dp)
+
+/** Fit below the camera boundary, using the normal centered FIT whenever it already clears it. */
+internal fun calculateCameraSafeFit(width: Dp, height: Dp, aspect: Float, minimumTop: Dp): LetterboxBands? {
+    if (!aspect.isFinite() || aspect <= 0f || width <= 0.dp || height <= minimumTop) return null
+    val videoHeight = minOf(width / aspect, height - minimumTop)
+    val videoWidth = minOf(width, videoHeight * aspect)
+    val top = maxOf(minimumTop, (height - videoHeight) / 2f)
+    return LetterboxBands(top, videoHeight, height - top - videoHeight, videoWidth)
+}
+
+internal fun calculateLetterboxBands(
+    width: Dp,
+    height: Dp,
+    aspect: Float,
+    topInset: Dp = 0.dp,
+    bottomInset: Dp = 0.dp,
+    measuredTop: Dp = 0.dp,
+    measuredBottom: Dp = 0.dp,
+): LetterboxBands? {
+    if (!aspect.isFinite() || aspect <= 0f || width <= 0.dp || height <= 0.dp) return null
+    val fullWidthVideoHeight = width / aspect
+    // On ordinary 16:9 screens retain overlay controls. On tall/wide Duo panes,
+    // reserve the actual controller bands before fitting the picture.
+    if (width / height >= 1.65f && height - fullWidthVideoHeight < 48.dp) return null
+    val minimumTop = maxOf(56.dp + topInset, measuredTop)
+    val minimumBottom = maxOf(88.dp + bottomInset, measuredBottom)
+    val availableHeight = height - minimumTop - minimumBottom
+    if (availableHeight <= 0.dp) return null
+    val videoHeight = minOf(fullWidthVideoHeight, availableHeight)
+    val videoWidth = videoHeight * aspect
+    val remaining = height - videoHeight - minimumTop - minimumBottom
+    val top = minimumTop + remaining / 2f
+    return LetterboxBands(top, videoHeight, height - top - videoHeight, videoWidth)
 }
 
 /** Defines how media layers and the existing controller slots share the player bounds. */

@@ -13,6 +13,9 @@ package me.him188.ani.app.ui.foundation.layout
 
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.window.core.layout.WindowSizeClass
 
 /**
  * Calculates and returns [WindowAdaptiveInfo] of the provided context. It's a convenient function
@@ -22,5 +25,15 @@ import androidx.compose.runtime.Composable
  * @return [WindowAdaptiveInfo] of the provided context
  */
 @Composable
-actual inline fun currentWindowAdaptiveInfo1(): WindowAdaptiveInfo =
-    androidx.compose.material3.adaptive.currentWindowAdaptiveInfo()
+@Suppress("DEPRECATION")
+actual fun currentWindowAdaptiveInfo1(): WindowAdaptiveInfo {
+    val nativeInfo = androidx.compose.material3.adaptive.currentWindowAdaptiveInfo()
+    val size = LocalWindowInfo.current.containerSize
+    if (size.width <= 0 || size.height <= 0) return nativeInfo
+    return with(LocalDensity.current) {
+        WindowAdaptiveInfo(
+            WindowSizeClass.compute(size.width.toDp().value, size.height.toDp().value),
+            nativeInfo.windowPosture,
+        )
+    }
+}

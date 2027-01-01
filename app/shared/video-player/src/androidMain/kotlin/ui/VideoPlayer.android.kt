@@ -71,3 +71,9 @@ actual fun VideoPlayer(
         }
     }
 }
+
+@Composable
+actual fun rememberNativeVideoAspectRatio(player: MediampPlayer): Float? = null
+
+@Composable
+actual fun rememberNativePlaybackBuffering(player: MediampPlayer): Boolean? = null

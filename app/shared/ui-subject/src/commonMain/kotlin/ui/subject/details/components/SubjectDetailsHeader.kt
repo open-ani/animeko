@@ -15,14 +15,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -154,8 +153,9 @@ fun SubjectDetailsHeaderCompact(
     coverThumbnailUrl: String? = null,
 ) {
     Column(modifier) {
-        Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.Top) {
-            val imageWidth = 140.dp
+        // Subcomposed season/rating content cannot answer intrinsic queries during back/rotation.
+        val imageWidth = 140.dp
+        Row(Modifier.heightIn(min = imageWidth / COVER_WIDTH_TO_HEIGHT_RATIO), verticalAlignment = Alignment.Top) {
 
             Box(
                 Modifier
@@ -178,6 +178,7 @@ fun SubjectDetailsHeaderCompact(
 
             Column(
                 Modifier.weight(1f, fill = true)
+                    .heightIn(min = imageWidth / COVER_WIDTH_TO_HEIGHT_RATIO)
                     .padding(horizontal = 12.dp),
             ) {
                 Column(
@@ -199,10 +200,10 @@ fun SubjectDetailsHeaderCompact(
                         seasonTags()
                     }
 
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.height(8.dp))
 
                     Row(
-                        Modifier.requiredHeight(IntrinsicSize.Max).align(Alignment.End),
+                        Modifier.align(Alignment.End),
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         rating()
@@ -245,11 +246,11 @@ fun SubjectDetailsHeaderWide(
     coverThumbnailUrl: String? = null,
 ) {
     Column(modifier) {
+        val imageWidth = 220.dp
         Row(
-            Modifier.height(IntrinsicSize.Min),
+            Modifier.heightIn(min = imageWidth / COVER_WIDTH_TO_HEIGHT_RATIO),
             verticalAlignment = Alignment.Top,
         ) {
-            val imageWidth = 220.dp
 
             Box(
                 Modifier
@@ -271,12 +272,13 @@ fun SubjectDetailsHeaderWide(
             }
 
             Column(
-                Modifier
+                Modifier.weight(1f)
+                    .heightIn(min = imageWidth / COVER_WIDTH_TO_HEIGHT_RATIO)
                     .padding(horizontal = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(
-                    Modifier.weight(1f, fill = true),
+                    Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(Modifier) {
@@ -294,7 +296,7 @@ fun SubjectDetailsHeaderWide(
                             seasonTags()
                         }
                     }
-                    Spacer(Modifier.weight(1f)) // spacedBy applies
+                    Spacer(Modifier.height(8.dp))
                     Row(Modifier) {
                         rating()
                     }
@@ -314,7 +316,7 @@ fun SubjectDetailsHeaderWide(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.width(IntrinsicSize.Min)) {
+                    Box {
                         selectEpisodeButton()
                     }
                 }

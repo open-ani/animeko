@@ -9,10 +9,26 @@
 
 package me.him188.ani.app.ui.adaptive.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
@@ -36,8 +52,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.foundation.layout.AniWindowInsets
@@ -62,6 +82,8 @@ fun AniNavigationSuite(
     navigationRailHeader: @Composable (NavigationRailItemScope.() -> Unit)? = null, // Ani added
     navigationRailFooter: @Composable (NavigationRailItemScope.() -> Unit)? = null, // Ani added
     navigationRailItemSpacing: Dp = 0.dp, // Ani added
+    navigationRailAtEnd: Boolean = false,
+    iconOnlyRail: Boolean = false,
     content: NavigationSuiteScope.() -> Unit
 ) {
     val scope by rememberStateOfItems(content)
@@ -125,26 +147,35 @@ fun AniNavigationSuite(
         }
 
         NavigationSuiteType.NavigationRail -> {
-            NavigationRail(
-                modifier = modifier,
-                containerColor = colors.navigationRailContainerColor,
-                contentColor = colors.navigationRailContentColor,
-                windowInsets = AniWindowInsets.forNavigationRail(), // Ani added
-                header = {
-                    navigationRailHeader?.let { lambda ->
-                        val itemScope = remember(this) {
-                            NavigationRailItemScopeImpl(
-                                this,
-                                { defaultItemColors }, { navigationRailItemSpacing },
-                            )
-                        }
-                        lambda(itemScope)
-                    }
-                },
-            ) {
+            val nativeBar = LocalDuoNativeBarGeometry.current
+            @Composable
+            fun RenderRailItems() {
                 scope.itemList.forEach { item ->
-                    NavigationRailItem(
-                        modifier = item.modifier.then(Modifier.padding(bottom = navigationRailItemSpacing)),
+                    if (iconOnlyRail) {
+                        IconButton(
+                            onClick = withDoubleClick(onClick = item.onClick, item.onDoubleClick),
+                            modifier = item.modifier.then(Modifier.padding(bottom = navigationRailItemSpacing))
+                                .size(48.dp).semantics { selected = item.selected },
+                            enabled = item.enabled,
+                            interactionSource = item.interactionSource,
+                            colors = IconButtonDefaults.iconButtonColors(
+                                contentColor = if (item.selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        ) {
+                            Box(
+                                Modifier.size(36.dp).background(
+                                    if (item.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                    CircleShape,
+                                ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                NavigationItemIcon(icon = item.icon, badge = item.badge)
+                            }
+                        }
+                    } else NavigationRailItem(
+                        modifier = item.modifier.then(Modifier.padding(bottom = navigationRailItemSpacing))
+                            .then(if (nativeBar != null) Modifier.width(48.dp) else Modifier),
                         selected = item.selected,
                         onClick = withDoubleClick(onClick = item.onClick, item.onDoubleClick),
                         icon = { NavigationItemIcon(icon = item.icon, badge = item.badge) },
@@ -157,16 +188,55 @@ fun AniNavigationSuite(
                     )
                 }
 
-                Spacer(Modifier.weight(1f))
+            }
 
-                if (navigationRailFooter != null && currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium) {
-                    val itemScope = remember(this) {
-                        NavigationRailItemScopeImpl(
-                            this,
-                            { defaultItemColors }, { navigationRailItemSpacing },
-                        )
+            NavigationRail(
+                modifier = modifier.then(if (nativeBar != null) Modifier.testTag("DuoNativeDock") else Modifier),
+                containerColor = colors.navigationRailContainerColor,
+                contentColor = colors.navigationRailContentColor,
+                windowInsets = if (nativeBar != null) WindowInsets(0.dp)
+                    else if (navigationRailAtEnd) AniWindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical)
+                    else AniWindowInsets.forNavigationRail(),
+                header = {
+                    if (iconOnlyRail) {
+                        DuoDockGlassGroup("DuoDockTools") {
+                            val itemScope = remember(this) {
+                                NavigationRailItemScopeImpl(this, { defaultItemColors }, { navigationRailItemSpacing })
+                            }
+                            navigationRailHeader?.invoke(itemScope)
+                            navigationRailFooter?.invoke(itemScope)
+                        }
+                    } else {
+                        navigationRailHeader?.let { lambda ->
+                            val itemScope = remember(this) {
+                                NavigationRailItemScopeImpl(this, { defaultItemColors }, { navigationRailItemSpacing })
+                            }
+                            lambda(itemScope)
+                        }
                     }
-                    navigationRailFooter(itemScope)
+                },
+            ) {
+                if (iconOnlyRail) {
+                    Spacer(Modifier.weight(1f))
+                    DuoDockGlassGroup("DuoDockTabs") { RenderRailItems() }
+                } else {
+                    if (nativeBar != null) {
+                        navigationRailFooter?.let { footer ->
+                            val itemScope = remember(this) {
+                                NavigationRailItemScopeImpl(this, { defaultItemColors }, { navigationRailItemSpacing })
+                            }
+                            footer(itemScope)
+                        }
+                        Spacer(Modifier.weight(1f))
+                    }
+                    RenderRailItems()
+                    if (nativeBar == null) Spacer(Modifier.weight(1f))
+                    if (nativeBar == null && navigationRailFooter != null && (navigationRailAtEnd || currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium)) {
+                        val itemScope = remember(this) {
+                            NavigationRailItemScopeImpl(this, { defaultItemColors }, { navigationRailItemSpacing })
+                        }
+                        navigationRailFooter(itemScope)
+                    }
                 }
             }
         }
@@ -197,6 +267,28 @@ fun AniNavigationSuite(
         NavigationSuiteType.None -> { /* Do nothing. */
         }
     }
+}
+
+/** The two vertical dock groups share the native bar axis and a translucent capsule. */
+@Composable
+private fun DuoDockGlassGroup(tag: String, content: @Composable ColumnScope.() -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val glass = Brush.verticalGradient(
+        listOf(scheme.surfaceVariant.copy(alpha = 0.60f), scheme.surfaceVariant.copy(alpha = 0.26f)),
+    )
+    val rim = Brush.verticalGradient(
+        listOf(scheme.onSurface.copy(alpha = 0.20f), scheme.onSurface.copy(alpha = 0.08f)),
+    )
+    Column(
+        Modifier.width(48.dp).testTag(tag).clip(CircleShape)
+            .appChromeFrostedGlass(isAppChromeFrostedGlassActive(), scheme.surface)
+            .background(glass, CircleShape)
+            .border(0.7.dp, rim, CircleShape)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+        content = content,
+    )
 }
 
 private class NavigationRailItemScopeImpl(

@@ -18,7 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
+import kotlinx.coroutines.delay
 import me.him188.ani.app.platform.SwiftBridge
+import me.him188.ani.app.videoplayer.RoutedMediampPlayer
 import me.him188.ani.app.videoplayer.localBackend
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import org.openani.mediamp.MediampPlayer
@@ -26,6 +29,11 @@ import org.openani.mediamp.avkit.AVKitMediampPlayer
 import org.openani.mediamp.features.AspectRatioMode
 import org.openani.mediamp.features.VideoAspectRatio
 import platform.AVFoundation.AVPlayerLayer
+import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
+import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
+import platform.AVFoundation.currentItem
+import platform.AVFoundation.presentationSize
+import platform.AVFoundation.timeControlStatus
 
 /**
  * Displays a video player itself. There is no control bar or any other UI elements.
@@ -83,4 +91,45 @@ actual fun VideoPlayer(
             },
         )
     }
+}
+
+
+/** AVFoundation reports presentationSize even for a stream without track metadata. */
+@OptIn(ExperimentalForeignApi::class)
+@Composable
+actual fun rememberNativeVideoAspectRatio(player: MediampPlayer): Float? {
+    val native = player.localBackend() as? AVKitMediampPlayer ?: return null
+    val aspect by produceState<Float?>(null, native) {
+        while (true) {
+            val item = native.impl.currentItem
+            value = item?.presentationSize?.useContents {
+                if (width > 0.0 && height > 0.0) (width / height).toFloat() else null
+            }
+            delay(500)
+        }
+    }
+    return aspect
+}
+
+/** AVKit may leave the portable buffering flag set after a seek even while the clock is playing. */
+@OptIn(ExperimentalForeignApi::class)
+@Composable
+actual fun rememberNativePlaybackBuffering(player: MediampPlayer): Boolean? {
+    if (player is RoutedMediampPlayer) {
+        val remote by player.remote.collectAsState()
+        if (remote != null) return null
+    }
+    val native = player.localBackend() as? AVKitMediampPlayer ?: return null
+    val buffering by produceState<Boolean?>(null, native) {
+        while (true) {
+            value = if (native.impl.currentItem == null) null else when (native.impl.timeControlStatus) {
+                AVPlayerTimeControlStatusPlaying -> false
+                AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate -> true
+                // A paused or not-yet-ready item uses the existing portable state.
+                else -> null
+            }
+            delay(200)
+        }
+    }
+    return buffering
 }
