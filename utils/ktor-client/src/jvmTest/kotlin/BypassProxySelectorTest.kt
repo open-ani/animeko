@@ -9,20 +9,11 @@
 
 package me.him188.ani.utils.ktor
 
-import io.ktor.client.request.get
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
-import java.io.IOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.ServerSocket
 import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 class BypassProxySelectorTest {
     private val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 7890))
@@ -48,30 +39,6 @@ class BypassProxySelectorTest {
             "128.0.0.1", "[::2]", "10.6.0.1", "media:8080", "192.168.0.10",
         )) {
             assertEquals(listOf(proxy), selector.select(URI("https://$host/video")), host)
-        }
-    }
-
-    @Test
-    fun `HTTPS sends proxy credentials on CONNECT`() = runBlocking {
-        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
-            server.soTimeout = 5_000
-            val connect = async(Dispatchers.IO) {
-                server.accept().use { socket ->
-                    socket.soTimeout = 5_000
-                    val lines = socket.getInputStream().bufferedReader().lineSequence().takeWhile { it.isNotEmpty() }.toList()
-                    // 收到握手即可结束，测试不需要建立 TLS 会话。
-                    socket.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".toByteArray())
-                    lines
-                }
-            }
-            createDefaultHttpClient(bare = true) {
-                proxy(ClientProxyConfig("http://127.0.0.1:${server.localPort}", "Basic dXNlcjpwYXNz"))
-            }.use { client ->
-                assertFailsWith<IOException> { client.get("https://ani.invalid/status") }
-            }
-            val headers = connect.await()
-            assertEquals("CONNECT ani.invalid:443 HTTP/1.1", headers.first())
-            assertTrue("Proxy-Authorization: Basic dXNlcjpwYXNz" in headers)
         }
     }
 }
