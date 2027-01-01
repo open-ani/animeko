@@ -9,6 +9,7 @@
 
 package me.him188.ani.app.domain.mediasource.subscription
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -38,30 +39,76 @@ import me.him188.ani.utils.platform.Uuid
 import me.him188.ani.utils.platform.currentTimeMillis
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class MediaSourceSubscriptionUpdater(
     private val subscriptions: MediaSourceSubscriptionRepository,
     private val mediaSourceManager: MediaSourceManager,
     private val codecManager: MediaSourceCodecManager,
+    // 在 requester 之前, 让 requester 仍然可以写成尾随 lambda
+    private val getCurrentTimeMillis: () -> Long = { currentTimeMillis() },
     private val requester: MediaSourceSubscriptionRequester,
 ) {
     /**
+     * 一直运行, 在订阅到期时更新它.
+     *
+     * 有订阅更新失败时按 [RETRY_DELAYS] 退避重试, 而不是等一整个更新周期: 启动时网络常常还没就绪,
+     * 新装用户的在线数据源全部来自订阅, 等一小时就是一小时没有在线源. 失败次数只记在内存里, 重启后从头退避.
+     *
+     * 两次检查之间睡到最早的正常订阅到期为止, 退避时取它和退避间隔中较早的一个. 不能从这一轮结束起
+     * 再睡一整个周期: 另一个订阅在周期中途恢复时, 正常订阅会被推迟到将近两个周期.
+     */
+    suspend fun updatePeriodically(): Nothing {
+        var consecutiveFailures = 0
+        while (true) {
+            val updatePeriod = updateAllOutdated()
+            val now = getCurrentTimeMillis()
+            val (failed, healthy) = subscriptions.flow.first().filter { it.enabled }
+                .partition { it.lastUpdated?.isRetryableFailure == true }
+            val untilNextDue = healthy.minOfOrNull { it.timeUntilDue(now) }?.coerceAtMost(updatePeriod) ?: updatePeriod
+            val nextDelay = if (failed.isNotEmpty()) {
+                consecutiveFailures++
+                val retryDelay = RETRY_DELAYS[(consecutiveFailures - 1).coerceAtMost(RETRY_DELAYS.lastIndex)]
+                minOf(retryDelay, untilNextDue).also {
+                    logger.info { "Subscription update failed $consecutiveFailures time(s) in a row, retrying in $it" }
+                }
+            } else {
+                consecutiveFailures = 0
+                untilNextDue
+            }
+            delay(nextDelay.coerceAtLeast(10.seconds)) // 只用来防止空转
+        }
+    }
+
+    /**
+     * 离下次到期还有多久, 与 [updateAllOutdated] 的到期判断一致. 已经到期时为 0 或负数.
+     */
+    private fun MediaSourceSubscription.timeUntilDue(currentTimeMillis: Long): Duration {
+        val lastUpdated = lastUpdated ?: return Duration.ZERO
+        return updatePeriod - (currentTimeMillis - lastUpdated.timeMillis).milliseconds
+    }
+
+    /**
+     * 更新到期的订阅. 上次失败且值得重试的订阅总是视为到期, 重试的间隔由 [updatePeriodically] 控制.
+     *
      * @param force to ignore lastUpdated time
-     * @return delay duration to check next time
+     * @return 正常的检查间隔, 即启用的订阅中最短的更新周期
      */
     suspend fun updateAllOutdated(force: Boolean = false): Duration {
         logger.info { "MediaSourceSubscriptionUpdater.updateAllOutdated" }
         val subscriptions = subscriptions.flow.first()
-        val currentTimeMillis = currentTimeMillis()
+        val currentTimeMillis = getCurrentTimeMillis()
 
         for (subscription in subscriptions) {
             fun shouldUpdate(): Boolean {
                 if (!subscription.enabled) return false
                 if (force) return true
                 if (subscription.lastUpdated == null) return true
-                return (currentTimeMillis - subscription.lastUpdated.timeMillis).milliseconds > subscription.updatePeriod
+                if (subscription.lastUpdated.isRetryableFailure) return true
+                return (currentTimeMillis - subscription.lastUpdated.timeMillis).milliseconds >= subscription.updatePeriod
             }
 
             if (!shouldUpdate()) {
@@ -80,7 +127,7 @@ class MediaSourceSubscriptionUpdater(
     suspend fun update(subscriptionId: String) {
         val subscription = subscriptions.flow.first().find { it.subscriptionId == subscriptionId } ?: return
         if (!subscription.enabled) return
-        updateAndRecordResult(subscription, currentTimeMillis())
+        updateAndRecordResult(subscription, getCurrentTimeMillis())
     }
 
     private suspend fun updateAndRecordResult(subscription: MediaSourceSubscription, currentTimeMillis: Long) {
@@ -276,6 +323,18 @@ class MediaSourceSubscriptionUpdater(
 
     internal companion object {
         private val logger = logger<MediaSourceSubscriptionUpdater>()
+
+        /**
+         * 连续第 n 次检查仍有订阅失败时, 等待第 n 项 (超出后一直用最后一项) 再重试.
+         * 头几次很短, 因为最常见的失败是启动时网络还没就绪; 最后一项限制服务器长时间不可用时的请求量.
+         */
+        private val RETRY_DELAYS = listOf(15.seconds, 30.seconds, 1.minutes, 5.minutes, 15.minutes)
+
+        /**
+         * 上次更新失败, 并且重试可能成功. 订阅需要更新版本的客户端时重试没有用, 按正常周期检查.
+         */
+        private val MediaSourceSubscription.LastUpdated.isRetryableFailure: Boolean
+            get() = mediaSourceCount == null && error?.requiresNewerApp != true
 
         internal fun calculateDiff(remoteEntries: List<RemoteEntry>, existing: List<ExistingArgument>): Diff {
             val unclaimed = existing.toMutableList()

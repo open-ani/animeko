@@ -68,6 +68,9 @@
   浏览方法的调用方是手动查找（`ManualBrowseState`）与浏览记忆回放（`ReplayBrowseMemoryUseCase`），
   见下文[选源界面](#选源界面)。
 - `SelectorMediaSource.matcher` 提供数据源专属的 `WebVideoMatcher`，供之后播放时提取 URL 使用。
+- 服务端下发的数据源名字（`MediaFetchRequest.sourceNames`）由 `domain/mediasource/SourceNameResolver.kt` 解释：
+  哪个页面是当前条目的、页面上哪一集是条目的哪一集。Selector 与 JSON API 两种数据源共用，
+  关键词链里对应 `SourceNameSearch`，见 [MediaSource](media-source.md#服务端下发的数据源名字)。
 
 ### JSON API 数据源查询/解析管线
 
@@ -90,7 +93,10 @@
 ## 单个剧集的播放时序
 
 1. `EpisodeSession.fetchSelectFlow` 由 `CreateMediaFetchSelectBundleFlowUseCaseImpl` 创建。
-2. 它根据条目信息、条目的全部剧集和当前剧集构建 `MediaFetchRequest`。
+2. 它根据条目信息、条目的全部剧集和当前剧集构建 `MediaFetchRequest`。条目信息先取本地缓存，
+   缓存过期时网络数据随后到达。选中资源之前，影响查询或选择的条目信息变化会重建查询会话与选择器；
+   选中资源之后两者在本集内保持不变：重建选择器会丢失选择，自动选择随即让播放器重新加载，打断播放。
+   这之后的变化由下一集采用。
 3. 播放页的 `EpisodeFetchSelectPlayState` 持有条目级的 `SubjectMediaFetchSessions`：
    条目级请求相同（`isSameSubjectQuery`）时切集复用同一个 `MediaFetchSession`，只重建选择器，
    并对失败或被中途取消的数据源重试一次；否则通过 `MediaSourceManager.createFetchFetchSession(...)`
@@ -110,6 +116,12 @@
    作为起播位置（一起看时从头），调用 `PlayerSession.loadMedia(...)`。
 9. `PlayerSession.loadMedia(...)` 通过 `MediaResolver.resolve(...)` 解析，打开得到的
    `MediaDataProvider`，然后调用 `player.setMediaData(...)`，播放器直接在起播位置打开；各阶段与结果通过 `MediaLoadListener` 回调。
+   投屏时 `player` 的命令落在电视上，播放路由变化也会触发第 8 步重新加载当前资源，见 [投屏](../cast.md)。
+   桌面端 (mpv) 打开网络资源有期限 `PlayerOpenDeadline` (功能开关 `player_open_timeout`，默认 60 秒)。到期时先把
+   `DecodingData.slowOpen` 置为 `true` (界面提示连接较慢)，再由 `EpisodeFetchSelectPlayState.shouldGiveUpOpening` 判断是否放弃：
+   资源是自动选中的 (`MediaSelector.selectedOriginOf`)、本集上一次加载不是打开超时、`SwitchMediaOnPlayerErrorExtension.replacementFor`
+   能找到替代 (与换源用同样的黑名单和 `MediaAutoSelector` 配置，见 `MediaAutoSelector.peek`) 时，加载以
+   `VideoLoadingState.OpenTimedOut` 失败并由它换源；否则继续等待。不用于投屏、BT 与本地文件。
 
 每次选择都带 `SelectTrigger`（`SelectEvent.trigger`），区分自动匹配页、BT 页、手动查找、拖入文件、TV 与启动时 / 失败换源的自动选择。
 整个流程的埋点见 [播放加载流程埋点](../analytics-play-flow.md)。

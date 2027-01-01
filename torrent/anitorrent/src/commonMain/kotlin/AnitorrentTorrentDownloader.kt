@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import me.him188.ani.app.torrent.anitorrent.session.AnitorrentDownloadSession
 import me.him188.ani.app.torrent.anitorrent.session.TorrentAddInfo
@@ -47,6 +48,7 @@ import me.him188.ani.utils.io.createTempFile
 import me.him188.ani.utils.io.delete
 import me.him188.ani.utils.io.exists
 import me.him188.ani.utils.io.inSystem
+import me.him188.ani.utils.io.isDirectory
 import me.him188.ani.utils.io.list
 import me.him188.ani.utils.io.readText
 import me.him188.ani.utils.io.resolve
@@ -98,7 +100,10 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
     var extraTrackers: List<String> = emptyList()
 
     companion object {
-        private const val FAST_RESUME_FILENAME = "fastresume"
+        /**
+         * 种子保存目录中 libtorrent 恢复数据的文件名.
+         */
+        const val FAST_RESUME_FILENAME = "fastresume"
 
         /**
          * `internal` since used by [createAnitorrentTorrentDownloader]
@@ -207,8 +212,16 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
             logger.info { "Fetching http url: $uri" }
             val data = httpFileDownloader.download(uri)
             logger.info { "Fetching http url success, file length = ${data.size}" }
-            cacheFile.writeText(data.toHexString())
-            logger.info { "Saved cache file: $cacheFile" }
+            // 这个缓存只是为了下次不再下载, 写入失败不影响这次的下载. 它与种子的保存目录都在 rootDataDirectory 下,
+            // 可能在没有挂载的网络盘上: 不在这里抛 IOException (会显示成网络错误), 由 startDownload 检查保存目录并报错.
+            // 每次写入前创建目录, 网络盘重新挂载后不用重启.
+            try {
+                httpTorrentFileCacheDir.createDirectories()
+                cacheFile.writeText(data.toHexString())
+                logger.info { "Saved cache file: $cacheFile" }
+            } catch (e: IOException) {
+                logger.warn(e) { "Failed to save cache file: $cacheFile" }
+            }
             return AnitorrentAddTorrentInfo.encode(
                 AnitorrentAddTorrentInfo(
                     AnitorrentTorrentData.TorrentFile(data),
@@ -226,9 +239,7 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
         )
     }
 
-    private val httpTorrentFileCacheDir = rootDataDirectory.resolve("torrentFiles").apply {
-        createDirectories()
-    }
+    private val httpTorrentFileCacheDir = rootDataDirectory.resolve("torrentFiles")
 
     private fun getHttpTorrentFileCacheFile(uri: String): SystemPath {
         return httpTorrentFileCacheDir.resolve(uri.hashCode().toString() + ".txt")
@@ -291,6 +302,12 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
             logger.info { "Found existing session" }
             return@withHandleTaskQueue it
         }
+
+        // 保存目录不可用 (例如网络盘没有挂载) 时直接失败. libtorrent 写入失败时暂停任务, 这个错误不会报告到这里,
+        // 下载会一直停在 0, 播放会一直缓冲. createDirectories 创建失败时不抛异常, 需要再检查一次.
+        // 与下面的 fastResumeFile.exists() 一样在调用方的线程上访问这个目录.
+        saveDir.createDirectories()
+        check(saveDir.isDirectory()) { "Torrent save directory is not available: ${saveDir.absolutePath}" }
 
         val handle = native.createTorrentHandle()
         val addInfo = native.createTorrentAddInfo()

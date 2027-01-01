@@ -31,6 +31,13 @@ import me.him188.ani.tools.datasourcetestmcp.selector.SelectorRunStepInput
 import me.him188.ani.tools.datasourcetestmcp.selector.SelectorRunStepResult
 import me.him188.ani.tools.datasourcetestmcp.selector.ValidateSelectorConfigInput
 import me.him188.ani.tools.datasourcetestmcp.selector.ValidateSelectorConfigResult
+import me.him188.ani.tools.datasourcetestmcp.source.SourceAutoMatchInput
+import me.him188.ani.tools.datasourcetestmcp.source.SourceAutoMatchResult
+import me.him188.ani.tools.datasourcetestmcp.source.SourceBrowseInput
+import me.him188.ani.tools.datasourcetestmcp.source.SourceBrowseResult
+import me.him188.ani.tools.datasourcetestmcp.source.SourceMatchService
+import me.him188.ani.tools.datasourcetestmcp.source.SourceSearchInput
+import me.him188.ani.tools.datasourcetestmcp.source.SourceSearchResult
 import me.him188.ani.tools.datasourcetestmcp.source.SourceTestResult
 import me.him188.ani.tools.datasourcetestmcp.source.SourceTestService
 import me.him188.ani.tools.datasourcetestmcp.source.TestResourcePageUrlInput
@@ -59,6 +66,11 @@ import me.him188.ani.tools.datasourcetestmcp.video.VideoService
  * - `probe_video` 探测视频 URL 的可播放性与真实媒体信息
  * - `detect_hls_ads` 不播放, 仅从 m3u8 结构 + Ani 客户端广告过滤器判断插入广告
  *
+ * 条目与页面的对应 (任意支持浏览的数据源)
+ * - `source_search` 用关键词在站点上搜索条目, 不做匹配
+ * - `source_browse` 列出站点条目页面的线路与剧集
+ * - `source_auto_match` 按 App 的流程查询并过滤, 判断某一集能否自动选出资源
+ *
  * 兼容保留
  * - `test_subject_episode_source` 任意数据源端到端测试 (含 BT 源)
  * - `test_resource_page_url` 任意播放页 WebView 解析
@@ -69,6 +81,7 @@ fun buildToolRegistrations(
     selectorEngineService: SelectorEngineService,
     videoService: VideoService,
     sourceTestService: SourceTestService,
+    sourceMatchService: SourceMatchService,
 ): List<McpToolRegistration> = listOf(
     // region 信息能力
     McpToolRegistration(
@@ -393,6 +406,123 @@ fun buildToolRegistrations(
     ) { args ->
         val input = json.decodeFromJsonElement(DetectHlsAdsInput.serializer(), args)
         json.encodeToJsonElement(DetectHlsAdsResult.serializer(), videoService.detectHlsAds(input))
+    },
+    // endregion
+
+    // region 条目与页面的对应
+    McpToolRegistration(
+        McpTool(
+            name = "source_search",
+            description = "Search a media source site for subjects by keyword and list what the site returns, " +
+                    "without any matching. The keyword is sent as is (no first-word truncation). " +
+                    "Works for every source type that supports browsing (web-selector, json-api). " +
+                    "blocked=true means the site refused the request (captcha, rate limit); retrying with another keyword is pointless.",
+            inputSchema = objectSchema(required = listOf("mediaSource", "keyword")) {
+                put("mediaSource", mediaSourceSchema())
+                put("keyword", stringSchema("Search keyword, used verbatim"))
+            },
+        ),
+    ) { args ->
+        val input = json.decodeFromJsonElement(SourceSearchInput.serializer(), args)
+        json.encodeToJsonElement(SourceSearchResult.serializer(), sourceMatchService.search(input))
+    },
+
+    McpToolRegistration(
+        McpTool(
+            name = "source_browse",
+            description = "Open a subject page found by source_search and list its channels and episodes: " +
+                    "the episode names as shown on the site and the episode numbers the source parses from them.",
+            inputSchema = objectSchema(required = listOf("mediaSource", "subject")) {
+                put("mediaSource", mediaSourceSchema())
+                put(
+                    "subject",
+                    objectSchema(required = listOf("name", "url")) {
+                        put("name", stringSchema("Subject name on the site, from source_search"))
+                        put("url", stringSchema("Subject page URL, from source_search"))
+                    },
+                )
+            },
+        ),
+    ) { args ->
+        val input = json.decodeFromJsonElement(SourceBrowseInput.serializer(), args)
+        json.encodeToJsonElement(SourceBrowseResult.serializer(), sourceMatchService.browse(input))
+    },
+
+    McpToolRegistration(
+        McpTool(
+            name = "source_auto_match",
+            description = "Dry-run the app's automatic matching for one episode on one media source: " +
+                    "build the same query as the playback page (subject names, episode list, series relations, fallback keywords), " +
+                    "run the source's fetch, then apply the media selector's filter. " +
+                    "Reports the keywords searched and, for the episode, which candidates pass and why the others are excluded. " +
+                    "Pass sourceNames to test server-provided site names before they are published; " +
+                    "pass an empty object to test matching by the subject's own names only.",
+            inputSchema = objectSchema(required = listOf("mediaSource", "subjectId", "episodeId")) {
+                put("mediaSource", mediaSourceSchema())
+                put("subjectId", integerSchema("Ani subject ID"))
+                put("episodeId", integerSchema("Ani episode ID"))
+                put(
+                    "sourceNames",
+                    objectSchema(required = emptyList()) {
+                        put(
+                            "searchKeywords",
+                            buildJsonObject {
+                                put("type", "array")
+                                put("items", stringSchema("Keyword searched verbatim before the subject names"))
+                            },
+                        )
+                        put(
+                            "names",
+                            buildJsonObject {
+                                put("type", "array")
+                                put(
+                                    "items",
+                                    objectSchema(required = listOf("name")) {
+                                        put("name", stringSchema("Subject name on the site"))
+                                        put(
+                                            "episodes",
+                                            buildJsonObject {
+                                                put("type", "array")
+                                                put(
+                                                    "description",
+                                                    JsonPrimitive(
+                                                        "Omit when the page is dedicated to the subject. " +
+                                                                "Otherwise only the listed episodes on the page belong to the subject.",
+                                                    ),
+                                                )
+                                                put(
+                                                    "items",
+                                                    objectSchema(required = listOf("episodeId", "sorts")) {
+                                                        put("episodeId", integerSchema("Ani episode ID"))
+                                                        put(
+                                                            "sorts",
+                                                            buildJsonObject {
+                                                                put("type", "array")
+                                                                put(
+                                                                    "items",
+                                                                    stringSchema("Episode number or name on the site page"),
+                                                                )
+                                                            },
+                                                        )
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+                put("aniApiBaseUrl", stringSchema("Ani API base URL, default $DEFAULT_ANI_API_BASE_URL"))
+                put("aniBearerToken", stringSchema("Optional Ani bearer token"))
+                put("fetchTimeoutMillis", integerSchema("Fetch timeout in milliseconds, default 120000"))
+                put("maxExcludedCandidates", integerSchema("Max excluded candidates to return, default 30"))
+            },
+        ),
+    ) { args ->
+        val input = json.decodeFromJsonElement(SourceAutoMatchInput.serializer(), args)
+        json.encodeToJsonElement(SourceAutoMatchResult.serializer(), sourceMatchService.autoMatch(input))
     },
     // endregion
 

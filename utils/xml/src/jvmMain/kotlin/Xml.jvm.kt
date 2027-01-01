@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -13,9 +13,10 @@ import kotlinx.io.Source
 import kotlinx.io.asInputStream
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
+import org.jsoup.select.Selector
 
 actual object Xml {
-    actual fun parse(string: String, baseUrl: String): org.jsoup.nodes.Document =
+    actual fun parse(string: String, baseUrl: String): Document =
         Jsoup.parse(string, baseUrl, Parser.xmlParser())
 
     actual fun parse(source: Source, baseUrl: String): Document =
@@ -33,7 +34,7 @@ actual object Xml {
 actual object QueryParser {
     @Throws(IllegalStateException::class)
     actual fun parseSelector(selector: String): Evaluator {
-        return org.jsoup.select.QueryParser.parse(selector)
+        return Selector.evaluatorOf(selector)
     }
 }
 

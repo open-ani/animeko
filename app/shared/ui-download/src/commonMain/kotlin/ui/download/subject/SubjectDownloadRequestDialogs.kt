@@ -65,6 +65,7 @@ import me.him188.ani.app.domain.media.fetch.restart
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBar
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBarPadding
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.cache_management_episode_label
 import me.him188.ani.app.ui.lang.cache_subject_cache
@@ -206,7 +207,11 @@ private fun DownloadRequestSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+        // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的滚动列表会因此闪退.
+        modifier = Modifier
+            .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+            .desktopTitleBarPadding()
+            .statusBarsPadding(),
         contentWindowInsets = { BottomSheetDefaults.windowInsets.add(WindowInsets.desktopTitleBar()) },
     ) {
         // AnimatedContent 在两步切换时销毁另一步的内容; 用 SaveableStateHolder 保住各步的 rememberSaveable 状态 (列表滚动位置等), 返回选源时回到原处.

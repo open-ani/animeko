@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import me.him188.ani.app.domain.cast.isCastDeviceUnreachable
 import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.MediaFetchSelectBundle
 import me.him188.ani.app.domain.media.DroppedFileMedia
@@ -46,6 +47,8 @@ import me.him188.ani.utils.logging.logger
 import org.koin.core.Koin
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.PlayerState
+import org.openani.mediamp.errorOrNull
+import kotlin.concurrent.Volatile
 
 /**
  * 当播放失败时, 自动切换到下一个可选择的 media.
@@ -60,6 +63,15 @@ class SwitchMediaOnPlayerErrorExtension(
     private val getMediaSelectorSettingsFlowUseCase: GetMediaSelectorSettingsFlowUseCase by koin.inject()
     private val getSourceTiersUseCase: GetMediaSelectorSourceTiersUseCase by koin.inject()
 
+    /**
+     * 正在处理 [ActiveHandler.session] 的播放失败的 [PlayerLoadErrorHandler]. 只在打开了 "播放失败时自动切换" 时存在.
+     *
+     * 每个剧集与每次开关设置各由一个 `collectLatest` 块注册和清除, 新块在旧块结束后才开始, 所以不会同时有两个块写入.
+     */
+    @Volatile
+    private var activeHandler: ActiveHandler? = null
+
+    private class ActiveHandler(val session: EpisodeSession, val handler: PlayerLoadErrorHandler)
 
     override fun onStart(
         episodeSession: EpisodeSession,
@@ -68,6 +80,7 @@ class SwitchMediaOnPlayerErrorExtension(
         backgroundTaskScope.launch("PlayerErrorListener") {
             context.sessionFlow.collectLatest { session ->
                 invoke(
+                    session,
                     session.fetchSelectFlow,
                     context.videoLoadingStateFlow,
                     context.player.state,
@@ -78,12 +91,25 @@ class SwitchMediaOnPlayerErrorExtension(
     }
 
     /**
+     * 如果 [media] 现在加载失败, 这个扩展会把它换成哪个资源; 不会换源时返回 `null`.
+     *
+     * 关闭了 "播放失败时自动切换", 或者 [episodeSession] 不是正在处理的剧集时不会换源; 其余条件和候选见
+     * [PlayerLoadErrorHandler.findReplacement]. 给播放器打开期限 ([me.him188.ani.app.domain.episode.PlayerOpenDeadline])
+     * 判断放弃一个打不开的资源后是否真的会换源.
+     */
+    suspend fun replacementFor(episodeSession: EpisodeSession, bundle: MediaFetchSelectBundle, media: Media): Media? {
+        val active = activeHandler?.takeIf { it.session === episodeSession } ?: return null
+        return active.handler.findReplacement(bundle.mediaFetchSession, bundle.mediaSelector, media)
+    }
+
+    /**
      * 启动播放失败处理逻辑。
      *
      * 此函数监听当前播放会话流、视频加载状态和播放器状态，并在发生错误时触发自动切换。
      * 同时也监听媒体选择事件，当用户手动切换媒体时，将先前选中的媒体加入黑名单，避免自动选择时回退。
      */
     private suspend fun invoke(
+        session: EpisodeSession,
         mediaFetchSessionFlow: Flow<MediaFetchSelectBundle?>,
         videoLoadingStateFlow: Flow<VideoLoadingState>,
         playerStateFlow: Flow<PlayerState>,
@@ -103,21 +129,27 @@ class SwitchMediaOnPlayerErrorExtension(
                     return@collectLatest
                 }
 
-                coroutineScope {
-                    launch {
-                        handler.observeMediaSelectorBlacklist(
-                            mediaFetchSessionFlow.mapNotNull { it?.mediaSelector },
-                        )
-                    }
+                val registration = ActiveHandler(session, handler)
+                activeHandler = registration
+                try {
+                    coroutineScope {
+                        launch {
+                            handler.observeMediaSelectorBlacklist(
+                                mediaFetchSessionFlow.mapNotNull { it?.mediaSelector },
+                            )
+                        }
 
-                    launch {
-                        handler.observeLoadErrorAndHandle(
-                            mediaFetchSessionFlow,
-                            videoLoadingStateFlow,
-                            playerStateFlow,
-                            episode,
-                        )
+                        launch {
+                            handler.observeLoadErrorAndHandle(
+                                mediaFetchSessionFlow,
+                                videoLoadingStateFlow,
+                                playerStateFlow,
+                                episode,
+                            )
+                        }
                     }
+                } finally {
+                    if (activeHandler === registration) activeHandler = null
                 }
             }
     }
@@ -135,13 +167,7 @@ class SwitchMediaOnPlayerErrorExtension(
                 videoLoadingStateFlow, // 解析链接出错 (未匹配到链接)
                 playerStateFlow, // 解析成功, 但播放器出错 (无法链接到链接, 例如链接错误)
             ) { videoLoadingState, playerState ->
-                when {
-                    videoLoadingState is VideoLoadingState.Failed &&
-                            PlayerLoadErrorHandler.canRecoverBySwitching(videoLoadingState) -> PlayerErrorTrigger.LOAD_FAILED
-
-                    playerState.mediaStatus is MediaStatus.Error -> PlayerErrorTrigger.PLAYER_ERROR
-                    else -> null
-                }
+                PlayerLoadErrorHandler.errorTrigger(videoLoadingState, playerState)
             }.distinctUntilChanged()
                 .collectLatest { trigger ->
                     if (trigger != null) {
@@ -205,6 +231,7 @@ internal class PlayerLoadErrorHandler(
     private val getPreferKind: suspend () -> MediaSourceKind?,
     private val getSourceTiers: suspend () -> MediaSelectorSourceTiers,
 ) {
+    @Volatile // findReplacement 在另一个协程里读
     private var blacklistedMediaIds = persistentHashSetOf<String>()
 
     suspend fun observeMediaSelectorBlacklist(
@@ -246,11 +273,7 @@ internal class PlayerLoadErrorHandler(
         delay(1.seconds) // 稍等让用户看到播放出错
         if (mediaSelector.selected.value != failedMedia) return PlayerLoadErrorHandling.SkippedSelectionChanged
 
-        // Load data in parallel
-        val (preferKind, sourceTiers) = combine(
-            getPreferKind.asFlow(),
-            getSourceTiers.asFlow(),
-        ) { kind, tiers -> kind to tiers }.first()
+        val (preferKind, sourceTiers) = preferKindAndSourceTiers()
 
         if (preferKind != MediaSourceKind.WEB) {
             logger.info { "Player errored, but preferKind is not WEB ($preferKind), skip automatic switch" }
@@ -259,23 +282,58 @@ internal class PlayerLoadErrorHandler(
 
         val outcome = MediaAutoSelector(mediaSelector).select(
             session,
-            MediaAutoSelector.Config(
-                trigger = SelectTrigger.AUTO_ERROR_SWITCH,
-                selectCache = false,
-                blacklist = blacklistedMediaIds,
-                web = MediaAutoSelector.Web(
-                    sourceTiers = sourceTiers,
-                    // 错误切换不需要等太长时间。
-                    exactMatchAfter = 1.seconds,
-                    fuzzyMatchAfter = 1.seconds,
-                    waitForPendingSources = false,
-                ),
-            ),
+            switchConfig(sourceTiers, blacklistedMediaIds),
             expectedSelection = failedMedia,
         )
         logger.info { "Player errored, automatically switched to next media: $outcome" }
         return PlayerLoadErrorHandling.Attempted(outcome)
     }
+
+    /**
+     * 如果 [failedMedia] 现在失败, [handleError] 会把它换成哪个资源; 不会换源时返回 `null`. 不写入选择, 也不改变黑名单.
+     *
+     * 与 [handleError] 用同样的条件和同样的自动选择配置: 拖入的本地文件不换, 偏好类型不是在线不换,
+     * 黑名单 (之前选过的资源) 加上 [failedMedia] 之外有可选的在线资源才换. 判断只看现在的候选 ([MediaAutoSelector.peek]),
+     * [handleError] 稍等一秒才选, 这期间数据源返回的新结果不算在内.
+     */
+    suspend fun findReplacement(
+        session: MediaFetchSession,
+        mediaSelector: MediaSelector,
+        failedMedia: Media,
+    ): Media? {
+        if (DroppedFileMedia.isDroppedFile(failedMedia)) return null
+        if (mediaSelector.selected.value != failedMedia) return null
+        val (preferKind, sourceTiers) = preferKindAndSourceTiers()
+        if (preferKind != MediaSourceKind.WEB) return null
+        return MediaAutoSelector(mediaSelector).peek(
+            session,
+            switchConfig(sourceTiers, blacklistedMediaIds.add(failedMedia.mediaId)),
+        )
+    }
+
+    private suspend fun preferKindAndSourceTiers(): Pair<MediaSourceKind?, MediaSelectorSourceTiers> {
+        // Load data in parallel
+        return combine(
+            getPreferKind.asFlow(),
+            getSourceTiers.asFlow(),
+        ) { kind, tiers -> kind to tiers }.first()
+    }
+
+    /**
+     * 换源时自动选择的配置: 只在在线资源里选, 跳过 [blacklist], 不等待还在查询的数据源.
+     */
+    private fun switchConfig(sourceTiers: MediaSelectorSourceTiers, blacklist: Set<String>) = MediaAutoSelector.Config(
+        trigger = SelectTrigger.AUTO_ERROR_SWITCH,
+        selectCache = false,
+        blacklist = blacklist,
+        web = MediaAutoSelector.Web(
+            sourceTiers = sourceTiers,
+            // 错误切换不需要等太长时间。
+            exactMatchAfter = 1.seconds,
+            fuzzyMatchAfter = 1.seconds,
+            waitForPendingSources = false,
+        ),
+    )
 
     companion object {
         private val logger = logger<PlayerLoadErrorHandler>()
@@ -284,10 +342,24 @@ internal class PlayerLoadErrorHandler(
          * 换到另一个 media 是否有可能解决这次失败.
          *
          * 网页引擎不可用是环境问题而不是资源问题, 换源只会让每个网页资源以同样的方式失败一遍,
-         * 并且把真正的原因藏在一串"自动切换"之后. 此时保留报错让用户看到.
+         * 并且把真正的原因藏在一串"自动切换"之后. 此时保留报错让用户看到. 投屏设备不可达同理.
          */
         fun canRecoverBySwitching(state: VideoLoadingState.Failed): Boolean =
-            state !is VideoLoadingState.WebEngineUnavailable
+            state !is VideoLoadingState.WebEngineUnavailable && state !is VideoLoadingState.CastDeviceUnreachable
+
+        /**
+         * 当前的加载状态与播放器状态是否构成一次应当换源的失败, 是则返回失败的类型.
+         *
+         * 投屏设备在播放中掉线表现为播放器报错, 但它和加载时连不上设备一样不是资源的问题, 不换源.
+         */
+        fun errorTrigger(videoLoadingState: VideoLoadingState, playerState: PlayerState): PlayerErrorTrigger? = when {
+            videoLoadingState is VideoLoadingState.Failed && canRecoverBySwitching(videoLoadingState) ->
+                PlayerErrorTrigger.LOAD_FAILED
+
+            playerState.errorOrNull?.isCastDeviceUnreachable == true -> null
+            playerState.mediaStatus is MediaStatus.Error -> PlayerErrorTrigger.PLAYER_ERROR
+            else -> null
+        }
     }
 
     @VisibleForTesting

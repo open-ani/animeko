@@ -137,6 +137,9 @@ class UserCollectionsViewModelTest {
         override fun subjectCollectionFlow(subjectId: Int): Flow<SubjectCollectionInfo> =
             throw UnsupportedOperationException()
 
+        override suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo? =
+            throw UnsupportedOperationException()
+
         override fun cachedValidSubjectIds(): Flow<List<Int>> = throw UnsupportedOperationException()
 
         override suspend fun updateRecentlyUpdatedSubjectCollections(

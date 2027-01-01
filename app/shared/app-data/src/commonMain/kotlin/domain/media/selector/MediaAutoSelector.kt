@@ -139,6 +139,19 @@ internal class MediaAutoSelector(
         outcome
     }
 
+    /**
+     * What [select] would select from the current snapshot once its stages have run out, without waiting and without
+     * writing the selection. Returns `null` when it would select nothing, or would wait (for example while the
+     * subject information is still loading).
+     *
+     * Sources may still return results while [select] waits, so this is only the answer for now.
+     */
+    suspend fun peek(session: MediaFetchSession, config: Config): Media? {
+        val snapshot = mediaSelector.autoSelectSnapshots(sourceSnapshots(session)).first()
+        val stage = config.web?.lastStage ?: MediaAutoSelectStage.PREFERRED_SOURCE
+        return (decide(snapshot, config, stage) as? Decision.Select)?.media
+    }
+
     private fun sourceSnapshots(session: MediaFetchSession): Flow<List<MediaSourceSelectionSnapshot>> {
         if (session.mediaSourceResults.isEmpty()) return flowOf(emptyList())
         return combine(session.mediaSourceResults.map { source ->

@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import me.him188.ani.app.domain.cast.isCastDeviceUnreachable
 import me.him188.ani.app.domain.media.cache.engine.MediaCacheEngineKey
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.player.downloadSpeedFlow
@@ -36,8 +37,10 @@ import me.him188.ani.app.ui.lang.subject_episode_video_loading_buffering_bt_no_s
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_buffering_bt_too_long
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_buffering_too_long
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_cancelled
+import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_cast_device_unreachable
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_network_error
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_no_matching_file
+import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_open_timed_out
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_resolution_timed_out
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_unknown_error
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_unsupported_media
@@ -45,6 +48,7 @@ import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_web_engine_
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_decoding_bt
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_decoding_cloud
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_decoding_data
+import me.him188.ani.app.ui.lang.subject_episode_video_loading_decoding_data_slow
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_failed_prefix
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_player_error
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_resolving_source
@@ -55,6 +59,7 @@ import me.him188.ani.datasources.api.topic.FileSize.Companion.bytes
 import org.jetbrains.compose.resources.stringResource
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.MediampPlayer
+import org.openani.mediamp.errorOrNull
 import kotlin.time.Duration.Companion.seconds
 
 @Composable // see preview
@@ -76,6 +81,7 @@ fun EpisodeVideoLoadingIndicator(
             speedProvider = { speed },
             optimizeForFullscreen = optimizeForFullscreen,
             playerError = state.mediaStatus is MediaStatus.Error,
+            castDeviceUnreachable = state.errorOrNull?.isCastDeviceUnreachable == true,
             modifier = modifier,
         )
     }
@@ -92,11 +98,14 @@ fun EpisodeVideoLoadingIndicator(
     playerError: Boolean = false,
     modifier: Modifier = Modifier,
     textStyle: TextStyle = MaterialTheme.typography.labelLarge,
+    /** [playerError] 是投屏设备在播放中掉线造成的. */
+    castDeviceUnreachable: Boolean = false,
 ) {
     val playerErrorText = stringResource(Lang.subject_episode_video_loading_player_error)
     val autoSelectingText = stringResource(Lang.subject_episode_video_loading_auto_selecting)
     val resolvingSourceText = stringResource(Lang.subject_episode_video_loading_resolving_source)
     val decodingDataText = stringResource(Lang.subject_episode_video_loading_decoding_data)
+    val decodingDataSlowText = stringResource(Lang.subject_episode_video_loading_decoding_data_slow)
     val decodingBtText = stringResource(Lang.subject_episode_video_loading_decoding_bt)
     val decodingCloudText = stringResource(Lang.subject_episode_video_loading_decoding_cloud)
     val bufferingText = stringResource(Lang.subject_episode_video_loading_buffering)
@@ -107,10 +116,12 @@ fun EpisodeVideoLoadingIndicator(
     val failedPrefix = stringResource(Lang.subject_episode_video_loading_failed_prefix)
     val causeLabels = VideoLoadingCauseLabels(
         resolutionTimedOut = stringResource(Lang.subject_episode_video_loading_cause_resolution_timed_out),
+        openTimedOut = stringResource(Lang.subject_episode_video_loading_cause_open_timed_out),
         unknownError = stringResource(Lang.subject_episode_video_loading_cause_unknown_error),
         unsupportedMedia = stringResource(Lang.subject_episode_video_loading_cause_unsupported_media),
         noMatchingFile = stringResource(Lang.subject_episode_video_loading_cause_no_matching_file),
         webEngineUnavailable = stringResource(Lang.subject_episode_video_loading_cause_web_engine_unavailable),
+        castDeviceUnreachable = stringResource(Lang.subject_episode_video_loading_cause_cast_device_unreachable),
         cancelled = stringResource(Lang.subject_episode_video_loading_cause_cancelled),
         networkError = stringResource(Lang.subject_episode_video_loading_cause_network_error),
     )
@@ -118,7 +129,10 @@ fun EpisodeVideoLoadingIndicator(
         showProgress = state is VideoLoadingState.Progressing,
         text = {
             if (playerError) {
-                TextWithBorder(playerErrorText, color = MaterialTheme.colorScheme.error)
+                TextWithBorder(
+                    if (castDeviceUnreachable) causeLabels.castDeviceUnreachable else playerErrorText,
+                    color = MaterialTheme.colorScheme.error,
+                )
                 return@VideoLoadingIndicator
             }
             when (state) {
@@ -137,6 +151,7 @@ fun EpisodeVideoLoadingIndicator(
                     val engineKey = state.engineKey
                     TextWithBorder(
                         when {
+                            engineKey == null && state.slowOpen -> "$decodingDataText\n$decodingDataSlowText"
                             engineKey == null -> decodingDataText
                             engineKey.isCloud -> decodingCloudText
                             else -> decodingBtText
@@ -202,20 +217,24 @@ fun EpisodeVideoLoadingIndicator(
 
 private data class VideoLoadingCauseLabels(
     val resolutionTimedOut: String,
+    val openTimedOut: String,
     val unknownError: String,
     val unsupportedMedia: String,
     val noMatchingFile: String,
     val webEngineUnavailable: String,
+    val castDeviceUnreachable: String,
     val cancelled: String,
     val networkError: String,
 )
 
 private fun renderCause(cause: VideoLoadingState.Failed, labels: VideoLoadingCauseLabels): String = when (cause) {
     is VideoLoadingState.ResolutionTimedOut -> labels.resolutionTimedOut
+    is VideoLoadingState.OpenTimedOut -> labels.openTimedOut
     is VideoLoadingState.UnknownError -> labels.unknownError
     is VideoLoadingState.UnsupportedMedia -> labels.unsupportedMedia
     VideoLoadingState.NoMatchingFile -> labels.noMatchingFile
     VideoLoadingState.WebEngineUnavailable -> labels.webEngineUnavailable
+    VideoLoadingState.CastDeviceUnreachable -> labels.castDeviceUnreachable
     VideoLoadingState.Cancelled -> labels.cancelled
     VideoLoadingState.NetworkError -> labels.networkError
 }

@@ -21,13 +21,14 @@ internal sealed interface TvDanmakuAdjustment {
     data class Timing(val serviceId: DanmakuServiceId) : TvDanmakuAdjustment
 }
 
-/** 面板里可调节的弹幕参数, 顺序即面板中的行顺序: 先连续参数, 后开关. */
+/** 声明顺序即面板中的行顺序。步进调节项排在开关之前。 */
 enum class TvDanmakuProperty {
     FontSize,
     Opacity,
     Speed,
     Density,
     Area,
+    Quality,
     Stroke,
     Weight,
     TextConversion,

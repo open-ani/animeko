@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -341,7 +341,7 @@ enum class SubtitleKind {
     /**
      * 通过 [Media.extraFiles] 提供的外挂字幕. 自建数据源通常为此类型.
      */
-    EXTERNAL_PROVIDED, // Android 和 Windows 均支持此类型, macOS 无法渲染.
+    EXTERNAL_PROVIDED, // Android 和桌面端 (mpv) 均支持此类型.
 
     /**
      * 需要播放器自行在视频目录下搜寻和匹配的的外挂字幕.

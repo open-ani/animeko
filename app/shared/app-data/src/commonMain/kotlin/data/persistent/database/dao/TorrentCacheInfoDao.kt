@@ -9,6 +9,7 @@
 
 package me.him188.ani.app.data.persistent.database.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Index
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import me.him188.ani.app.data.persistent.MemoryDataStore
+import me.him188.ani.app.domain.media.cache.engine.checkCompletedTorrentFile
 import me.him188.ani.app.domain.media.cache.storage.MediaCacheSave
 import me.him188.ani.app.domain.media.cache.storage.MediaSaveDirProvider
 import me.him188.ani.app.torrent.api.files.TorrentFileEntry
@@ -130,6 +132,13 @@ data class TorrentCacheEpisodeEntity(
      * 该集所在种子会话已上传的大小, 字节
      */
     val uploadSize: Long = 0,
+    /**
+     * [completed] 是否可信: 由按 piece 判断完成的版本记为完成, 或者已经用恢复数据核对过文件.
+     *
+     * 早期版本在合集文件还缺 piece 时就会记为完成, 这些记录在恢复时核对一次, 见 [checkCompletedTorrentFile].
+     */
+    @ColumnInfo(defaultValue = "0")
+    val completionVerified: Boolean = false,
 )
 
 @Dao

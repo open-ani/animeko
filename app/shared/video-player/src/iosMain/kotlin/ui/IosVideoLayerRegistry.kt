@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import me.him188.ani.app.videoplayer.localBackend
 import org.openani.mediamp.MediampPlayer
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import platform.AVFoundation.AVPlayerLayer
@@ -33,6 +34,8 @@ object IosVideoLayerRegistry {
     private val enhancementFailures = HashMap<WeakReference<MediampPlayer>, MutableSharedFlow<Unit>>()
 
     fun enhancementFailures(player: MediampPlayer): MutableSharedFlow<Unit> {
+        @Suppress("NAME_SHADOWING")
+        val player = player.localBackend()
         sweep()
         enhancementFailures.entries.firstOrNull { it.key.get() === player }?.let { return it.value }
         return MutableSharedFlow<Unit>(extraBufferCapacity = 1).also {
@@ -42,6 +45,8 @@ object IosVideoLayerRegistry {
     private val enhancementModes = HashMap<WeakReference<MediampPlayer>, MutableStateFlow<VideoEnhancementMode>>()
 
     fun enhancementMode(player: MediampPlayer): MutableStateFlow<VideoEnhancementMode> {
+        @Suppress("NAME_SHADOWING")
+        val player = player.localBackend()
         sweep()
         enhancementModes.entries.firstOrNull { it.key.get() === player }?.let { return it.value }
         return MutableStateFlow(VideoEnhancementMode.OFF).also { enhancementModes[WeakReference(player)] = it }
@@ -55,12 +60,16 @@ object IosVideoLayerRegistry {
     val version: StateFlow<Int> = _version.asStateFlow()
 
     fun register(player: MediampPlayer, layer: AVPlayerLayer) {
+        @Suppress("NAME_SHADOWING")
+        val player = player.localBackend()
         sweep()
         layers[WeakReference(player)] = WeakReference(layer)
         _version.value += 1
     }
 
     fun unregister(player: MediampPlayer) {
+        @Suppress("NAME_SHADOWING")
+        val player = player.localBackend()
         val iterator = layers.entries.iterator()
         while (iterator.hasNext()) {
             if (iterator.next().key.get() === player) iterator.remove()
@@ -69,6 +78,8 @@ object IosVideoLayerRegistry {
     }
 
     fun find(player: MediampPlayer): AVPlayerLayer? {
+        @Suppress("NAME_SHADOWING")
+        val player = player.localBackend()
         for ((key, value) in layers) {
             if (key.get() === player) return value.get()
         }

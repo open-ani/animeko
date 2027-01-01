@@ -27,6 +27,7 @@ import me.him188.ani.app.domain.mediasource.web.captcha.SolveOutcome
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.ifThen
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.mediafetch.MediaSelectorState
 import me.him188.ani.app.ui.mediafetch.rememberTestMediaSelectorState
 import me.him188.ani.app.ui.mediaselect.selector.MediaSelectorWebSourcesColumn
@@ -41,6 +42,7 @@ import me.him188.ani.utils.platform.isMobile
  * @param onClickItem 用户点了线路 chip (channel.original); 宿主负责 select + 关闭容器.
  * @param onRequestManualSearch 点了「找不到想看的？手动查找」; null 时不显示按钮 (宿主没有手动查找).
  * @param scrollable 为 true 时整页 verticalScroll (列表本身是 Column, 不是 LazyColumn).
+ *   宿主给出无限高度时 (iOS 弹窗图层的某些测量时机), 滚动区域以窗口高度为上限, 见 [limitUnboundedSizeToWindow].
  */
 @Composable
 fun AutoMatchPage(
@@ -75,7 +77,7 @@ fun AutoMatchPage(
             .testTag(AutoMatchPageTestTags.ROOT)
             .padding(bottom = bottomPadding)
             .fillMaxWidth()
-            .ifThen(scrollable) { verticalScroll(rememberScrollState()) },
+            .ifThen(scrollable) { limitUnboundedSizeToWindow().verticalScroll(rememberScrollState()) },
     )
 }
 

@@ -36,11 +36,12 @@ import kotlin.test.assertEquals
 
 class DmhyPagedSourceImplTest {
     /**
-     * 模拟動漫花園列表页, 每页 [pageSize] 条, 共 [totalPages] 页. 超出的页返回空表格.
+     * 模拟動漫花園列表页, 每页最多 [pageSize] 条. 超出 [totalResults] 的页返回空表格.
      */
     private class FakeDmhy(
-        private val totalPages: Int,
+        private val totalResults: Int,
         private val pageSize: Int = 80,
+        private val showPagination: Boolean = true,
     ) {
         val requests = mutableListOf<Url>()
 
@@ -49,9 +50,9 @@ class DmhyPagedSourceImplTest {
                 MockEngine { request ->
                     requests += request.url
                     val page = request.url.encodedPath.substringAfter("/page/", "1").toInt()
-                    val ids = if (page <= totalPages) (page - 1) * pageSize until page * pageSize else IntRange.EMPTY
+                    val ids = (page - 1) * pageSize until minOf(page * pageSize, totalResults)
                     respond(
-                        listPage(ids),
+                        listPage(page, ids),
                         headers = headersOf(HttpHeaders.ContentType, ContentType.Text.Html.toString()),
                     )
                 },
@@ -62,8 +63,20 @@ class DmhyPagedSourceImplTest {
             }.asScopedHttpClient(),
         )
 
-        private fun listPage(ids: IntRange): String = buildString {
-            append("<html><body><table class=\"tablesorter\"><tbody>")
+        private fun listPage(page: Int, ids: IntRange): String = buildString {
+            append("<html><body>")
+            if (showPagination) {
+                append("""<div class="nav_title">""")
+                if (page > 1) append("""<a href="/topics/list/page/${page - 1}?sort_id=2">上一頁</a>""")
+                append("第${page}頁")
+                if (page * pageSize < totalResults) {
+                    append("""<a href="/topics/list/page/${page + 1}?sort_id=2">下一頁</a>""")
+                } else {
+                    append("下一頁")
+                }
+                append("</div>")
+            }
+            append("<table class=\"tablesorter\"><tbody>")
             for (id in ids) {
                 append(
                     """
@@ -101,14 +114,22 @@ class DmhyPagedSourceImplTest {
 
     @Test
     fun `ASCII colon in keyword is sent as space`() = runTest {
-        val dmhy = FakeDmhy(totalPages = 1)
+        val dmhy = FakeDmhy(totalResults = 1)
         search("Re:ゼロから始める異世界生活", dmhy).results.toList()
         assertEquals("Re ゼロから始める異世界生活", dmhy.requests.first().parameters["keyword"])
     }
 
     @Test
-    fun `stops at empty page`() = runTest {
-        val dmhy = FakeDmhy(totalPages = 2)
+    fun `keeps the last nonempty page without requesting page 14`() = runTest {
+        val dmhy = FakeDmhy(totalResults = 12 * 80 + 13)
+        val results = search("keyword", dmhy).results.toList()
+        assertEquals(12 * 80 + 13, results.size)
+        assertEquals(13, dmhy.requests.size)
+    }
+
+    @Test
+    fun `stops at empty page when pagination is missing`() = runTest {
+        val dmhy = FakeDmhy(totalResults = 160, showPagination = false)
         val results = search("keyword", dmhy).results.toList()
         assertEquals(160, results.size)
         assertEquals(3, dmhy.requests.size)
@@ -116,7 +137,7 @@ class DmhyPagedSourceImplTest {
 
     @Test
     fun `stops paging after 1000 results when site keeps returning full pages`() = runTest {
-        val dmhy = FakeDmhy(totalPages = 5000)
+        val dmhy = FakeDmhy(totalResults = 5000)
         val results = search("keyword", dmhy).results.toList()
         assertEquals(13, dmhy.requests.size)
         assertEquals(13 * 80, results.size)
@@ -124,7 +145,7 @@ class DmhyPagedSourceImplTest {
 
     @Test
     fun `blank keyword does not search`() = runTest {
-        val dmhy = FakeDmhy(totalPages = 5000)
+        val dmhy = FakeDmhy(totalResults = 5000)
         val results = search(":", dmhy).results.toList()
         assertEquals(0, results.size)
         assertEquals(0, dmhy.requests.size)

@@ -10,6 +10,8 @@
 package me.him188.ani.tv.ui.episode
 
 import androidx.compose.ui.graphics.ImageBitmap
+import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.videoplayer.ui.PlayerStatsSnapshot
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
@@ -23,6 +25,7 @@ import org.openani.mediamp.metadata.Chapter
 data class TvPlayerOptionsState(
     val danmakuEnabled: Boolean = true,
     val danmakuConfig: DanmakuConfig = DanmakuConfig.Default,
+    val danmakuQuality: DanmakuQualityFilter = DanmakuFilterConfig.Default.qualityFilter,
     val danmakuOrigins: List<TvDanmakuOrigin> = emptyList(),
     val videoConfig: VideoScaffoldConfig = VideoScaffoldConfig.Default,
     val collectionType: UnifiedCollectionType = UnifiedCollectionType.NOT_COLLECTED,
@@ -31,6 +34,8 @@ data class TvPlayerOptionsState(
     val selectedSubtitleId: String? = null,
     val supportsSubtitles: Boolean = false,
     val enhancementMode: VideoEnhancementMode? = null,
+    /** The modes the player's video enhancement offers, empty while the player has none. */
+    val enhancementModes: List<VideoEnhancementMode> = emptyList(),
     val stats: PlayerStatsSnapshot? = null,
     val preview: ImageBitmap? = null,
     val previewAvailable: Boolean = false,

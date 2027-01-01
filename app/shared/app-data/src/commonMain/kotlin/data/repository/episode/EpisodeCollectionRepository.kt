@@ -221,6 +221,28 @@ class EpisodeCollectionRepository(
         onDirtyChanged()
     }
 
+    /**
+     * 把 [subjectId] 的 [episodeIds] 标为看过. 与 [setEpisodeCollectionType] 一样只写本地并入队, 全部剧集一次入队.
+     */
+    suspend fun setEpisodesWatched(subjectId: Int, episodeIds: List<Int>) = withContext(defaultDispatcher) {
+        if (episodeIds.isEmpty()) return@withContext
+        for (episodeId in episodeIds) {
+            episodeCollectionDao.updateSelfCollectionType(subjectId, episodeId, UnifiedCollectionType.DONE)
+        }
+        val now = nowMillis()
+        pendingOpDao.replacePendingOps(
+            episodeIds.map { episodeId ->
+                EpisodeCollectionPendingOpEntity(
+                    subjectId = subjectId,
+                    episodeId = episodeId,
+                    collectionType = UnifiedCollectionType.DONE,
+                    updatedAtMillis = now,
+                )
+            },
+        )
+        onDirtyChanged()
+    }
+
     override val pendingOpsFlow: Flow<List<EpisodeCollectionPendingOp>> = pendingOpDao.pendingOpsFlow().map { ops ->
         ops.map { it.toPendingOp() }
     }

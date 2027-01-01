@@ -140,6 +140,21 @@ interface TorrentFileEntry { // 实现提示, 无 test mock
 }
 
 /**
+ * 长度为 [length] 的文件已下载 [downloadedBytes] 字节时的 [TorrentFileEntry.Stats.downloadProgress].
+ *
+ * 只在全部字节都已下载时为 `1f`. [TorrentFileEntry.Stats.isDownloadFinished] 以 `1f` 判断完成,
+ * 而大文件只差几十个字节时, 浮点除法的结果会舍入到 `1f`.
+ *
+ * @param length 必须大于 `0`
+ */
+fun fileDownloadProgress(downloadedBytes: Long, length: Long): Float {
+    if (downloadedBytes >= length) return 1f
+    return (downloadedBytes.toFloat() / length).coerceIn(0f, MAX_UNFINISHED_PROGRESS)
+}
+
+private const val MAX_UNFINISHED_PROGRESS = 0.999999f
+
+/**
  * 挂起协程, 直到 [TorrentFileEntry] 下载完成, 即 [TorrentFileEntry.Stats.isDownloadFinished] 为 `true`.
  *
  * 注意, 如果 [TorrentFileEntry] 未开始下载, 或所属 [TorrentSession] 已经被关闭, 则此函数会一直挂起.

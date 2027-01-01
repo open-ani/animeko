@@ -57,13 +57,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.him188.ani.app.data.models.comment.CommentReportTargetType
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.danmaku.DanmakuTextConversionOverrides
 import me.him188.ani.app.data.models.episode.EpisodeInfo
 import me.him188.ani.app.data.models.episode.displayName
 import me.him188.ani.app.data.models.episode.nameOrNameCn
 import me.him188.ani.app.data.models.episode.renderEpisodeEp
 import me.him188.ani.app.data.models.player.playProgressByEpisodeId
-import me.him188.ani.app.data.models.preference.VideoEnhancementDefaultMode
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.data.models.preference.parseMpvOptions
 import me.him188.ani.app.data.models.subject.SubjectInfo
@@ -82,6 +82,11 @@ import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
 import me.him188.ani.app.data.repository.player.EpisodePlayHistoryRepository
 import me.him188.ani.app.data.repository.subject.SetSubjectCollectionTypeOrDeleteUseCase
 import me.him188.ani.app.data.repository.user.SettingsRepository
+import me.him188.ani.app.domain.cast.CastDanmakuSupport
+import me.him188.ani.app.domain.cast.CastDeviceDiscovery
+import me.him188.ani.app.domain.cast.CastMediampPlayer
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
+import me.him188.ani.app.domain.cast.supportsCasting
 import me.him188.ani.app.domain.comment.PostCommentUseCase
 import me.him188.ani.app.domain.comment.GetCommentImageStatusUseCase
 import me.him188.ani.app.domain.comment.UploadCommentImageUseCase
@@ -133,6 +138,7 @@ import me.him188.ani.app.domain.player.extension.SwitchMediaOnPlayerErrorExtensi
 import me.him188.ani.app.domain.player.extension.SwitchNextEpisodeExtension
 import me.him188.ani.app.domain.player.extension.WatchTogetherPlayerExtension
 import me.him188.ani.app.navigation.CommentThreadTarget
+import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.ui.comment.UIComment
 import me.him188.ani.app.ui.comment.thread.CommentThreadHost
 import me.him188.ani.app.ui.comment.thread.CommentThreadKey
@@ -142,6 +148,8 @@ import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowManualBrowseListen
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowMediaSelectorListener
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowUserAction
 import me.him188.ani.app.ui.subject.episode.analytics.recordUserAction
+import me.him188.ani.app.ui.subject.episode.cast.EpisodeCastState
+import me.him188.ani.app.videoplayer.RoutedMediampPlayer
 import me.him188.ani.utils.analytics.Analytics
 import me.him188.ani.utils.analytics.AnalyticsEvent.Companion.EpisodeEnter
 import me.him188.ani.app.domain.settings.GetDanmakuRegexFilterListFlowUseCase
@@ -150,6 +158,7 @@ import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
 import me.him188.ani.app.navigation.EpisodeNavigationGuardRegistry
 import me.him188.ani.app.platform.Context
+import me.him188.ani.app.tools.MonoTasker
 import me.him188.ani.app.ui.comment.BangumiCommentSticker
 import me.him188.ani.app.ui.comment.CommentDeleteState
 import me.him188.ani.app.ui.comment.CommentEditorState
@@ -209,8 +218,8 @@ import me.him188.ani.app.videoplayer.player.installMpvExtraSubtitles
 import me.him188.ani.app.videoplayer.player.isMpv
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
-import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import me.him188.ani.app.videoplayer.videoenhancement.createVideoEnhancementController
+import me.him188.ani.app.videoplayer.videoenhancement.toVideoEnhancementMode
 import me.him188.ani.danmaku.api.DanmakuContent
 import me.him188.ani.danmaku.api.DanmakuEvent
 import me.him188.ani.danmaku.api.DanmakuInfo
@@ -237,6 +246,7 @@ import me.him188.ani.utils.io.SystemPath
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.annotations.TestOnly
+import me.him188.ani.utils.platform.currentPlatform
 import org.koin.core.Koin
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -357,6 +367,7 @@ open class EpisodeViewModel(
     private val webSessionManager: WebSessionManager by inject()
     private val playbackAutomationGate: PlaybackAutomationGate by inject()
     private val manualBrowseMemoryRepository: ManualBrowseMemoryRepository by inject()
+    private val permissionManager: PermissionManager by inject()
     val playbackAutomationSuppressed get() = playbackAutomationGate.suppressed
 
     /** 平台交互状态对自动跳过的额外约束。 */
@@ -365,7 +376,10 @@ open class EpisodeViewModel(
 
     private val tasker = SingleTaskExecutor(backgroundScope.coroutineContext)
 
-    val player: MediampPlayer = playerStateFactory
+    /**
+     * 本机的播放器后端. 视频画面, 以及只与本机播放有关的行为 (切后台暂停, 画中画) 使用它.
+     */
+    val localPlayer: MediampPlayer = playerStateFactory
         .create(context, backgroundScope.coroutineContext)
         .apply {
             if (!isMpv()) return@apply
@@ -374,8 +388,13 @@ open class EpisodeViewModel(
             installMpvExtraSubtitles(backgroundScope)
         }
 
+    /**
+     * 播放页使用的播放器: 平时就是 [localPlayer], 投屏时状态与命令都路由到电视. 见 [RoutedMediampPlayer].
+     */
+    val player: MediampPlayer = RoutedMediampPlayer(localPlayer)
+
     val videoEnhancement = createVideoEnhancementController(
-        player,
+        localPlayer,
         settingsRepository.playerKernelConfig.flow,
         backgroundScope.coroutineContext,
     )
@@ -448,6 +467,7 @@ open class EpisodeViewModel(
             }
         },
         playFlow = playFlow,
+        playerOpenTimeout = playerOpenTimeoutFor(localPlayer) { featureFlagManager.config(FeatureFlag.PLAYER_OPEN_TIMEOUT) },
     )
 
     /**
@@ -456,6 +476,34 @@ open class EpisodeViewModel(
     protected val currentPlayFlowEpisode: PlayFlowEpisode? get() = fetchPlayState.episodeSessionFlow.value.playFlowEpisode
 
     val mediaResolver: MediaResolver get() = fetchPlayState.playerSession.mediaResolver
+
+    /**
+     * 投屏的界面状态. 当前平台不支持投屏时为 `null`, 此时不显示投屏入口.
+     */
+    val castState: EpisodeCastState? = run {
+        val discovery = koin.getOrNull<CastDeviceDiscovery>()
+        if (discovery == null || !fetchPlayState.isCastSupported || !currentPlatform().supportsCasting()) {
+            return@run null
+        }
+        EpisodeCastState(
+            device = fetchPlayState.castDeviceFlow,
+            discoveredDevices = discovery.devices,
+            castPlayer = (player as RoutedMediampPlayer).remote
+                .map { it as? CastMediampPlayer }
+                .stateIn(backgroundScope, SharingStarted.Eagerly, null),
+            alwaysRelay = settingsRepository.videoScaffoldConfig.flow.map { it.castAlwaysRelay }.distinctUntilChanged(),
+            danmaku = settingsRepository.videoScaffoldConfig.flow.map { it.castDanmaku }.distinctUntilChanged(),
+            danmakuSupported = flow { emit(koin.getOrNull<CastDanmakuSupport>()?.isSupported() == true) },
+            onCast = fetchPlayState::castTo,
+            onSetAlwaysRelay = { value ->
+                launchInBackground { settingsRepository.videoScaffoldConfig.update { copy(castAlwaysRelay = value) } }
+            },
+            onSetDanmaku = { value ->
+                launchInBackground { settingsRepository.videoScaffoldConfig.update { copy(castDanmaku = value) } }
+            },
+            permissionManager = permissionManager,
+        )
+    }
 
     /**
      * 选择器模式, 会话内保持; null = 尚未锁存, 宿主用 `vm.mediaSelectorMode ?: page.initialMediaSelectorMode`.
@@ -795,6 +843,18 @@ open class EpisodeViewModel(
         )
     }
 
+    val danmakuQualityFilterFlow = settingsRepository.danmakuFilterConfig.flow
+        .map { it.qualityFilter }
+        .distinctUntilChanged()
+
+    private val danmakuFilterWrites = MonoTasker(backgroundScope)
+
+    fun setDanmakuQualityFilter(filter: DanmakuQualityFilter) {
+        danmakuFilterWrites.launchNext {
+            settingsRepository.danmakuFilterConfig.update { copy(qualityFilter = filter) }
+        }
+    }
+
     fun setDanmakuTextConversionOverride(serviceId: DanmakuServiceId, target: DanmakuTextConversion?) {
         launchInBackground {
             settingsRepository.danmakuTextConversionOverrides.update {
@@ -836,9 +896,16 @@ open class EpisodeViewModel(
         danmakuRepository = danmakuRepository,
         getDanmakuRegexFilterListFlowUseCase = getDanmakuRegexFilterListFlowUseCase,
         danmakuTextConversion = danmakuTextConversionFlow,
+        qualityFilter = danmakuQualityFilterFlow,
         backgroundScope = backgroundScope,
         sharingStarted = SharingStarted.WhileSubscribed(5_000),
     )
+
+    /**
+     * 投屏时画进画面的弹幕. 不缓存最近的值: 换到下一集后, 收集方不应先拿到上一集的弹幕.
+     */
+    private val castDanmakuFlow: Flow<CastDanmaku?> =
+        episodeDanmakuLoader.castDanmakuFlow(settingsRepository.danmakuConfig.flow)
 
     /**
      * Danmaku event flow to be processed by UI DanmakuHost.
@@ -868,6 +935,7 @@ open class EpisodeViewModel(
                         withContext(Dispatchers.Main) {
                             player.currentPositionMillis.value
                         },
+                        replaceExisting = event.replaceExisting,
                     )
                 }
             }
@@ -877,31 +945,14 @@ open class EpisodeViewModel(
         replay = 1,
     ) // This is lazy. If user puts app into background, queries will abort.
 
-    val allDanmakuListFlow = combine(
-        episodeDanmakuLoader.allDanmakuFlow,
-        danmakuRepository.selfId,
-    ) { danmakuList, selfId ->
-        danmakuList.map {
-            DanmakuPresentation(it, isSelf = selfId == it.senderId)
-        }
-    }.shareInBackground(
+    val danmakuListState = DanmakuListStateProducer(
+        displayFlow = episodeDanmakuLoader.displayFlow,
+        selfId = danmakuRepository.selfId,
+    ).stateFlow.stateIn(
+        backgroundScope,
         started = SharingStarted.WhileSubscribed(5000),
-        replay = 1,
+        initialValue = DanmakuListState.Loading,
     )
-
-    val danmakuListStateProducer = DanmakuListStateProducer(
-        danmakuFlow = allDanmakuListFlow,
-        fetchResultsFlow = episodeDanmakuLoader.fetchResults,
-        textConversion = danmakuTextConversionFlow,
-    )
-
-    val danmakuListState = danmakuListStateProducer.stateFlow
-        .stateIn(
-            backgroundScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = DanmakuListState.Loading,
-        )
-
 
     private val commentStateRestarter = FlowRestarter()
     private val commentLoadFailureChannel = Channel<Throwable>(Channel.BUFFERED)
@@ -1460,14 +1511,20 @@ open class EpisodeViewModel(
         launchInBackground {
             val defaultMode = settingsRepository.videoScaffoldConfig.flow
                 .first()
-                .videoEnhancementDefaultMode
-            videoEnhancement?.setMode(
-                when (defaultMode) {
-                    VideoEnhancementDefaultMode.OFF -> VideoEnhancementMode.OFF
-                    VideoEnhancementDefaultMode.PERFORMANCE -> VideoEnhancementMode.PERFORMANCE
-                    VideoEnhancementDefaultMode.QUALITY -> VideoEnhancementMode.QUALITY
-                },
-            )
+                .videoEnhancementDefaultTier
+            videoEnhancement?.setMode(defaultMode.toVideoEnhancementMode())
+        }
+
+        // 投屏时是否带上弹幕: 用户打开了 "在电视上显示弹幕", 并且没有关掉弹幕
+        if (castState != null) {
+            launchInBackground {
+                combine(
+                    settingsRepository.videoScaffoldConfig.flow.map { it.castDanmaku },
+                    settingsRepository.danmakuEnabled.flow,
+                ) { castDanmaku, danmakuEnabled -> castDanmaku && danmakuEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled -> fetchPlayState.setCastDanmaku(if (enabled) castDanmakuFlow else null) }
+            }
         }
 
         // 跳过 OP 和 ED

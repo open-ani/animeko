@@ -26,6 +26,8 @@ import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
@@ -37,12 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -54,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -108,6 +106,7 @@ import me.him188.ani.app.ui.lang.subject_episode_more_options
 import me.him188.ani.app.ui.lang.subject_episode_preview_mode
 import me.him188.ani.app.ui.lang.subject_episode_select_media_source
 import me.him188.ani.app.ui.lang.video_player_aspect_ratio
+import me.him188.ani.app.ui.lang.video_player_cast
 import me.him188.ani.app.ui.lang.video_player_stats_title_hide
 import me.him188.ani.app.ui.lang.video_player_stats_title_show
 import me.him188.ani.app.ui.lang.video_player_video_enhancement
@@ -116,6 +115,9 @@ import me.him188.ani.app.ui.mediafetch.TestMediaSourceResultListPresentation
 import me.him188.ani.app.ui.mediaselect.MediaSelectorMode
 import me.him188.ani.app.ui.mediafetch.rememberTestMediaSelectorState
 import me.him188.ani.app.ui.settings.danmaku.createTestDanmakuRegexFilterState
+import me.him188.ani.app.ui.subject.episode.cast.CastBackdrop
+import me.him188.ani.app.ui.subject.episode.cast.CastStatus
+import me.him188.ani.app.ui.subject.episode.cast.EpisodeCastState
 import me.him188.ani.app.ui.subject.episode.details.components.ShareEpisodeDropdown
 import me.him188.ani.app.ui.subject.episode.details.components.VideoAspectRatioDropdown
 import me.him188.ani.app.ui.subject.episode.details.components.VideoEnhancementDropdown
@@ -138,6 +140,7 @@ import me.him188.ani.app.videoplayer.ui.PlaybackSpeedControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerFullscreenState
 import me.him188.ani.app.videoplayer.ui.PlayerStatsOverlay
+import me.him188.ani.app.videoplayer.ui.PlayerTooltip
 import me.him188.ani.app.videoplayer.ui.VideoAspectRatioControllerState
 import me.him188.ani.app.videoplayer.ui.VideoPlayer
 import me.him188.ani.app.videoplayer.ui.VideoScaffold
@@ -197,6 +200,7 @@ internal const val TAG_EPISODE_VIDEO_TOP_BAR = "EpisodeVideoTopBar"
 
 internal const val TAG_DANMAKU_SETTINGS_SHEET = "DanmakuSettingsSheet"
 internal const val TAG_SHOW_MEDIA_SELECTOR = "ShowMediaSelector"
+internal const val TAG_SHOW_CAST = "ShowCast"
 internal const val TAG_VIDEO_ENHANCEMENT = "VideoEnhancement"
 internal const val TAG_SHOW_SETTINGS = "ShowSettings"
 internal const val TAG_COLLAPSE_SIDEBAR = "collapseSidebar"
@@ -210,6 +214,8 @@ internal const val TAG_EPISODE_SELECTOR_SHEET = "EpisodeSelectorSheet"
  * @param title 仅在全屏时显示的标题
  * @param fullscreenState 全屏状态与全屏请求. 控制栏按钮、双击、F 键、上下滑手势全部走它
  * @param onClickScreenshot 点击截图按钮. 为 null 时不显示截图按钮, 即当前平台或播放器不支持截图
+ * @param castState 投屏状态. 为 null 时不显示投屏入口, 即当前平台不支持投屏.
+ * 投屏期间 [playerState] 的状态与命令都落在电视上, 画面处显示投屏状态, 弹幕以及只对本机画面有意义的控件 (截图, 画质增强, 倍速, 轨道, 小窗) 隐藏
  * @param screenshotOverlay 截图反馈层, 见 [VideoScaffold] 的同名槽
  */
 @Composable
@@ -262,7 +268,10 @@ internal fun EpisodeVideoImpl(
     contentWindowInsets: WindowInsets = WindowInsets(0.dp),
     pictureInPictureController: PictureInPictureController = NoOpPictureInPictureController,
     isInPictureInPicture: Boolean = false,
+    castState: EpisodeCastState? = null,
 ) {
+    val castingDevice = castState?.device?.collectAsStateWithLifecycle()?.value
+    val isCasting = castingDevice != null
     // Don't rememberSavable. 页面重建后都回到默认状态
     // 锁定按钮只在 expanded 时显示, 离开 expanded 时必须解锁, 否则无法再解除
     var isLocked by remember(expanded) { mutableStateOf(false) }
@@ -316,8 +325,10 @@ internal fun EpisodeVideoImpl(
                 onClickCache = onClickCache,
                 onClickWatchTogether = watchTogetherPlayerController::toggle,
                 playerControllerState = playerControllerState,
-                videoEnhancement = videoEnhancement,
-                videoAspectRatioControllerState = videoAspectRatioControllerState,
+                videoEnhancement = videoEnhancement.takeUnless { isCasting },
+                videoAspectRatioControllerState = videoAspectRatioControllerState.takeUnless { isCasting },
+                showCast = castState != null,
+                isCasting = isCasting,
                 sidebarVisible = sidebarVisible,
                 onToggleSidebar = onToggleSidebar,
                 playerStatsVisible = showPlayerStats,
@@ -376,11 +387,16 @@ internal fun EpisodeVideoImpl(
                             }
                             .matchParentSize(),
                     )
+                    // 视频节点保留在组合里 (移除会销毁视频输出), 投屏时只是盖住它
+                    if (isCasting) {
+                        CastBackdrop(Modifier.matchParentSize())
+                    }
                 }
             },
             danmakuHost = {
+                // 投屏时本机是遥控器: 弹幕要和画面叠在一起才有意义, 而画面在电视上
                 AniAnimatedVisibility(
-                    danmakuEnabled,
+                    danmakuEnabled && !isCasting,
                 ) {
                     Box(Modifier.matchParentSize()) {
                         danmakuHost()
@@ -411,7 +427,7 @@ internal fun EpisodeVideoImpl(
                     enableSwipeToSeek = enableSwipeToSeek,
                     audioController = audioController,
                     brightnessController = brightnessController,
-                    playbackSpeedControllerState,
+                    playbackSpeedControllerState.takeUnless { isCasting },
                     fullscreenState,
                     Modifier,
                     onTogglePauseResume = {
@@ -442,7 +458,18 @@ internal fun EpisodeVideoImpl(
                 }
             },
             floatingMessage = {
-                Column {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (castState != null && castingDevice != null) {
+                        val isRelaying by castState.isRelaying.collectAsStateWithLifecycle(false)
+                        val hasDanmaku by castState.hasDanmaku.collectAsStateWithLifecycle(false)
+                        CastStatus(
+                            deviceName = castingDevice.name,
+                            isRelaying = isRelaying,
+                            hasDanmaku = hasDanmaku,
+                            onClickSwitchDevice = { sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
+                            onClickStop = { castState.stopCasting() },
+                        )
+                    }
                     val videoLoadingState by videoLoadingStateFlow.collectAsStateWithLifecycle(VideoLoadingState.Initial)
                     EpisodeVideoLoadingIndicator(
                         playerState,
@@ -479,7 +506,7 @@ internal fun EpisodeVideoImpl(
                 }
             },
             rhsButtons = {
-                if (expanded && onClickScreenshot != null) {
+                if (expanded && onClickScreenshot != null && !isCasting) {
                     ScreenshotButton(
                         onClick = onClickScreenshot,
                     )
@@ -548,7 +575,7 @@ internal fun EpisodeVideoImpl(
                     progressIndicator = {
                         MediaProgressIndicatorText(
                             progressSliderState,
-                            playbackSpeedState = playbackSpeedControllerState,
+                            playbackSpeedState = playbackSpeedControllerState.takeUnless { isCasting },
                         )
                     },
                     progressSlider = {
@@ -574,7 +601,7 @@ internal fun EpisodeVideoImpl(
                         // 仅 Android 显示小窗按钮: Android 小窗是整机窗口采集, 按钮是除系统手势外的
                         // 重要入口; iOS 小窗的主入口是系统手势 (上滑回桌面自动进入), 且按钮 enabled
                         // 依赖 isPictureInPicturePossible, 其在部分机型上翻转不及时, 灰态观感差, 故不在 iOS 显示
-                        if (LocalPlatform.current.isAndroid() && pictureInPictureController.isSupported) {
+                        if (LocalPlatform.current.isAndroid() && pictureInPictureController.isSupported && !isCasting) {
                             val pipPossible by pictureInPictureController.isPictureInPicturePossible
                                 .collectAsStateWithLifecycle()
                             val mediaLoaded by remember(playerState) {
@@ -591,19 +618,21 @@ internal fun EpisodeVideoImpl(
                                 onClick = { sheetsController.navigateTo(EpisodeVideoSideSheetPage.EPISODE_SELECTOR) },
                             )
 
-                            if (LocalPlatform.current.isDesktop()) {
+                            if (LocalPlatform.current.isDesktop() && !isCasting) {
                                 playerState.audioTracks?.let {
                                     PlayerControllerDefaults.AudioSwitcher(it)
                                 }
                             }
 
-                            playerState.subtitleTracks?.let {
-                                PlayerControllerDefaults.SubtitleSwitcher(it)
+                            if (!isCasting) {
+                                playerState.subtitleTracks?.let {
+                                    PlayerControllerDefaults.SubtitleSwitcher(it)
+                                }
                             }
 
                             val playbackSpeedAlwaysOnRequester =
                                 rememberAlwaysOnRequester(playerControllerState, "speedSwitcher")
-                            playbackSpeedControllerState?.also { controller ->
+                            playbackSpeedControllerState.takeUnless { isCasting }?.also { controller ->
                                 SpeedSwitcher(controller) {
                                     if (it) {
                                         playbackSpeedAlwaysOnRequester.request()
@@ -695,6 +724,8 @@ private fun EpisodeVideoTopBarActions(
     playerControllerState: PlayerControllerState,
     videoEnhancement: VideoEnhancementController?,
     videoAspectRatioControllerState: VideoAspectRatioControllerState?,
+    showCast: Boolean,
+    isCasting: Boolean,
     sidebarVisible: Boolean,
     onToggleSidebar: (isCollapsed: Boolean) -> Unit,
     playerStatsVisible: Boolean,
@@ -739,32 +770,52 @@ private fun EpisodeVideoTopBarActions(
         }
     }
 
-    IconButton({ onClickSkipOpEd(playerState.currentPositionMillis.value) }) {
-        val icon = when (skipDurationSeconds) {
-            85L -> AniIcons.Forward85
-            90L -> AniIcons.Forward90
-            else -> AniIcons.Forward80
+    PlayerTooltip(fastForwardSecondsText) {
+        IconButton({ onClickSkipOpEd(playerState.currentPositionMillis.value) }) {
+            val icon = when (skipDurationSeconds) {
+                85L -> AniIcons.Forward85
+                90L -> AniIcons.Forward90
+                else -> AniIcons.Forward80
+            }
+            Icon(icon, fastForwardSecondsText)
         }
-        Icon(icon, fastForwardSecondsText)
+    }
+
+    if (showCast) {
+        val castText = stringResource(Lang.video_player_cast)
+        PlayerTooltip(castText) {
+            IconButton(
+                { sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
+                Modifier.testTag(TAG_SHOW_CAST),
+            ) {
+                if (isCasting) {
+                    Icon(Icons.Rounded.CastConnected, contentDescription = castText, tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Rounded.Cast, contentDescription = castText)
+                }
+            }
+        }
     }
 
     if (expanded) {
         if (videoEnhancement != null) {
             Box {
                 val mode by videoEnhancement.mode.collectAsState()
-                IconButton(
-                    onClick = { showVideoEnhancementDropdown = true },
-                    modifier = Modifier.testTag(TAG_VIDEO_ENHANCEMENT),
-                ) {
-                    Icon(
-                        Icons.Rounded.AutoAwesome,
-                        contentDescription = videoEnhancementTitleText,
-                        tint = if (mode != VideoEnhancementMode.OFF) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            LocalContentColor.current
-                        },
-                    )
+                PlayerTooltip(videoEnhancementTitleText) {
+                    IconButton(
+                        onClick = { showVideoEnhancementDropdown = true },
+                        modifier = Modifier.testTag(TAG_VIDEO_ENHANCEMENT),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = videoEnhancementTitleText,
+                            tint = if (mode != VideoEnhancementMode.OFF) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalContentColor.current
+                            },
+                        )
+                    }
                 }
 
                 VideoEnhancementDropdown(
@@ -775,21 +826,19 @@ private fun EpisodeVideoTopBarActions(
             }
         }
 
-        IconButton(
-            { sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR) },
-            Modifier.testTag(TAG_SHOW_MEDIA_SELECTOR),
-        ) {
-            Icon(Icons.Rounded.DisplaySettings, contentDescription = selectMediaSourceText)
+        PlayerTooltip(selectMediaSourceText) {
+            IconButton(
+                { sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR) },
+                Modifier.testTag(TAG_SHOW_MEDIA_SELECTOR),
+            ) {
+                Icon(Icons.Rounded.DisplaySettings, contentDescription = selectMediaSourceText)
+            }
         }
     }
 
     if (LocalPlatform.current.isDesktop() && onToggleAlwaysOnTop != null) {
         val alwaysOnTopText = stringResource(Lang.always_on_top)
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(alwaysOnTopText) } },
-            state = rememberTooltipState(),
-        ) {
+        PlayerTooltip(alwaysOnTopText) {
             IconButton(onToggleAlwaysOnTop) {
                 Icon(
                     if (alwaysOnTop) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
@@ -800,8 +849,10 @@ private fun EpisodeVideoTopBarActions(
     }
 
     Box {
-        IconButton({ showMoreDropdown = true }) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = moreOptionsText)
+        PlayerTooltip(moreOptionsText) {
+            IconButton({ showMoreDropdown = true }) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = moreOptionsText)
+            }
         }
         DropdownMenu(
             expanded = showMoreDropdown,
@@ -905,14 +956,16 @@ private fun EpisodeVideoTopBarActions(
     }
 
     if (expanded && LocalPlatform.current.isDesktop()) {
-        IconButton(
-            { onToggleSidebar(!sidebarVisible) },
-            Modifier.testTag(TAG_COLLAPSE_SIDEBAR),
-        ) {
-            if (sidebarVisible) {
-                Icon(AniIcons.RightPanelClose, contentDescription = collapseSidebarText)
-            } else {
-                Icon(AniIcons.RightPanelOpen, contentDescription = expandSidebarText)
+        PlayerTooltip(if (sidebarVisible) collapseSidebarText else expandSidebarText) {
+            IconButton(
+                { onToggleSidebar(!sidebarVisible) },
+                Modifier.testTag(TAG_COLLAPSE_SIDEBAR),
+            ) {
+                if (sidebarVisible) {
+                    Icon(AniIcons.RightPanelClose, contentDescription = collapseSidebarText)
+                } else {
+                    Icon(AniIcons.RightPanelOpen, contentDescription = expandSidebarText)
+                }
             }
         }
     }

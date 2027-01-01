@@ -10,19 +10,31 @@
 package me.him188.ani.app.domain.episode
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.him188.ani.app.data.models.preference.HlsAdFilteringMode
+import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
+import me.him188.ani.app.domain.cast.CastMediaOptions
+import me.him188.ani.app.domain.cast.CastMediampPlayer
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
+import me.him188.ani.app.domain.cast.isCastDeviceUnreachable
 import me.him188.ani.app.domain.media.hls.HlsPlaybackOptions
 import me.him188.ani.app.domain.media.hls.HlsPlaybackPreparer
 import me.him188.ani.app.domain.media.hls.HlsPlaybackProxySession
+import me.him188.ani.app.domain.media.player.data.MediaDataProvider
 import me.him188.ani.app.domain.media.player.prefetch.MediaPrefetchController
 import me.him188.ani.app.domain.media.fetch.MediaFetchSession
 import me.him188.ani.app.domain.media.player.data.TorrentMediaData
@@ -39,6 +51,7 @@ import me.him188.ani.app.domain.mediasource.MediaSourceTags
 import me.him188.ani.app.domain.mediasource.instance.GetMediaSourceInstancesUseCase
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
+import me.him188.ani.app.videoplayer.RoutedMediampPlayer
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
@@ -50,6 +63,7 @@ import org.openani.mediamp.PlaybackException
 import org.openani.mediamp.errorOrNull
 import org.openani.mediamp.source.MediaData
 import org.openani.mediamp.source.UriMediaData
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.TimeSource
 
@@ -63,6 +77,9 @@ class MediaFetchSelectBundle(
 
 /**
  * PlayerSession 封装对 [MediampPlayer] 的控制. 主要是解析 Media 并播放: [loadMedia].
+ *
+ * [player] 是 [RoutedMediampPlayer] 并且正路由到投屏设备时, 媒体交给设备播放: 不经过只供本机访问的 HLS 代理,
+ * 设备如何取得媒体由 [CastMediampPlayer] 决定, 也不受打开期限 ([PlayerOpenDeadline]) 约束.
  */
 class PlayerSession(
     val player: MediampPlayer,
@@ -95,6 +112,18 @@ class PlayerSession(
         MutableStateFlow(VideoLoadingState.Initial)
 
     /**
+     * 最近一次解析的结果. [MediaDataProvider] 只描述资源的位置, 可以重复打开.
+     */
+    @Volatile
+    private var lastResolved: ResolvedMedia? = null
+
+    private class ResolvedMedia(
+        val media: Media,
+        val episode: EpisodeMetadata,
+        val provider: MediaDataProvider<MediaData>,
+    )
+
+    /**
      * 当前的视频加载状态.
      */
     val videoLoadingState: StateFlow<VideoLoadingState> get() = _videoLoadingStateFlow.asStateFlow()
@@ -119,12 +148,22 @@ class PlayerSession(
      * 经 HLS 代理播放时它同时是预缓存的起点 ([HlsPlaybackPreparer.prepare]);
      * 播放器打开的是去除广告后的播放列表, 两者都在这条时间轴上.
      * @param listener 观察本次加载的各阶段与结果, 供埋点使用.
+     * @param reuseResolved [media] 与上一次加载的是同一个时, 重新打开上次解析的结果而不再解析.
+     * 切换播放路由 (开始或结束投屏) 时使用: 网页资源的解析要重新加载页面, 耗时且可能失败, 而新路由要播放的就是同一个地址.
+     * @param displayTitle 投屏时显示在设备上的标题.
+     * @param castDanmaku 投屏时画进画面的弹幕, 见 [CastMediaOptions.danmaku].
+     * @param openDeadline 本机播放器打开网络资源的期限, `null` 表示不设期限. 投屏时, 以及资源不是网络资源
+     * ([PlayerOpenDeadline.isNetworkMediaData]) 时不使用.
      */
     suspend fun loadMedia(
         media: Media?,
         episodeInfo: EpisodeMetadata,
         startPositionMillis: Long = 0L,
         listener: MediaLoadListener = MediaLoadListener.Noop,
+        reuseResolved: Boolean = false,
+        displayTitle: String? = null,
+        castDanmaku: Flow<CastDanmaku?>? = null,
+        openDeadline: PlayerOpenDeadline? = null,
     ) = coroutineScope {
         val backgroundScope = this
         _videoLoadingStateFlow.value = VideoLoadingState.Initial // 避免一直显示已取消 (.Cancelled)
@@ -144,10 +183,12 @@ class PlayerSession(
         try {
             _videoLoadingStateFlow.value = VideoLoadingState.ResolvingSource
             listener.onResolveStart(mediaResolver.resolverFor(media)?.let { it::class.simpleName })
-            val source = mediaResolver.resolve(
-                media,
-                episodeInfo,
-            )
+            val source = lastResolved
+                ?.takeIf { reuseResolved && it.media == media && it.episode == episodeInfo }
+                ?.provider
+                ?: mediaResolver.resolve(media, episodeInfo).also {
+                    lastResolved = ResolvedMedia(media, episodeInfo, it)
+                }
             val resolvedEngineKey = (source as? TorrentBackedMediaDataProvider)?.engineKey
             _videoLoadingStateFlow.compareAndSet(
                 VideoLoadingState.ResolvingSource,
@@ -162,18 +203,29 @@ class PlayerSession(
             val openedEngineKey = (data as? TorrentMediaData)?.engineKey ?: resolvedEngineKey
             listener.onOpened(openedEngineKey, start.elapsedNow())
 
-            val preparedData = prepareHlsPlaybackIfEnabled(
-                data,
-                media,
-                startPositionHintMillis = startPositionMillis.takeIf { it > 0L },
-            ).also {
-                preparedHlsPlaybackProxySession = it.session
-            }.data
+            val castPlayer = (player as? RoutedMediampPlayer)?.remote?.value as? CastMediampPlayer
+            val preparedData = if (castPlayer != null) {
+                castPlayer.mediaOptions = castMediaOptions(media, displayTitle, castDanmaku)
+                data
+            } else {
+                prepareHlsPlaybackIfEnabled(
+                    data,
+                    media,
+                    startPositionHintMillis = startPositionMillis.takeIf { it > 0L },
+                ).also {
+                    preparedHlsPlaybackProxySession = it.session
+                }.data
+            }
 
             phase = MediaLoadPhase.SET_MEDIA_DATA
             logger.info { "Set media data to player at ${startPositionMillis}ms: $preparedData" }
-            // v2: setMediaData 挂起直到媒体真正打开, 播放意图和起播位置随打开一并生效.
-            player.setMediaData(preparedData, playWhenReady = true, startPositionMillis = startPositionMillis)
+            val deadline = openDeadline?.takeIf { castPlayer == null && PlayerOpenDeadline.isNetworkMediaData(preparedData) }
+            if (!openMedia(preparedData, startPositionMillis, deadline)) {
+                logger.warn { "Player did not open the media within ${deadline?.timeout}, giving up: $preparedData" }
+                fail(VideoLoadingState.OpenTimedOut())
+                stopPlayback()
+                return@coroutineScope
+            }
             hlsPlaybackProxySession = preparedHlsPlaybackProxySession
             preparedHlsPlaybackProxySession = null
 
@@ -221,7 +273,7 @@ class PlayerSession(
             throw e
         } catch (e: PlaybackException) { // during player.setMediaData, 播放器拒绝了这个媒体
             logger.warn { IllegalStateException("Player rejected the media data", e) }
-            fail(VideoLoadingState.UnknownError(e))
+            fail(if (e.isCastDeviceUnreachable) VideoLoadingState.CastDeviceUnreachable else VideoLoadingState.UnknownError(e))
             stopPlayback()
         } catch (e: Throwable) {
             logger.error { IllegalStateException("Failed to resolve video source with unknown error", e) }
@@ -229,6 +281,60 @@ class PlayerSession(
             stopPlayback()
         } finally {
             preparedHlsPlaybackProxySession?.close()
+        }
+    }
+
+    /**
+     * 让播放器打开 [data]. [setMediaData][MediampPlayer.setMediaData] 挂起直到媒体真正打开, 播放意图和起播位置随打开一并生效.
+     *
+     * 有 [deadline] 时, 到期仍未打开: 把 [VideoLoadingState.DecodingData.slowOpen] 置为 `true`, 再问
+     * [PlayerOpenDeadline.giveUpOnTimeout] 要不要放弃. 放弃则取消这次打开并返回 `false` (取消 [setMediaData][MediampPlayer.setMediaData]
+     * 会中止播放器里进行中的打开); 不放弃就继续等待. 回答之前播放器打开了, 就当作已经打开. 判断出错时不放弃.
+     *
+     * 到期用 [withTimeoutOrNull] 而不是 `withTimeout`: 后者抛出的 [CancellationException] 会被 [loadMedia] 当作被调用方取消.
+     *
+     * @return 是否已经打开.
+     */
+    private suspend fun openMedia(data: MediaData, startPositionMillis: Long, deadline: PlayerOpenDeadline?): Boolean {
+        suspend fun open() = player.setMediaData(data, playWhenReady = true, startPositionMillis = startPositionMillis)
+        if (deadline == null) {
+            open()
+            return true
+        }
+        return coroutineScope {
+            val opening = async(start = CoroutineStart.UNDISPATCHED) { open() }
+            if (withTimeoutOrNull(deadline.timeout) { opening.await() } != null) return@coroutineScope true
+
+            logger.info { "Player has not opened the media within ${deadline.timeout}: $data" }
+            _videoLoadingStateFlow.update { state ->
+                if (state is VideoLoadingState.DecodingData) state.copy(slowOpen = true) else state
+            }
+            val giveUp = async {
+                try {
+                    deadline.giveUpOnTimeout()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.error(e) { "Failed to decide whether to give up opening the media, keep waiting" }
+                    false
+                }
+            }
+            select {
+                opening.onAwait {
+                    giveUp.cancel()
+                    true
+                }
+                giveUp.onAwait { shouldGiveUp ->
+                    if (shouldGiveUp) {
+                        opening.cancel()
+                        false
+                    } else {
+                        logger.info { "Still waiting for the player to open the media: $data" }
+                        opening.await()
+                        true
+                    }
+                }
+            }
         }
     }
 
@@ -258,11 +364,7 @@ class PlayerSession(
         }
         val config = getVideoScaffoldConfigUseCase.invoke().first()
         val options = HlsPlaybackOptions(
-            filterSegments = when (config.effectiveHlsAdFilteringMode) {
-                HlsAdFilteringMode.ALL -> true
-                HlsAdFilteringMode.SMART -> MediaSourceTags.HLS_ADS in mediaSourceTags(media.mediaSourceId)
-                HlsAdFilteringMode.OFF -> false
-            },
+            filterSegments = shouldFilterHlsAds(config, media),
             // 自动跳过 OP/ED 需要提前缓存跳转目标处的分片, 这要求分片经由本地代理
             proxySegments = config.autoSkipOpEd,
         )
@@ -271,6 +373,28 @@ class PlayerSession(
         }
         val result = hlsPlaybackPreparer.prepare(data, options, startPositionHintMillis)
         return PreparedMediaData(result.data, result.session)
+    }
+
+    private suspend fun shouldFilterHlsAds(config: VideoScaffoldConfig, media: Media): Boolean {
+        return when (config.effectiveHlsAdFilteringMode) {
+            HlsAdFilteringMode.ALL -> true
+            HlsAdFilteringMode.SMART -> MediaSourceTags.HLS_ADS in mediaSourceTags(media.mediaSourceId)
+            HlsAdFilteringMode.OFF -> false
+        }
+    }
+
+    private suspend fun castMediaOptions(
+        media: Media,
+        displayTitle: String?,
+        danmaku: Flow<CastDanmaku?>?,
+    ): CastMediaOptions {
+        val config = getVideoScaffoldConfigUseCase.invoke().first()
+        return CastMediaOptions(
+            title = displayTitle,
+            filterHlsAds = shouldFilterHlsAds(config, media),
+            alwaysRelay = config.castAlwaysRelay,
+            danmaku = danmaku,
+        )
     }
 
     private suspend fun mediaSourceTags(mediaSourceId: String): List<String> {

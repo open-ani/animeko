@@ -137,7 +137,9 @@ import me.him188.ani.app.ui.lang.video_player_danmaku_placeholder_8
 import me.him188.ani.app.ui.lang.video_player_danmaku_placeholder_9
 import me.him188.ani.app.ui.lang.video_player_disable_danmaku
 import me.him188.ani.app.ui.lang.video_player_enable_danmaku
+import me.him188.ani.app.ui.lang.video_player_enter_fullscreen
 import me.him188.ani.app.ui.lang.video_player_enter_picture_in_picture
+import me.him188.ani.app.ui.lang.video_player_exit_fullscreen
 import me.him188.ani.app.ui.lang.video_player_mute
 import me.him188.ani.app.ui.lang.video_player_next_episode
 import me.him188.ani.app.ui.lang.video_player_pause
@@ -151,6 +153,7 @@ import me.him188.ani.app.utils.formatSpeedValue
 import me.him188.ani.app.videoplayer.ui.PlaybackSpeedControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerFullscreenState
+import me.him188.ani.app.videoplayer.ui.PlayerTooltip
 import me.him188.ani.app.videoplayer.ui.keepLayoutWhenHidden
 import me.him188.ani.app.videoplayer.ui.toggle
 import me.him188.ani.app.videoplayer.ui.top.needWorkaroundForFocusManager
@@ -177,14 +180,17 @@ object PlayerControllerDefaults {
         onClick: () -> Unit,
         modifier: Modifier = Modifier,
     ) {
-        IconButton(
-            onClick = onClick,
-            modifier,
-        ) {
-            if (isPlaying()) {
-                Icon(Icons.Rounded.Pause, contentDescription = stringResource(Lang.video_player_pause), Modifier.size(36.dp))
-            } else {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(Lang.video_player_play), Modifier.size(36.dp))
+        val text = if (isPlaying()) stringResource(Lang.video_player_pause) else stringResource(Lang.video_player_play)
+        PlayerTooltip(text) {
+            IconButton(
+                onClick = onClick,
+                modifier,
+            ) {
+                if (isPlaying()) {
+                    Icon(Icons.Rounded.Pause, contentDescription = text, Modifier.size(36.dp))
+                } else {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = text, Modifier.size(36.dp))
+                }
             }
         }
     }
@@ -198,14 +204,21 @@ object PlayerControllerDefaults {
         onClick: () -> Unit,
         modifier: Modifier = Modifier,
     ) {
-        IconButton(
-            onClick = onClick,
-            modifier.testTag(TAG_DANMAKU_ICON_BUTTON),
-        ) {
-            if (danmakuEnabled) {
-                Icon(Icons.Rounded.Subtitles, contentDescription = stringResource(Lang.video_player_disable_danmaku))
-            } else {
-                Icon(Icons.Rounded.SubtitlesOff, contentDescription = stringResource(Lang.video_player_enable_danmaku))
+        val text = if (danmakuEnabled) {
+            stringResource(Lang.video_player_disable_danmaku)
+        } else {
+            stringResource(Lang.video_player_enable_danmaku)
+        }
+        PlayerTooltip(text) {
+            IconButton(
+                onClick = onClick,
+                modifier.testTag(TAG_DANMAKU_ICON_BUTTON),
+            ) {
+                if (danmakuEnabled) {
+                    Icon(Icons.Rounded.Subtitles, contentDescription = text)
+                } else {
+                    Icon(Icons.Rounded.SubtitlesOff, contentDescription = text)
+                }
             }
         }
     }
@@ -219,15 +232,15 @@ object PlayerControllerDefaults {
         onClick: () -> Unit,
         modifier: Modifier = Modifier,
     ) {
-        IconButton(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = modifier.testTag(TAG_PICTURE_IN_PICTURE_BUTTON),
-        ) {
-            Icon(
-                Icons.Rounded.PictureInPicture,
-                contentDescription = stringResource(Lang.video_player_enter_picture_in_picture),
-            )
+        val text = stringResource(Lang.video_player_enter_picture_in_picture)
+        PlayerTooltip(text) {
+            IconButton(
+                onClick = onClick,
+                enabled = enabled,
+                modifier = modifier.testTag(TAG_PICTURE_IN_PICTURE_BUTTON),
+            ) {
+                Icon(Icons.Rounded.PictureInPicture, contentDescription = text)
+            }
         }
     }
 
@@ -355,11 +368,14 @@ object PlayerControllerDefaults {
         onClick: () -> Unit,
         modifier: Modifier = Modifier,
     ) {
-        IconButton(
-            onClick,
-            modifier,
-        ) {
-            Icon(Icons.Rounded.SkipNext, stringResource(Lang.video_player_next_episode), Modifier.size(36.dp))
+        val text = stringResource(Lang.video_player_next_episode)
+        PlayerTooltip(text) {
+            IconButton(
+                onClick,
+                modifier,
+            ) {
+                Icon(Icons.Rounded.SkipNext, text, Modifier.size(36.dp))
+            }
         }
     }
 
@@ -420,8 +436,11 @@ object PlayerControllerDefaults {
         enabled: Boolean = true,
         modifier: Modifier = Modifier,
     ) {
-        IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
-            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = stringResource(Lang.video_player_send))
+        val text = stringResource(Lang.video_player_send)
+        PlayerTooltip(text) {
+            IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = text)
+            }
         }
     }
 
@@ -549,20 +568,27 @@ object PlayerControllerDefaults {
     ) {
         val isFullscreen = fullscreenState.isFullscreen
         val focusManager by rememberUpdatedState(LocalFocusManager.current) // workaround for #288
-        IconButton(
-            onClick = remember(fullscreenState) { { fullscreenState.toggle() } },
-            modifier.ifThen(needWorkaroundForFocusManager) {
-                onFocusEvent {
-                    if (it.hasFocus) {
-                        focusManager.clearFocus()
+        val text = if (isFullscreen) {
+            stringResource(Lang.video_player_exit_fullscreen)
+        } else {
+            stringResource(Lang.video_player_enter_fullscreen)
+        }
+        PlayerTooltip(text) {
+            IconButton(
+                onClick = remember(fullscreenState) { { fullscreenState.toggle() } },
+                modifier.ifThen(needWorkaroundForFocusManager) {
+                    onFocusEvent {
+                        if (it.hasFocus) {
+                            focusManager.clearFocus()
+                        }
                     }
+                }.testTag(TAG_FULL_SCREEN_BUTTON),
+            ) {
+                if (isFullscreen) {
+                    Icon(Icons.Rounded.FullscreenExit, contentDescription = text, Modifier.size(32.dp))
+                } else {
+                    Icon(Icons.Rounded.Fullscreen, contentDescription = text, Modifier.size(32.dp))
                 }
-            }.testTag(TAG_FULL_SCREEN_BUTTON),
-        ) {
-            if (isFullscreen) {
-                Icon(Icons.Rounded.FullscreenExit, contentDescription = "Exit Fullscreen", Modifier.size(32.dp))
-            } else {
-                Icon(Icons.Rounded.Fullscreen, contentDescription = "Enter Fullscreen", Modifier.size(32.dp))
             }
         }
     }

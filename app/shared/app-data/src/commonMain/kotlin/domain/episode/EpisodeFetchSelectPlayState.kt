@@ -24,20 +24,26 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import me.him188.ani.app.data.models.episode.displayName
 import me.him188.ani.app.data.repository.media.SelectorMediaSourceEpisodeCacheRepository
 import me.him188.ani.app.data.repository.player.EpisodePlayHistoryRepository
+import me.him188.ani.app.domain.cast.CastDevice
+import me.him188.ani.app.domain.cast.CastPlayerFactory
+import me.him188.ani.app.domain.cast.danmaku.CastDanmaku
 import me.him188.ani.app.domain.foundation.LoadError
 import me.him188.ani.app.domain.media.fetch.MediaFetchSession
 import me.him188.ani.app.domain.media.fetch.MediaSourceManager
@@ -45,9 +51,11 @@ import me.him188.ani.app.domain.media.fetch.createFetchFetchSession
 import me.him188.ani.app.domain.media.resolver.toEpisodeMetadata
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorSourceTiers
+import me.him188.ani.app.domain.media.selector.SelectOrigin
 import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
 import me.him188.ani.app.domain.player.ExtensionException
 import me.him188.ani.app.domain.player.PlayerExtensionManager
+import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.player.analytics.EpisodeFlowExtension
 import me.him188.ani.app.domain.player.analytics.PlayFlowFetchObserver
 import me.him188.ani.app.domain.player.analytics.PlayFlowMediaLoadListener
@@ -58,18 +66,24 @@ import me.him188.ani.app.domain.player.extension.EpisodePlayerExtensionFactory
 import me.him188.ani.app.domain.player.extension.ExtensionBackgroundTaskScope
 import me.him188.ani.app.domain.player.extension.PlayerExtension
 import me.him188.ani.app.domain.player.extension.PlayerExtensionEvent
+import me.him188.ani.app.domain.player.extension.SwitchMediaOnPlayerErrorExtension
 import me.him188.ani.app.domain.usecase.GlobalKoin
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
+import me.him188.ani.app.videoplayer.RoutedMediampPlayer
+import me.him188.ani.datasources.api.Media
 import me.him188.ani.utils.analytics.Analytics
 import me.him188.ani.utils.analytics.AnalyticsEvent.Companion.EpisodeSwitch
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.logging.warn
 import org.koin.core.Koin
+import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.MediampPlayer
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
 
 
 /**
@@ -81,6 +95,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * - **获取与维护 Episode 数据**：通过 [EpisodeSession] 提供 [SubjectEpisodeInfoBundle]、[MediaFetchSession]、[MediaSelector] 等播放时需要的数据.
  * - **播放器扩展管理**：可在播放流程中加载多个 [EpisodePlayerExtensionFactory] 提供的扩展, 例如自动连播. 详见 [PlayerExtension]
  * - **切换 Episode**：调用 [switchEpisode] 切换到新的 `episodeId`，会关闭旧的 [EpisodeSession] 并重置播放器状态。
+ * - **投屏**：调用 [castTo] 把播放交给一台投屏设备或收回本机, 当前资源在新的路由上从原位置继续播放。
  * - **UI 生命周期对接**：在 [onUIReady] 时机启动需要依赖 UI 就绪的后台任务，例如部分扩展初始化。
  *
  * ### 生命周期
@@ -105,6 +120,13 @@ class EpisodeFetchSelectPlayState(
      * 本播放页的加载流程埋点记录器. 页面 (ViewModel) 创建它并在进入页面时记录 `enter`; 这里为每个 [EpisodeSession] 分配剧集尝试.
      */
     val playFlow: PlayFlowRecorder = PlayFlowRecorder(subjectId),
+    /**
+     * 本机播放器打开网络资源的期限 ([PlayerOpenDeadline.timeout]), 每次加载资源时读取; 返回 `null` 表示不设期限.
+     *
+     * 只有打开网络资源可能永远不结束的播放器后端 (mpv) 需要它, 其他后端用默认值. 到期后是放弃并换源还是只提示连接较慢,
+     * 见 [shouldGiveUpOpening]. 只有页面装有 [SwitchMediaOnPlayerErrorExtension] 时才会放弃, 由它在超时后换源.
+     */
+    private val playerOpenTimeout: () -> Duration? = { null },
 ) {
     interface AnalyticsContext {
         suspend fun isFullscreen(): Boolean? = false
@@ -115,6 +137,67 @@ class EpisodeFetchSelectPlayState(
     private val playHistoryRepository by koin.inject<EpisodePlayHistoryRepository>()
     private val automationGate by koin.inject<PlaybackAutomationGate>()
     private val getSourceTiers: GetMediaSelectorSourceTiersUseCase? by lazy { koin.getOrNull<GetMediaSelectorSourceTiersUseCase>() }
+    private val castPlayerFactory: CastPlayerFactory? by lazy { koin.getOrNull<CastPlayerFactory>() }
+
+    /**
+     * 可以切换播放路由的播放器. 传入的播放器不是 [RoutedMediampPlayer] 时不支持投屏.
+     */
+    private val routedPlayer: RoutedMediampPlayer? = player as? RoutedMediampPlayer
+
+    /**
+     * 请求的播放路由. [LoadMediaOnSelectExtension] 在加载资源前把它应用到 [routedPlayer].
+     *
+     * @param generation 每次 [castTo] 递增, 对同一台设备重新投屏也算一次新的请求.
+     */
+    private data class CastRoute(val generation: Int, val device: CastDevice?)
+
+    private val castRouteFlow = MutableStateFlow(CastRoute(generation = 0, device = null))
+
+    /** 已应用到 [routedPlayer] 的 [CastRoute.generation]. 只在加载资源的协程里读写. */
+    private var appliedCastRouteGeneration = 0
+
+    /** 投屏时画进画面的弹幕, 见 [setCastDanmaku]. 加载资源时读取. */
+    @Volatile
+    private var castDanmaku: Flow<CastDanmaku?>? = null
+
+    private val _castDeviceFlow = MutableStateFlow<CastDevice?>(null)
+
+    /**
+     * 正在投屏到的设备, 在本机播放时为 `null`. [castTo] 后立即更新, 此时设备可能尚未开始播放:
+     * 加载状态与错误照常通过 [PlayerSession.videoLoadingState] 和播放器状态给出.
+     */
+    val castDeviceFlow: StateFlow<CastDevice?> = _castDeviceFlow.asStateFlow()
+
+    /**
+     * 是否支持投屏, 即 [castTo] 是否有效.
+     */
+    val isCastSupported: Boolean get() = routedPlayer != null && castPlayerFactory != null
+
+    /**
+     * 把播放交给 [device], 传 `null` 收回本机.
+     *
+     * 当前资源在新的路由上从原位置继续播放; 之后切换资源或剧集也都在这个路由上播放, 直到再次调用本方法.
+     * 对正在投屏的设备再次调用会重新连接它. 还没有选择资源时只记下路由, 选择资源后生效.
+     */
+    fun castTo(device: CastDevice?) {
+        if (!isCastSupported) return
+        if (device == null && castRouteFlow.value.device == null) return
+        _castDeviceFlow.value = device
+        castRouteFlow.update { it.copy(generation = it.generation + 1, device = device) }
+    }
+
+    /**
+     * 设置投屏时画进画面的弹幕, 传 `null` 表示不带弹幕. 流里的 `null` 表示弹幕还在加载.
+     *
+     * 带不带弹幕决定了设备拿到的是哪一个地址 (转码的结果, 或者原来的媒体), 所以正在投屏时改变它会重新加载当前资源,
+     * 从原位置继续播放. 流里的弹幕更新则不需要重新加载: 转码会用上新的弹幕.
+     */
+    fun setCastDanmaku(danmaku: Flow<CastDanmaku?>?) {
+        if (castDanmaku === danmaku) return
+        castDanmaku = danmaku
+        // 在本机播放时与弹幕无关, 不重新加载; 下次投屏时自然用上
+        castRouteFlow.update { if (it.device == null) it else it.copy(generation = it.generation + 1) }
+    }
 
     /**
      * 最新的数据源阶级, 供埋点读取. 从 [onUIReady] 起收集.
@@ -378,21 +461,41 @@ class EpisodeFetchSelectPlayState(
         override fun onStart(episodeSession: EpisodeSession, backgroundTaskScope: ExtensionBackgroundTaskScope) {
             backgroundTaskScope.launch("LoadMediaOnSelect") {
                 episodeSessionFlow.collectLatest { episodeSession ->
+                    // 本集上一次加载是否因为打开超时被放弃. 下面的加载一次只有一个, 前一个结束后才开始下一个.
+                    var previousLoadOpenTimedOut = false
                     episodeSession.fetchSelectFlow.collectLatest fetchSelect@{ fetchSelect ->
                         if (fetchSelect == null) return@fetchSelect
 
                         // `filterNotNull()` is needed. Even when media is unselect, we should not stop the player.
-                        fetchSelect.mediaSelector.selected.filterNotNull().collectLatest { media ->
-                            val episodeInfo = episodeSession.infoBundleFlow
+                        // 播放路由变化时重新加载当前资源, 让它在新的路由上播放.
+                        combine(
+                            fetchSelect.mediaSelector.selected.filterNotNull(),
+                            castRouteFlow,
+                        ) { media, route -> media to route }.collectLatest { (media, route) ->
+                            val infoBundle = episodeSession.infoBundleFlow
                                 .filterNotNull()
                                 .first()
-                                .episodeInfo
+                            val episodeInfo = infoBundle.episodeInfo
 
+                            val routeChanged = route.generation != appliedCastRouteGeneration
+                            // 只是换了路由时接着当前位置播放, 而不是回到上次保存的进度
+                            val handoffPositionMillis = if (routeChanged) loadedPositionMillisOrNull() else null
                             callOnBeforeLoadMedia(episodeSession)
+                            if (routeChanged) {
+                                applyCastRoute(route)
+                            }
                             playerSession.loadMedia(
                                 media,
                                 episodeInfo.toEpisodeMetadata(),
-                                startPositionMillis(episodeInfo.episodeId),
+                                handoffPositionMillis ?: startPositionMillis(episodeInfo.episodeId),
+                                reuseResolved = routeChanged,
+                                displayTitle = listOf(
+                                    infoBundle.subjectInfo.displayName,
+                                    episodeInfo.sort.toString(),
+                                    episodeInfo.displayName,
+                                ).filter { it.isNotBlank() }.joinToString(" "),
+                                castDanmaku = castDanmaku,
+                                openDeadline = openDeadlineFor(episodeSession, fetchSelect, media, previousLoadOpenTimedOut),
                                 listener = PlayFlowMediaLoadListener(playFlow, episodeSession.playFlowEpisode, media) {
                                     // 切集时第 1 步就取消 session scope, 此时 episodeSessionFlow 里还是旧 session; 用户换源只取消内层的收集, scope 仍然活着
                                     when {
@@ -402,12 +505,85 @@ class EpisodeFetchSelectPlayState(
                                     }
                                 },
                             )
+                            previousLoadOpenTimedOut =
+                                playerSession.videoLoadingState.value is VideoLoadingState.OpenTimedOut
                             onMediaLoaded(episodeInfo.episodeId)
                         }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * 加载 [media] 时的打开期限 ([PlayerOpenDeadline]), 没有配置期限 ([playerOpenTimeout]) 时为 `null`. 到期后放不放弃见 [shouldGiveUpOpening].
+     */
+    private fun openDeadlineFor(
+        episodeSession: EpisodeSession,
+        fetchSelect: MediaFetchSelectBundle,
+        media: Media,
+        previousLoadOpenTimedOut: Boolean,
+    ): PlayerOpenDeadline? {
+        val timeout = playerOpenTimeout() ?: return null
+        return PlayerOpenDeadline(timeout) {
+            shouldGiveUpOpening(episodeSession, fetchSelect, media, previousLoadOpenTimedOut)
+        }
+    }
+
+    /**
+     * 播放器过了期限还没有打开 [media] 时, 是否放弃它. 在到期时判断, 三个条件都满足才放弃, 否则只提示连接较慢, 继续等待:
+     *
+     * - [media] 是自动选中的. 用户自己选的资源再慢也是用户要看的.
+     * - 本集上一次加载不是因为打开超时被放弃的 ([previousLoadOpenTimedOut] 为 `false`). 连续两个资源都打不开,
+     *   更可能是网络整体慢, 而不是资源坏了: 再放弃只会让每个资源都等满期限后被换掉, 最后什么都播不了.
+     *   打开期间 mpv 不报告下载进度, 分不出慢和卡住, 所以一集里连续的超时只放弃一次.
+     * - 放弃后真的会换源: [SwitchMediaOnPlayerErrorExtension] 现在能为它找到替代 ([SwitchMediaOnPlayerErrorExtension.replacementFor]),
+     *   即打开了 "播放失败时自动切换", 偏好类型是在线, 并且还有没试过的在线资源. 没有可换的时候放弃没有用处,
+     *   只会把一个再等等也许就能播放的资源变成报错.
+     */
+    private suspend fun shouldGiveUpOpening(
+        episodeSession: EpisodeSession,
+        fetchSelect: MediaFetchSelectBundle,
+        media: Media,
+        previousLoadOpenTimedOut: Boolean,
+    ): Boolean {
+        val keepWaitingReason = when {
+            fetchSelect.mediaSelector.selectedOriginOf(media) != SelectOrigin.AUTOMATIC -> "it was not selected automatically"
+            previousLoadOpenTimedOut -> "the previous media of this episode did not open in time either"
+            else -> {
+                val switcher = extensionManager.extensions.firstNotNullOfOrNull { it as? SwitchMediaOnPlayerErrorExtension }
+                val replacement = switcher?.replacementFor(episodeSession, fetchSelect, media)
+                if (replacement != null) {
+                    logger.info { "Giving up opening ${media.mediaId}, it will be replaced by ${replacement.mediaId}" }
+                    return true
+                }
+                "there is no other media to switch to"
+            }
+        }
+        logger.info { "Keep waiting for the player to open ${media.mediaId}: $keepWaitingReason" }
+        return false
+    }
+
+    /**
+     * 播放器已加载媒体且尚未播完时的播放位置, 否则为 `null`.
+     */
+    private fun loadedPositionMillisOrNull(): Long? {
+        val player = playerSession.player
+        if (player.state.value.mediaStatus != MediaStatus.Ready) return null
+        return player.currentPositionMillis.value
+    }
+
+    /**
+     * 把 [routedPlayer] 切到 [route]. 原路由上的播放随之停止, 调用方接着在新路由上加载资源.
+     */
+    private suspend fun applyCastRoute(route: CastRoute) {
+        val routedPlayer = routedPlayer ?: return
+        withContext(mainDispatcher) {
+            routedPlayer.routeTo(
+                route.device?.let { castPlayerFactory?.create(it, backgroundScope.coroutineContext) },
+            )
+        }
+        appliedCastRouteGeneration = route.generation
     }
 
     /**

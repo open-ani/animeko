@@ -16,7 +16,7 @@ object StringMatcher {
      * then converts it to a percentage of similarity.
      */
     fun calculateMatchRate(a: String, b: String): Int {
-        if (a.isEmpty() && b.isEmpty()) {
+        if (a == b) {
             return 100
         }
 
@@ -36,34 +36,25 @@ object StringMatcher {
      * change one word into the other.
      */
     private fun levenshteinDistance(s1: String, s2: String): Int {
-        val len1 = s1.length
-        val len2 = s2.length
+        if (s1.length < s2.length) return levenshteinDistance(s2, s1)
+        if (s2.isEmpty()) return s1.length
 
-        // Create a 2D array DP where dp[i][j] represents
-        // the distance between s1[0..i-1] and s2[0..j-1]
-        val dp = Array(len1 + 1) { IntArray(len2 + 1) }
-
-        // Base cases
-        for (i in 0..len1) {
-            dp[i][0] = i
-        }
-        for (j in 0..len2) {
-            dp[0][j] = j
-        }
-
-        // Fill dp array
-        for (i in 1..len1) {
-            for (j in 1..len2) {
-                val cost = if (s1[i - 1] == s2[j - 1]) 0 else 1
-
-                dp[i][j] = minOf(
-                    dp[i - 1][j] + 1,      // deletion
-                    dp[i][j - 1] + 1,      // insertion
-                    dp[i - 1][j - 1] + cost, // substitution
+        // Store distances for prefixes of the shorter string. Each update overwrites the previous row.
+        val row = IntArray(s2.length + 1) { it }
+        for (i in s1.indices) {
+            var diagonal = row[0]
+            row[0] = i + 1
+            for (j in s2.indices) {
+                val above = row[j + 1]
+                val cost = if (s1[i] == s2[j]) 0 else 1
+                row[j + 1] = minOf(
+                    above + 1,
+                    row[j] + 1,
+                    diagonal + cost,
                 )
+                diagonal = above
             }
         }
-
-        return dp[len1][len2]
+        return row.last()
     }
 }

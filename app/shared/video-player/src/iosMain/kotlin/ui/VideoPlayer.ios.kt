@@ -19,6 +19,8 @@ import androidx.compose.ui.viewinterop.UIKitView
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import me.him188.ani.app.platform.SwiftBridge
+import me.him188.ani.app.videoplayer.localBackend
+import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.avkit.AVKitMediampPlayer
 import org.openani.mediamp.features.AspectRatioMode
@@ -37,6 +39,8 @@ actual fun VideoPlayer(
     player: MediampPlayer,
     modifier: Modifier
 ) {
+    @Suppress("NAME_SHADOWING")
+    val player = player.localBackend()
     check(player is AVKitMediampPlayer) { "MediampPlayer in iOS must be AVKitMediampPlayer, but got $player" }
 
     val avPlayer = player.impl
@@ -59,7 +63,13 @@ actual fun VideoPlayer(
             update = { view ->
                 SwiftBridge.updateEnhancedPlayerView(
                     view,
-                    enhancementMode.ordinal,
+                    when (enhancementMode) {
+                        VideoEnhancementMode.OFF -> 0
+                        VideoEnhancementMode.PERFORMANCE -> 1
+                        VideoEnhancementMode.BALANCED,
+                        VideoEnhancementMode.QUALITY,
+                            -> 2
+                    },
                     when (aspectRatioMode) {
                         AspectRatioMode.FIT -> 0
                         AspectRatioMode.STRETCH -> 1
