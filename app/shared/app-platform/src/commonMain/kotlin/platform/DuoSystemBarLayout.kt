@@ -27,6 +27,9 @@ data class DuoSystemBarGeometry(
 object DuoSystemBarLayout {
     private val mutableGeometry = MutableStateFlow<DuoSystemBarGeometry?>(null)
     val geometry = mutableGeometry.asStateFlow()
+    private val mutableInnerViewport = MutableStateFlow(false)
+    val innerViewport = mutableInnerViewport.asStateFlow()
+    fun updateInnerViewport(active: Boolean) { mutableInnerViewport.value = active }
     fun update(x: Double, y: Double, width: Double, height: Double, viewportWidth: Double, viewportHeight: Double) {
         mutableGeometry.value = DuoSystemBarGeometry(x, y, width, height, viewportWidth, viewportHeight)
     }

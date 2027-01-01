@@ -47,6 +47,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaul
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +80,7 @@ import me.him188.ani.app.navigation.MainScreenPage
 import me.him188.ani.app.navigation.SettingsTab
 import me.him188.ani.app.navigation.getIcon
 import me.him188.ani.app.navigation.getText
+import me.him188.ani.app.platform.DuoSystemBarLayout
 import me.him188.ani.app.platform.LocalContext
 import me.him188.ani.app.ui.adaptive.navigation.AniNavigationSuite
 import me.him188.ani.app.ui.adaptive.navigation.AniNavigationSuiteDefaults
@@ -141,7 +143,8 @@ internal fun shouldUseIosEndDock(width: Dp, height: Dp): Boolean =
 
 @Composable
 internal fun defaultMainNavigationLayoutType(): NavigationSuiteType {
-    if (LocalPlatform.current.isIos() && currentDuoNativeBarGeometry() != null) {
+    if (LocalPlatform.current.isIos() &&
+        (currentDuoNativeBarGeometry() != null || DuoSystemBarLayout.innerViewport.collectAsState().value)) {
         val size = LocalWindowInfo.current.containerSize
         val insets = WindowInsets.safeDrawing
         val direction = LocalLayoutDirection.current
@@ -281,7 +284,8 @@ private fun MainScreenNavigationLayout(
     val navigator by navigatorState
 
     val nativeBar = if (LocalPlatform.current.isIos()) currentDuoNativeBarGeometry() else null
-    val iosEndDock = nativeBar != null
+    val iosEndDock = LocalPlatform.current.isIos() &&
+        (nativeBar != null || DuoSystemBarLayout.innerViewport.collectAsState().value)
     val iosIconDock = iosEndDock && navigationLayoutType == NavigationSuiteType.NavigationRail
     var showDockOverflow by remember { mutableStateOf(false) }
     AniNavigationSuiteLayout(

@@ -87,6 +87,18 @@ class MyUIViewController : UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if #available(iOS 27.2, *) {
+            // Inner portrait has a horizontal status bar, hence no vertical bar guide.
+            // Use the actual fold region when available; the phone-only size fallback
+            // covers a fully flattened display whose division region is inactive.
+            let bounds = view.bounds
+            let short = min(bounds.width, bounds.height)
+            let long = max(bounds.width, bounds.height)
+            let foldRegion = !view.reservedRegions(kind: .division, options: .includeInactive).isEmpty
+            let innerPhone = UIDevice.current.userInterfaceIdiom == .phone
+                && short >= 600 && long >= 840 && long < short * 1.65
+            DuoSystemBarLayout.shared.updateInnerViewport(active: foldRegion || innerPhone)
+        }
         guard let guide = duoBarGuide else { return }
         let rect = guide.layoutFrame
         guard rect.width > 0, rect.height > 0 else { return }
