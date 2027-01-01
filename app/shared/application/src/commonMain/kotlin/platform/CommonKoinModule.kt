@@ -516,6 +516,7 @@ private fun KoinApplication.otherModules(
                     )
                 },
                 backgroundScope = coroutineScope.childScope(),
+                queueOrderStore = getContext().dataStores.downloadQueueOrderStore,
             )
         }
     } else {

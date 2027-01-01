@@ -20,6 +20,7 @@ import io.ktor.client.statement.HttpStatement
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.collections.immutable.PersistentMap
@@ -114,6 +115,10 @@ open class KtorHttpDownloader(
     parentScope: CoroutineScope,
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
     maxConcurrentRequests: Int = 64,
+    /**
+     * 同一 host 同时下载的分片数, 所有任务共用. 见 [SegmentRequestScheduler].
+     */
+    maxSegmentRequestsPerHost: Int = DEFAULT_MAX_SEGMENT_REQUESTS_PER_HOST,
     private val mediaFileVerifier: MediaFileVerifier = FfmpegMediaFileVerifier(fileSystem, ioDispatcher),
     /**
      * 正在下载的分片两次上报已收到字节数的最小间隔.
@@ -125,6 +130,15 @@ open class KtorHttpDownloader(
 
     // 同一下载器的所有任务共用额度. 单文件的分片并发限制无法约束批量恢复时的连接数和阻塞读取数.
     private val requestSlots = Semaphore(maxConcurrentRequests)
+
+    // 分片按任务的优先级分配连接, 排在前面的任务先下完. 播放列表、密钥和 Range 探测很小, 不参与排队.
+    private val segmentScheduler = SegmentRequestScheduler(maxSegmentRequestsPerHost)
+
+    override val queuePositions: Flow<Map<DownloadId, Int>> get() = segmentScheduler.queuePositions
+
+    override suspend fun setPriority(downloadId: DownloadId, priority: Long) {
+        segmentScheduler.setPriority(downloadId, priority)
+    }
 
     private val _progressFlow = MutableSharedFlow<DownloadProgress>(
         replay = 1,
@@ -538,6 +552,7 @@ open class KtorHttpDownloader(
         }
 
         clearSegmentFailure(downloadId)
+        segmentScheduler.removePriority(downloadId)
         deleteDownloadArtifacts(removedState)
         onRemoveDownload(downloadId)
         return true
@@ -1075,8 +1090,11 @@ open class KtorHttpDownloader(
                                 recordSegmentFailure(downloadId, seg.index, attempt, options.maxRetriesPerSegment, error)
                             },
                         ) {
-                            downloadSingleSegment(seg, requestOptions) { received, expected ->
-                                setSegmentTransfer(downloadId, seg.index, SegmentTransfer(received, expected))
+                            // 名额只在请求期间占用, 重试的退避等待不占用.
+                            segmentScheduler.withSlot(seg.url.hostOrEmpty(), downloadId) {
+                                downloadSingleSegment(seg, requestOptions) { received, expected ->
+                                    setSegmentTransfer(downloadId, seg.index, SegmentTransfer(received, expected))
+                                }
                             }
                         }
                         markSegmentDownloaded(downloadId, seg.index, newSize)
@@ -1419,8 +1437,13 @@ open class KtorHttpDownloader(
     open fun onRemoveDownload(downloadId: DownloadId) {
     }
 
-    private companion object {
-        val logger = logger<KtorHttpDownloader>()
+    companion object {
+        /**
+         * 同一 host 同时下载的分片数. 与 OkHttp 默认的每 host 5 个请求相近, 不给源站明显更多的压力.
+         */
+        const val DEFAULT_MAX_SEGMENT_REQUESTS_PER_HOST = 6
+
+        private val logger = logger<KtorHttpDownloader>()
         private const val UPSTREAM_PLAYLIST_FILE_NAME = "upstream-playlist.m3u8"
         private const val UPSTREAM_PLAYLIST_URL_FILE_NAME = "upstream-playlist.url"
         private const val LOCAL_PLAYLIST_FILE_NAME = "local-playlist.m3u8"
@@ -1509,3 +1532,12 @@ private fun SegmentInfo.localPlaylistPath(): String =
 
 private fun String.stablePathId(): String =
     hashCode().toUInt().toString(16)
+
+/**
+ * 分片按 host 排队. 地址无法解析时归入同一组.
+ */
+private fun String.hostOrEmpty(): String = try {
+    Url(this).host
+} catch (_: Exception) {
+    ""
+}

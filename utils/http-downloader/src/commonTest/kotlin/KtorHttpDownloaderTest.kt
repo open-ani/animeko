@@ -1638,6 +1638,8 @@ class KtorHttpDownloaderTest {
             parentScope = backgroundScope,
             ioDispatcher = testDispatcher,
             maxConcurrentRequests = 12,
+            // 所有文件在同一 host 上, 放开 host 的限制, 只测总的请求上限.
+            maxSegmentRequestsPerHost = 64,
         )
         try {
             repeat(40) { index ->
@@ -1650,20 +1652,71 @@ class KtorHttpDownloaderTest {
             assertEquals(40, probes)
             assertEquals(12, bodies)
 
-            // 取消正在读取和排队中的分片后, 所有许可都能复用. 单个文件仍然有自己的并发限制.
+            // 取消正在读取和排队中的分片后, 所有许可都能复用. 单个文件的 4 个分片同时开始.
             val paused = batch.pauseAll()
             testScheduler.runCurrent()
             assertEquals(40, paused.size)
             bodies = 0
             assertTrue(batch.resume(paused.first()))
             testScheduler.runCurrent()
-            assertEquals(3, bodies)
+            assertEquals(4, bodies)
             paused.drop(1).forEach { assertTrue(batch.resume(it)) }
             testScheduler.runCurrent()
             assertEquals(12, bodies)
         } finally {
             releaseProbes.complete(Unit)
             batch.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `segments of the download with the smallest priority get the connections first`() = testScope.runTest {
+        val bodies = mutableListOf<String>()
+        val client = HttpClient(MockEngine) {
+            engine {
+                dispatcher = testDispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] == "bytes=0-0") {
+                        respond(
+                            byteArrayOf(0), HttpStatusCode.PartialContent,
+                            headersOf(HttpHeaders.ContentRange, "bytes 0-0/${4 * SEGMENT_SIZE}"),
+                        )
+                    } else {
+                        bodies += request.url.encodedPath
+                        respond(ByteChannel(), HttpStatusCode.PartialContent) // 正文一直未到, 分片一直占用连接
+                    }
+                }
+            }
+        }
+        val downloader = KtorHttpDownloader(
+            client = client.asScopedHttpClient(),
+            fileSystem = fileSystem,
+            baseSaveDir = Path(tempDir),
+            parentScope = backgroundScope,
+            ioDispatcher = testDispatcher,
+            maxSegmentRequestsPerHost = 2,
+        )
+        try {
+            val first = DownloadId("first")
+            val second = DownloadId("second")
+            downloader.setPriority(first, 1)
+            downloader.setPriority(second, 2)
+            // 后加的任务优先级更高, 它的分片先分到连接.
+            launch { downloader.downloadWithId(second, "https://example.com/second.mp4") }
+            testScheduler.runCurrent()
+            launch { downloader.downloadWithId(first, "https://example.com/first.mp4") }
+            testScheduler.runCurrent()
+            assertEquals(listOf("/second.mp4", "/second.mp4"), bodies)
+            assertEquals(mapOf(first to 1), downloader.queuePositions.first())
+
+            // 暂停正在下载的任务, 空出的连接都给排队的任务.
+            assertTrue(downloader.pause(second))
+            testScheduler.runCurrent()
+            assertEquals(listOf("/first.mp4", "/first.mp4"), bodies.drop(2))
+            assertEquals(emptyMap(), downloader.queuePositions.first())
+        } finally {
+            downloader.closeSuspend()
             client.close()
         }
     }
