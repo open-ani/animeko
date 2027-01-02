@@ -9,7 +9,6 @@
 
 package me.him188.ani.app.player
 
-import io.ktor.http.Url
 import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.logging.warn
 import java.io.IOException
@@ -113,8 +112,6 @@ internal class SocksHttpProxyRelay(val socksProxy: Proxy) : AutoCloseable {
         thread(isDaemon = true, name = "SocksHttpProxyRelay-$name", block = block)
     }
 
-    private class Target(val host: String, val port: Int)
-
     private class RequestHead(lines: List<String>) {
         private val requestLine = lines.first().split(' ')
         private val headers = lines.drop(1)
@@ -123,13 +120,9 @@ internal class SocksHttpProxyRelay(val socksProxy: Proxy) : AutoCloseable {
         private val uri: String = requestLine.getOrElse(1) { "" }
 
         /** 代理请求的目标写在请求行里: `CONNECT host:port` 或 `GET http://host/path`. */
-        val target: Target? = when {
-            method == "CONNECT" -> uri.substringAfterLast(':').toIntOrNull()
-                ?.let { Target(uri.substringBeforeLast(':').removeSurrounding("[", "]"), it) }
-
-            uri.startsWith("http://", ignoreCase = true) ->
-                Url(uri).let { Target(it.host.removeSurrounding("[", "]"), it.port) }
-
+        val target: HttpAuthority? = when {
+            method == "CONNECT" -> HttpAuthority.parse(uri, defaultPort = null)
+            uri.startsWith("http://", ignoreCase = true) -> HttpAuthority.parse(uri)
             else -> null
         }
 

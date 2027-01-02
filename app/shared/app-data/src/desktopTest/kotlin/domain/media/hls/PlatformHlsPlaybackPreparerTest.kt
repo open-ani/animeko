@@ -124,7 +124,9 @@ class PlatformHlsPlaybackPreparerTest {
             val localVariantUri = localMaster.lineSequence()
                 .first { it.isNotBlank() && !it.startsWith("#") }
             assertContains(localVariantUri, "http://127.0.0.1:")
-            assertContains(localMaster, "#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"${server.baseUrl}/master/keys/session.key\"")
+            val sessionKey = localMaster.lineSequence().single { it.startsWith("#EXT-X-SESSION-KEY") }
+            URI(sessionKey.substringAfter("URI=\"").substringBefore('"')).toURL().readBytes()
+            assertContains(server.paths, "/master/keys/session.key") // 与分片一样由会话转发
             assertEquals(false, "media/low.m3u8" in localMaster)
             assertEquals(false, "URI=\"keys/session.key\"" in localMaster)
 
@@ -168,7 +170,8 @@ class PlatformHlsPlaybackPreparerTest {
                 localVariant,
                 "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"${server.baseUrl}/partial/low/next.m4s\"",
             )
-            assertContains(localVariant, "${server.baseUrl}/partial/low/seg0.ts")
+            fetchSegment(localVariant, index = 0)
+            assertContains(server.paths, "/partial/low/seg0.ts") // 直播列表的分片不预缓存, 但也由会话转发
         } finally {
             result.session?.close()
             provider.forceReleaseAll()

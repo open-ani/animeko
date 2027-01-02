@@ -58,4 +58,24 @@ class MpvPlaybackProxyConfiguratorTest {
         assertFalse(config.appliesTo("http://192.168.1.2:8096/a.mp4"))
         assertTrue(config.appliesTo("https://a.com/a.mp4"))
     }
+
+    @Test
+    fun `accepts media urls that url parsers reject`() {
+        val config = config.copy(bypassHosts = listOf("my_nas"))
+        assertTrue(config.appliesTo("https://cdn.example.com/100%.mp4"))
+        assertTrue(config.appliesTo("https://cdn.example.com/a.mp4?name=%u7b2c01&t=5%"))
+        assertTrue(config.appliesTo("https://v_1.example.com/第 1 集.mp4"))
+        assertFalse(config.appliesTo("http://my_nas:8096/a.mp4"))
+    }
+
+    @Test
+    fun `parses the host and port of media urls`() {
+        assertEquals(HttpAuthority("a.com", 80), HttpAuthority.parse("http://a.com"))
+        assertEquals(HttpAuthority("a.com", 443), HttpAuthority.parse("HTTPS://a.com?x=http://b.com:1/"))
+        assertEquals(HttpAuthority("a.com", 8443), HttpAuthority.parse("https://user:p:w@a.com:8443/@b"))
+        assertEquals(HttpAuthority("fd00::1", 80), HttpAuthority.parse("http://[fd00::1]/a"))
+        assertEquals(HttpAuthority("fd00::1", 8096), HttpAuthority.parse("http://[fd00::1]:8096/a"))
+        assertNull(HttpAuthority.parse("http://a.com:port/a"))
+        assertNull(HttpAuthority.parse("file:///videos/a.mkv"))
+    }
 }

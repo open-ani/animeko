@@ -31,8 +31,10 @@ import me.him188.ani.utils.ktor.ClientProxyConfigValidator
 import me.him188.ani.utils.ktor.bypassesProxy
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
+import me.him188.ani.utils.logging.warn
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.source.UriMediaData
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 通过 mpv 的 `http-proxy` 选项让播放走应用的代理.
@@ -56,16 +58,22 @@ class MpvPlaybackProxyConfigurator(
         val userOptions = parseMpvOptions(playerKernelConfig.first().mpvOptions)
         if (MPV_HTTP_PROXY_OPTION in userOptions) return
 
-        val config = (proxyProvider.resolution.first() as? ProxyResolution.Ready)?.config
-        val proxy = when {
-            config == null || !config.appliesTo(data.uri) -> null
-            config.isSocks -> getSocksRelayUrl(config)
-            else -> config.toMpvHttpProxy()
-        }
-        if (proxy != null) {
-            logger.info { "Playing through proxy ${config?.url}" } // 不打印 proxy, 它含密码
+        val proxy = try {
+            getProxyFor(data)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(e) { "Cannot use the proxy for playback, connecting directly" }
+            null
         }
         player.setMpvHttpProxy(proxy)
+    }
+
+    private suspend fun getProxyFor(data: UriMediaData): String? {
+        val config = (proxyProvider.resolution.first() as? ProxyResolution.Ready)?.config ?: return null
+        if (!config.appliesTo(data.uri)) return null
+        logger.info { "Playing through proxy ${config.url}" } // 返回值含密码, 不打印
+        return if (config.isSocks) getSocksRelayUrl(config) else config.toMpvHttpProxy()
     }
 
     private suspend fun getSocksRelayUrl(config: ProxyConfig): String = socksRelayLock.withLock {
@@ -88,9 +96,9 @@ class MpvPlaybackProxyConfigurator(
  * 播放 [uri] 时是否要使用此代理.
  */
 internal fun ProxyConfig.appliesTo(uri: String): Boolean {
-    if (!uri.startsWith("http://", ignoreCase = true) && !uri.startsWith("https://", ignoreCase = true)) return false
+    val authority = HttpAuthority.parse(uri) ?: return false
     // 本机地址: HLS 本地代理已经按代理设置访问源站
-    return Url(uri).host !in LOOPBACK_HOSTS && !toClientProxyConfig().bypassesProxy(uri)
+    return authority.host !in LOOPBACK_HOSTS && !toClientProxyConfig().bypassesProxy(authority.host, authority.port)
 }
 
 private val ProxyConfig.isSocks: Boolean get() = url.startsWith("socks", ignoreCase = true)
@@ -110,4 +118,4 @@ internal fun ProxyConfig.toMpvHttpProxy(): String? {
     return "http://$userInfo${proxy.host}:${proxy.port}"
 }
 
-private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "[::1]")
+private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1")

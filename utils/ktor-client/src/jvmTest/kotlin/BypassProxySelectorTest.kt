@@ -45,14 +45,14 @@ class BypassProxySelectorTest {
     @Test
     fun `bypassesProxy matches the bypass rules`() {
         val config = ClientProxyConfig("http://127.0.0.1:7890", bypassHosts = listOf("*.example.com"))
-        assertEquals(true, config.bypassesProxy("https://cdn.example.com/a.m3u8?x=1"))
-        assertEquals(false, config.bypassesProxy("https://example.org/a.m3u8"))
-        assertEquals(false, config.copy(bypassHosts = emptyList()).bypassesProxy("https://cdn.example.com/a.m3u8"))
-        assertEquals(true, config.bypassesProxy("https://cdn.example.com/第 1 集.mp4"))
+        assertEquals(true, config.bypassesProxy("cdn.example.com", 443))
+        assertEquals(true, config.bypassesProxy("my_cdn.Example.com.", 443))
+        assertEquals(false, config.bypassesProxy("example.org", 443))
+        assertEquals(false, config.copy(bypassHosts = emptyList()).bypassesProxy("cdn.example.com", 443))
         assertEquals(
             true,
             ClientProxyConfig("http://127.0.0.1:7890", bypassHosts = listOf("[fd00::1]:8096"))
-                .bypassesProxy("http://[fd00::1]:8096/a.mp4"),
+                .bypassesProxy("fd00::1", 8096),
         )
     }
 }

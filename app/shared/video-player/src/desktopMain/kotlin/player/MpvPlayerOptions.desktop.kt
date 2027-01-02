@@ -38,12 +38,27 @@ const val MPV_HTTP_PROXY_OPTION: String = "http-proxy"
 fun MediampPlayer.setMpvHttpProxy(proxy: String?) {
     if (this !is MpvMediampPlayer) return
     val applied = try {
-        (impl as? MPVHandle ?: return).option(MPV_HTTP_PROXY_OPTION, proxy.orEmpty())
+        val handle = impl as? MPVHandle ?: return
+        if (proxy != null) handle.applyNetworkTimeoutToProxy()
+        handle.option(MPV_HTTP_PROXY_OPTION, proxy.orEmpty())
     } catch (e: Throwable) {
         logger.error(e) { "Failed to set the mpv proxy" }
         return
     }
     if (!applied) logger.warn { "mpv rejected the proxy" }
+}
+
+/**
+ * 经代理播放 https 资源时, FFmpeg 不把 mpv 的 `network-timeout` 传给到代理的连接: 代理后面没有响应的话会一直等下去, 不会重连.
+ * `rw_timeout` 会传给它, 所以用同样的时长设置一次. 用户已经在 `stream-lavf-o` 里设置了它时保持不变.
+ */
+private fun MPVHandle.applyNetworkTimeoutToProxy() {
+    if ("rw_timeout=" in getPropertyString("options/stream-lavf-o").orEmpty()) return
+    val seconds = getPropertyString("options/network-timeout")?.toDoubleOrNull()?.takeIf { it > 0 } ?: return
+    val micros = (seconds * 1_000_000).toLong()
+    if (!command("change-list", "stream-lavf-o", "append", "rw_timeout=$micros")) {
+        logger.warn { "mpv rejected the proxy timeout" }
+    }
 }
 
 actual fun MediampPlayer.applyMpvOptions(options: Map<String, String>) {
