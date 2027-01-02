@@ -334,6 +334,13 @@ internal fun MediaSourceSubscriptionIcon(
 }
 
 @Composable
+internal expect fun SubscriptionPasteButton(
+    enabled: Boolean,
+    onPaste: (String?) -> Unit,
+    fallback: @Composable () -> Unit,
+)
+
+@Composable
 private fun AddSubscriptionDialog(
     state: MediaSourceSubscriptionGroupState,
     onDismissRequest: () -> Unit,
@@ -383,23 +390,26 @@ private fun AddSubscriptionDialog(
                 keyboardActions = KeyboardActions(onDone = { confirmAdd() }),
                 label = { Text(stringResource(Lang.settings_media_source_subscription_url)) },
                 trailingIcon = {
-                    IconButton(
-                        onClick = {
-                            uiScope.launch {
-                                val clipText = clipboard.getClipEntryText()
-                                if (clipText.isNullOrBlank()) {
-                                    toaster.toast(getString(Lang.settings_mediasource_clipboard_empty))
-                                    return@launch
-                                }
-                                state.setEditingUrl(clipText)
+                    val enabled = !isAddInProgressState.value
+                    val onPaste: (String?) -> Unit = { text ->
+                        uiScope.launch {
+                            if (text.isNullOrBlank()) {
+                                toaster.toast(getString(Lang.settings_mediasource_clipboard_empty))
+                            } else {
+                                state.setEditingUrl(text)
                             }
-                        },
-                        enabled = !isAddInProgressState.value,
-                    ) {
-                        Icon(
-                            Icons.Rounded.ContentPaste,
-                            contentDescription = stringResource(Lang.settings_media_source_subscription_paste),
-                        )
+                        }
+                    }
+                    SubscriptionPasteButton(enabled, onPaste) {
+                        IconButton(
+                            onClick = { uiScope.launch { onPaste(clipboard.getClipEntryText()) } },
+                            enabled = enabled,
+                        ) {
+                            Icon(
+                                Icons.Rounded.ContentPaste,
+                                contentDescription = stringResource(Lang.settings_media_source_subscription_paste),
+                            )
+                        }
                     }
                 },
             )

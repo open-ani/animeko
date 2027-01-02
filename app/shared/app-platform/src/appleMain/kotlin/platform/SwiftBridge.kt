@@ -16,6 +16,8 @@ import platform.UIKit.UIViewController
 
 // This interface is implemented in Swift.
 interface ISwiftBridge {
+    fun createSubscriptionPasteControl(onPaste: (String?) -> Unit): UIView?
+
     fun createEnhancedPlayerView(player: AVPlayer, onUnavailable: () -> Unit): UIView
     /** mode: off=0, performance=1, quality=2; aspect: fit=0, stretch=1, crop=2. */
     fun updateEnhancedPlayerView(view: UIView, mode: Int, aspect: Int)
