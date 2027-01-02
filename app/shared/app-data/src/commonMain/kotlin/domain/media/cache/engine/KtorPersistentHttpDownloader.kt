@@ -22,6 +22,7 @@ import me.him188.ani.app.domain.foundation.HttpClientProvider
 import me.him188.ani.app.domain.foundation.get
 import me.him188.ani.utils.coroutines.IO_
 import me.him188.ani.utils.httpdownloader.DownloadId
+import me.him188.ani.utils.httpdownloader.DownloadQueueMode
 import me.him188.ani.utils.httpdownloader.DownloadState
 import me.him188.ani.utils.httpdownloader.DownloadStatus
 import me.him188.ani.utils.httpdownloader.FfmpegMediaFileVerifier
@@ -64,6 +65,7 @@ class KtorPersistentHttpDownloader(
     m3u8Parser: M3u8Parser = DefaultM3u8Parser,
     scope: CoroutineScope,
     mediaFileVerifier: MediaFileVerifier = FfmpegMediaFileVerifier(fileSystem, ioDispatcher),
+    initialQueueMode: DownloadQueueMode = DownloadQueueMode.SMART,
 ) : KtorHttpDownloader(
     client = client,
     fileSystem = fileSystem,
@@ -73,6 +75,7 @@ class KtorPersistentHttpDownloader(
     parentScope = scope,
     ioDispatcher = ioDispatcher,
     maxConcurrentRequests = maxCacheRequests,
+    initialQueueMode = initialQueueMode,
     mediaFileVerifier = mediaFileVerifier,
 ) {
     override suspend fun init() {

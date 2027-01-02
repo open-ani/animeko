@@ -50,7 +50,10 @@ class SegmentRequestSchedulerTest {
         }
     }
 
-    private fun TestScope.recorder(maxRequestsPerDownload: Int = 1): Recorder {
+    private fun TestScope.recorder(
+        maxRequestsPerDownload: Int = 1,
+        initialMode: DownloadQueueMode = DownloadQueueMode.SMART,
+    ): Recorder {
         val scheduler = SegmentRequestScheduler(
             backgroundScope,
             SegmentSchedulerOptions(
@@ -59,6 +62,7 @@ class SegmentRequestSchedulerTest {
                 probeCooldownSamples = 2,
                 maxProbeCooldownSamples = 4,
             ),
+            initialMode = initialMode,
         )
         return Recorder(backgroundScope, scheduler)
     }
@@ -438,5 +442,425 @@ class SegmentRequestSchedulerTest {
         recorder.finish("a1")
         runCurrent()
         assertEquals(mapOf(a to 1, b to 2), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `sequential mode runs one download at a time across hosts without speed probing`() = runTest {
+        val recorder = recorder(maxRequestsPerDownload = 2, initialMode = DownloadQueueMode.SEQUENTIAL)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        scheduler.setPriority(c, 3)
+        (1..3).forEach { recorder.request(a, it, host = "x") }
+        (1..3).forEach { recorder.request(b, it, host = "y") }
+        (1..3).forEach { recorder.request(c, it, host = "x") }
+        runCurrent()
+
+        assertEquals(listOf("a1", "a2"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+
+        // 严格按顺序模式不测速, 时间推进也不会放进后面的任务.
+        repeat(5) { sample(a to 100, scheduler = scheduler) }
+        assertEquals(listOf("a1", "a2"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+
+        recorder.finish("a1")
+        runCurrent()
+        assertEquals(listOf("a1", "a2", "a3"), recorder.started)
+
+        recorder.finish("a2")
+        recorder.finish("a3")
+        runCurrent()
+        assertEquals(listOf("a1", "a2", "a3", "b1", "b2"), recorder.started)
+        assertEquals(mapOf(c to 1), scheduler.queuePositions.value)
+
+        recorder.finish("b1")
+        recorder.finish("b2")
+        runCurrent()
+        assertEquals(listOf("a1", "a2", "a3", "b1", "b2", "b3"), recorder.started)
+
+        recorder.finish("b3")
+        runCurrent()
+        assertEquals(listOf("a1", "a2", "a3", "b1", "b2", "b3", "c1", "c2"), recorder.started)
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `sequential mode lets the next download run while the first is waiting to retry`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.SEQUENTIAL)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        recorder.request(a, 1, host = "x")
+        recorder.request(b, 1, host = "y")
+        runCurrent()
+        assertEquals(listOf("a1"), recorder.started)
+        assertEquals(mapOf(b to 1), scheduler.queuePositions.value)
+
+        // a 进入重试退避, 暂时没有正在下载或等待的分片, 跨 host 的 b 立即顶上.
+        recorder.finish("a1")
+        runCurrent()
+        assertEquals(listOf("a1", "b1"), recorder.started)
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+
+        // a 重试回来后排回第一, 不打断 b1, 但 b2 不再拿到名额.
+        recorder.request(a, 2, host = "x")
+        recorder.request(b, 2, host = "y")
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "a2"), recorder.started)
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+
+        recorder.finish("b1")
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "a2"), recorder.started)
+        assertEquals(mapOf(b to 1), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `priority changes take effect immediately in sequential mode across hosts`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.SEQUENTIAL)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        scheduler.setPriority(c, 3)
+        recorder.request(a, 1, host = "x")
+        recorder.request(a, 2, host = "x")
+        recorder.request(b, 1, host = "y")
+        recorder.request(c, 1, host = "z")
+        runCurrent()
+        assertEquals(listOf("a1"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+
+        scheduler.setPriority(c, 0)
+        runCurrent()
+        assertEquals(listOf("a1", "c1"), recorder.started)
+        // a 仍有 a1 在下载, 不计入排队位置.
+        assertEquals(mapOf(b to 1), scheduler.queuePositions.value)
+
+        recorder.finish("a1")
+        runCurrent()
+        assertEquals(listOf("a1", "c1"), recorder.started)
+        assertEquals(mapOf(a to 1, b to 2), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `unlimited mode runs all downloads at once within per-download slot limit`() = runTest {
+        val recorder = recorder(maxRequestsPerDownload = 3, initialMode = DownloadQueueMode.UNLIMITED)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        scheduler.setPriority(c, 3)
+        (1..4).forEach { recorder.request(a, it, host = "x") }
+        (1..4).forEach { recorder.request(b, it, host = "x") }
+        (1..4).forEach { recorder.request(c, it, host = "y") }
+        runCurrent()
+
+        assertEquals(
+            setOf("a1", "a2", "a3", "b1", "b2", "b3", "c1", "c2", "c3"),
+            recorder.started.toSet(),
+        )
+        assertEquals(9, recorder.started.size)
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+
+        recorder.finish("b1")
+        runCurrent()
+        assertEquals("b4", recorder.started.last())
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `switching from smart to unlimited releases all waiting downloads immediately`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.SMART)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        scheduler.setPriority(c, 3)
+        recorder.request(a, 1, host = "x")
+        recorder.request(a, 2, host = "x")
+        recorder.request(b, 1, host = "x")
+        recorder.request(c, 1, host = "x")
+        runCurrent()
+        assertEquals(listOf("a1"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+
+        scheduler.setMode(DownloadQueueMode.UNLIMITED)
+        runCurrent()
+        assertEquals(setOf("a1", "b1", "c1"), recorder.started.toSet())
+        assertEquals(3, recorder.started.size)
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `switching from smart to sequential stops granting new slots to non-first downloads`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.SMART)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        scheduler.setPriority(c, 3)
+        scheduler.setPriority(d, 4)
+        (1..2).forEach { recorder.request(a, it, host = "x") }
+        (1..2).forEach { recorder.request(b, it, host = "x") }
+        (1..2).forEach { recorder.request(c, it, host = "y") }
+        recorder.request(d, 1, host = "x")
+        runCurrent()
+        // SMART 下 host x 扩大到 2, host y 独立跑 c.
+        sample(a to 100, c to 100, scheduler = scheduler)
+        assertEquals(setOf("a1", "c1", "b1"), recorder.started.toSet())
+
+        scheduler.setMode(DownloadQueueMode.SEQUENTIAL)
+        runCurrent()
+        // 已经开始的 b1 和 c1 不被打断, 只有还没开始下载的 d 处于排队中.
+        assertEquals(mapOf(d to 1), scheduler.queuePositions.value)
+
+        recorder.finish("b1")
+        recorder.finish("c1")
+        runCurrent()
+        assertEquals(3, recorder.started.size)
+        assertEquals(mapOf(b to 1, c to 2, d to 3), scheduler.queuePositions.value)
+
+        // 切换到 SEQUENTIAL 后测速已停止.
+        repeat(3) { sample(a to 100, scheduler = scheduler) }
+        assertEquals(3, recorder.started.size)
+
+        recorder.finish("a1")
+        runCurrent()
+        assertEquals("a2", recorder.started.last())
+    }
+
+    @Test
+    fun `switching from sequential to unlimited releases all waiting downloads across hosts`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.SEQUENTIAL)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        scheduler.setPriority(c, 3)
+        recorder.request(a, 1, host = "x")
+        recorder.request(b, 1, host = "y")
+        recorder.request(c, 1, host = "x")
+        runCurrent()
+        assertEquals(listOf("a1"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+
+        scheduler.setMode(DownloadQueueMode.UNLIMITED)
+        runCurrent()
+        assertEquals(setOf("a1", "b1", "c1"), recorder.started.toSet())
+        assertEquals(3, recorder.started.size)
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `switching from sequential to smart resets window and probe state`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.SMART)
+        val scheduler = recorder.scheduler
+        val e = DownloadId("e")
+        listOf(a, b, c, d, e).forEachIndexed { index, id ->
+            scheduler.setPriority(id, index.toLong())
+        }
+        listOf(a, b, c, d).forEach { id ->
+            (1..3).forEach { recorder.request(id, it, host = "x") }
+        }
+        runCurrent()
+
+        // 在 SMART 下先扩窗再退回, 产生 slowStart=false 和 cooldown=2 的状态.
+        sample(a to 100, scheduler = scheduler)
+        sample(a to 50, b to 50, scheduler = scheduler)
+        recorder.finish("b1")
+        runCurrent()
+
+        // 切到 SEQUENTIAL 并加入另一个 host 的任务 e, 期间报告的字节数不应带入之后.
+        scheduler.setMode(DownloadQueueMode.SEQUENTIAL)
+        recorder.request(e, 1, host = "y")
+        runCurrent()
+        scheduler.addReceivedBytes(a, 9999)
+        assertEquals(mapOf(b to 1, c to 2, d to 3, e to 4), scheduler.queuePositions.value)
+
+        // 切回 SMART: 另一 host 的 e 立即开始; host x 从初始窗口 1 重新以干净状态测速 (无旧冷却、慢启动重开).
+        scheduler.setMode(DownloadQueueMode.SMART)
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "e1"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2, d to 3), scheduler.queuePositions.value)
+
+        // 1 个间隔后立即试探 b2 (不受先前 cooldown=2 影响).
+        sample(a to 100, scheduler = scheduler)
+        assertEquals(listOf("a1", "b1", "e1", "b2"), recorder.started)
+
+        // a 速度未下降, 慢启动加倍同时放进 c1 和 d1 (不受先前 slowStart=false 影响).
+        sample(a to 100, b to 100, scheduler = scheduler)
+        assertEquals(listOf("a1", "b1", "e1", "b2", "c1", "d1"), recorder.started)
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `switching from unlimited to sequential keeps active requests and queues subsequent slots`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.UNLIMITED)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        scheduler.setPriority(c, 3)
+        (1..2).forEach { recorder.request(a, it, host = "x") }
+        (1..2).forEach { recorder.request(b, it, host = "y") }
+        (1..2).forEach { recorder.request(c, it, host = "x") }
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1"), recorder.started)
+
+        scheduler.setMode(DownloadQueueMode.SEQUENTIAL)
+        runCurrent()
+        assertEquals(emptyMap(), scheduler.queuePositions.value)
+
+        recorder.finish("b1")
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1"), recorder.started)
+        assertEquals(mapOf(b to 1), scheduler.queuePositions.value)
+
+        recorder.finish("c1")
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+
+        recorder.finish("a1")
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1", "a2"), recorder.started)
+    }
+
+    @Test
+    fun `switching from unlimited to smart starts from initial window with clean probe state`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.UNLIMITED)
+        val scheduler = recorder.scheduler
+        scheduler.setPriority(a, 1)
+        scheduler.setPriority(b, 2)
+        scheduler.setPriority(c, 3)
+        (1..3).forEach { recorder.request(a, it, host = "x") }
+        (1..3).forEach { recorder.request(b, it, host = "x") }
+        (1..3).forEach { recorder.request(c, it, host = "x") }
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1"), recorder.started)
+
+        // UNLIMITED 期间报告的字节数不得残留.
+        scheduler.addReceivedBytes(a, 5000)
+
+        scheduler.setMode(DownloadQueueMode.SMART)
+        runCurrent()
+        // b1 和 c1 仍在窗口外下载, 第一个间隔不算干净测速.
+        sample(a to 50, b to 50, c to 50, scheduler = scheduler)
+        assertEquals(listOf("a1", "b1", "c1"), recorder.started)
+
+        recorder.finish("b1")
+        recorder.finish("c1")
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+
+        // 这一间隔的前半段 b1/c1 仍在下载, 跳过; 下一个干净间隔再扩窗.
+        sample(a to 50, scheduler = scheduler)
+        assertEquals(listOf("a1", "b1", "c1"), recorder.started)
+
+        sample(a to 100, scheduler = scheduler)
+        assertEquals(listOf("a1", "b1", "c1", "b2"), recorder.started)
+        assertEquals(mapOf(c to 1), scheduler.queuePositions.value)
+
+        // 放入 b2 后 a 变慢, 退回窗口 1.
+        sample(a to 50, b to 50, scheduler = scheduler)
+        recorder.finish("b2")
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1", "b2"), recorder.started)
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+    }
+
+    @Test
+    fun `switching smart to unlimited and back clears an in-progress probe`() = runTest {
+        val recorder = recorder(initialMode = DownloadQueueMode.SMART)
+        val scheduler = recorder.scheduler
+        listOf(a, b, c).forEachIndexed { index, id ->
+            scheduler.setPriority(id, index.toLong())
+            (1..2).forEach { recorder.request(id, it, host = "x") }
+        }
+        runCurrent()
+        // 进入试探态: baseline={a: 100}, window=2.
+        sample(a to 100, scheduler = scheduler)
+        assertEquals(listOf("a1", "b1"), recorder.started)
+
+        scheduler.setMode(DownloadQueueMode.UNLIMITED)
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1"), recorder.started)
+
+        // 结束 b1 和 c1 后切回 SMART, 不应保留先前 window=2 或未完成的 probe.
+        recorder.finish("b1")
+        recorder.finish("c1")
+        runCurrent()
+        // b2/c2 已在 UNLIMITED 中启动, 再结束它们并等待新分片.
+        recorder.request(b, 3, host = "x")
+        recorder.request(c, 3, host = "x")
+        recorder.finish("b2")
+        recorder.finish("c2")
+        runCurrent()
+        assertEquals(listOf("a1", "b1", "c1", "b2", "c2", "b3", "c3"), recorder.started)
+
+        recorder.request(b, 4, host = "x")
+        recorder.request(c, 4, host = "x")
+        scheduler.setMode(DownloadQueueMode.SMART)
+        recorder.finish("b3")
+        recorder.finish("c3")
+        runCurrent()
+        assertEquals(mapOf(b to 1, c to 2), scheduler.queuePositions.value)
+
+        // a 报告 10 (若残留旧 baseline=100 会误判为降速并退回), 干净重测后应正常扩窗放进 b4.
+        sample(a to 10, scheduler = scheduler) // b3/c3 结束前的脏间隔
+        sample(a to 10, scheduler = scheduler) // 干净基线 10 -> 扩窗
+        assertEquals("b4", recorder.started.last())
+    }
+
+    @Test
+    fun `cancelling active and granted waiters in sequential and unlimited modes leaks no slots`() = runTest {
+        val sequential = SegmentRequestScheduler(
+            backgroundScope,
+            SegmentSchedulerOptions(maxRequestsPerDownload = 1),
+            initialMode = DownloadQueueMode.SEQUENTIAL,
+        )
+        sequential.setPriority(a, 1)
+        sequential.setPriority(b, 2)
+        val started = mutableListOf<String>()
+        lateinit var a2: Job
+        sequential.withSlot("x", a) {
+            a2 = backgroundScope.launch { sequential.withSlot("x", a) { started += "a2" } }
+            backgroundScope.launch { sequential.withSlot("y", b) { started += "b1" } }
+            runCurrent()
+        }
+        // a1 释放名额时已交给 a2, a2 在恢复前被取消, 名额应立即转交给另一 host 的 b1.
+        a2.cancel()
+        runCurrent()
+        assertEquals(listOf("b1"), started)
+        assertEquals(emptyMap(), sequential.queuePositions.value)
+
+        // 取消正在下载中的任务及其等待分片后, 下一任务立即顶上且不泄漏名额.
+        val activeRecorder = recorder(initialMode = DownloadQueueMode.SEQUENTIAL)
+        activeRecorder.scheduler.setPriority(a, 1)
+        activeRecorder.scheduler.setPriority(b, 2)
+        val a1Job = activeRecorder.request(a, 1, host = "x")
+        val a2Job = activeRecorder.request(a, 2, host = "x")
+        activeRecorder.request(b, 1, host = "y")
+        runCurrent()
+        assertEquals(listOf("a1"), activeRecorder.started)
+        a2Job.cancel()
+        a1Job.cancel()
+        runCurrent()
+        assertEquals(listOf("a1", "b1"), activeRecorder.started)
+        assertEquals(emptyMap(), activeRecorder.scheduler.queuePositions.value)
+
+        // UNLIMITED 下同理不泄漏单任务并发名额.
+        val unlimited = SegmentRequestScheduler(
+            backgroundScope,
+            SegmentSchedulerOptions(maxRequestsPerDownload = 1),
+            initialMode = DownloadQueueMode.UNLIMITED,
+        )
+        val unlimitedStarted = mutableListOf<String>()
+        lateinit var u2: Job
+        unlimited.withSlot("x", a) {
+            u2 = backgroundScope.launch { unlimited.withSlot("x", a) { unlimitedStarted += "a2" } }
+            backgroundScope.launch { unlimited.withSlot("x", a) { unlimitedStarted += "a3" } }
+            runCurrent()
+        }
+        u2.cancel()
+        runCurrent()
+        assertEquals(listOf("a3"), unlimitedStarted)
     }
 }

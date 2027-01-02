@@ -119,6 +119,10 @@ open class KtorHttpDownloader(
      * 分片按任务的优先级排队的参数. 见 [SegmentRequestScheduler].
      */
     segmentSchedulerOptions: SegmentSchedulerOptions = SegmentSchedulerOptions(),
+    /**
+     * 多任务调度方式的初始值, 之后可通过 [setQueueMode] 在运行时切换.
+     */
+    initialQueueMode: DownloadQueueMode = DownloadQueueMode.SMART,
     private val mediaFileVerifier: MediaFileVerifier = FfmpegMediaFileVerifier(fileSystem, ioDispatcher),
     /**
      * 正在下载的分片两次上报已收到字节数的最小间隔.
@@ -131,13 +135,17 @@ open class KtorHttpDownloader(
     // 同一下载器的所有任务共用额度. 单文件的分片并发限制无法约束批量恢复时的连接数和阻塞读取数.
     private val requestSlots = Semaphore(maxConcurrentRequests)
 
-    // 分片按任务的优先级排队, 测速确认前面的任务不会变慢才放后面的任务进来. 播放列表、密钥和 Range 探测很小, 不参与排队.
-    private val segmentScheduler = SegmentRequestScheduler(scope, segmentSchedulerOptions)
+    // 分片按任务的优先级和调度方式排队. 播放列表、密钥和 Range 探测很小, 不参与排队.
+    private val segmentScheduler = SegmentRequestScheduler(scope, segmentSchedulerOptions, initialQueueMode)
 
     override val queuePositions: Flow<Map<DownloadId, Int>> get() = segmentScheduler.queuePositions
 
     override suspend fun setPriority(downloadId: DownloadId, priority: Long) {
         segmentScheduler.setPriority(downloadId, priority)
+    }
+
+    override suspend fun setQueueMode(mode: DownloadQueueMode) {
+        segmentScheduler.setMode(mode)
     }
 
     private val _progressFlow = MutableSharedFlow<DownloadProgress>(

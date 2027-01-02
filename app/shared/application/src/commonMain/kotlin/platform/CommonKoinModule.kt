@@ -15,8 +15,9 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -451,6 +452,11 @@ private fun KoinApplication.otherModules(
 
     if (enableMediaCache) {
         single<HttpDownloader> {
+            val queueModeFlow = settingsRepository.mediaCacheSettings.flow
+                .map { it.downloadQueueMode }
+                .distinctUntilChanged()
+            // 恢复持久化下载前就需要生效, 避免恢复时以默认模式起跑一批任务.
+            val initialQueueMode = runBlocking { queueModeFlow.first() }
             KtorPersistentHttpDownloader(
                 dao = database.httpCacheDownloadStateDao(),
                 client = get<HttpClientProvider>().getMediaDownloadClient(),
@@ -458,7 +464,14 @@ private fun KoinApplication.otherModules(
                 baseSaveDir = get<MediaSaveDirProvider>().saveDir
                     .let { Path(it).resolve(HttpMediaCacheEngine.MEDIA_CACHE_DIR) },
                 scope = coroutineScope,
-            )
+                initialQueueMode = initialQueueMode,
+            ).also { downloader ->
+                coroutineScope.launch {
+                    queueModeFlow.collect { mode ->
+                        downloader.setQueueMode(mode)
+                    }
+                }
+            }
         }
 
         single<MediaDownloadManager> {

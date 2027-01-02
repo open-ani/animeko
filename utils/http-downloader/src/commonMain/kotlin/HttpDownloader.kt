@@ -66,6 +66,11 @@ interface HttpDownloader : AutoCloseable {
     suspend fun setPriority(downloadId: DownloadId, priority: Long) {}
 
     /**
+     * 设置多个任务并发时的下载调度方式. 立即生效, 不打断已经开始的请求. 不排队的实现忽略.
+     */
+    suspend fun setQueueMode(mode: DownloadQueueMode) {}
+
+    /**
      * Initialize this downloader. Should be called before starting downloads.
      *
      * This may load any persisted download states, but does NOT resume downloads.

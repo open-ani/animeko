@@ -481,6 +481,13 @@
     <string name="settings_storage_danmaku_cache_strategy_description_do_not_cache">Don’t cache danmakus, fetch from network on every play.</string>
     <string name="settings_storage_danmaku_cache_strategy_description_cache_on_collection_doing_media_play">Cache danmakus on playing episodes which subject collection state is watching. Delete danmaku caches if subject collection state changed to others.</string>
     <string name="settings_storage_danmaku_cache_strategy_description_cache_on_media_cache">Cache danmakus on caching the corresponding media to local. Delete danmaku caches if the media cache is deleted.</string>
+    <string name="settings_storage_download_queue_mode_title">Multi-episode download mode</string>
+    <string name="settings_storage_download_queue_mode_smart">Smart</string>
+    <string name="settings_storage_download_queue_mode_sequential">Strictly in order</string>
+    <string name="settings_storage_download_queue_mode_unlimited">Unlimited</string>
+    <string name="settings_storage_download_queue_mode_description_smart">Download earlier episodes first and add later ones when spare bandwidth is available. Applies to online sources only; BT downloads are not affected.</string>
+    <string name="settings_storage_download_queue_mode_description_sequential">Download one episode at a time, starting the next only after the current one finishes. Applies to online sources only; BT downloads are not affected.</string>
+    <string name="settings_storage_download_queue_mode_description_unlimited">Download all episodes at once. Applies to online sources only; BT downloads are not affected.</string>
     <string name="settings_media_source_cancel_sort">Cancel sorting</string>
     <string name="settings_media_source_add">Add data source</string>
     <string name="settings_media_source_save_sort">Save sorting</string>
