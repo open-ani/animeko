@@ -71,6 +71,10 @@ object TestTasks {
                 exitProcess(0)
             }
 
+            "playback-test" -> {
+                PlaybackTestTask.run(args, context)
+            }
+
             "sqlite-bundled-load-test" -> {
                 checkBundledSqlite()
                 exitProcess(0)
