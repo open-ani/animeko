@@ -814,6 +814,10 @@ fun getVerifyJobBody(
          * 在虚拟 X11 显示器中运行此任务.
          */
         val runWithXvfb: Boolean = false,
+        /**
+         * 传给该步骤的额外环境变量.
+         */
+        val env: LinkedHashMap<String, String> = linkedMapOf(),
     )
 
     val tasksToExecute = listOf(
@@ -839,6 +843,17 @@ fun getVerifyJobBody(
         VerifyTask(
             name = "mediamp-mpv-diagnosis-test",
             step = "Check that the MediaMP mpv diagnosis passes on the package",
+        ),
+        // Plays real video fixtures (HTTP, local file, and all proxied HLS variants) through the packaged
+        // AniMpvMediampPlayerFactory and PlatformHlsPlaybackPreparer, verifying actual video decoding,
+        // pause/resume, seek, and clean close.
+        VerifyTask(
+            name = "playback-test",
+            step = "Check that the packaged app can play real video",
+            env = linkedMapOf(
+                "ANIMEKO_DESKTOP_TEST_ARGC" to "1",
+                "ANIMEKO_DESKTOP_TEST_ARGV_0" to "${expr { github.workspace }}/app/shared/app-data/src/androidDeviceTest/assets/hls",
+            ),
         ),
         VerifyTask(
             name = "dandanplay-app-id",
@@ -915,6 +930,7 @@ fun getVerifyJobBody(
                         powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$${expr { github.workspace }}/ci-helper/verify/run-ani-test-windows-x64.ps1" "$${expr { github.workspace }}\ci-helper\verify" "$${task.name}"
                         """.trimIndent(),
                     ),
+                    env = task.env,
                     `if` = task.`if`,
                     timeoutMinutes = task.timeoutMinutes,
                 )
@@ -930,6 +946,7 @@ fun getVerifyJobBody(
                 run(
                     name = task.step,
                     command = shell($$""""$GITHUB_WORKSPACE/ci-helper/verify/run-ani-test-macos-aarch64.sh" "$GITHUB_WORKSPACE"/*.dmg $${task.name}"""),
+                    env = task.env,
                     `if` = task.`if`,
                     timeoutMinutes = task.timeoutMinutes,
                 )
@@ -968,6 +985,7 @@ fun getVerifyJobBody(
                             $${commandPrefix}ANIMEKO_DESKTOP_TEST_TASK="$${task.name}" "$ANI_APPIMAGE"
                         """.trimIndent(),
                     ),
+                    env = task.env,
                     `if` = task.`if`,
                     timeoutMinutes = task.timeoutMinutes,
                 )
