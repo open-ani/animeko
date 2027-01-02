@@ -319,27 +319,19 @@ internal class SegmentRequestScheduler(
      * 把名额交给允许下载且还没用满名额的任务, 然后更新排队位置, 需要时开始测速.
      */
     private fun dispatchLocked() {
-        val currentMode = mode
-        val sequentialLeader = if (currentMode == DownloadQueueMode.SEQUENTIAL) {
-            globalCandidates().firstOrNull()
-        } else {
-            null
-        }
+        val first = globalCandidates().take(1)
         for (state in hosts.values) {
-            val inWindow = if (currentMode == DownloadQueueMode.SMART) {
-                state.currentWindow().toHashSet()
-            } else {
-                null
+            // null 表示不限制
+            val allowed = when (mode) {
+                DownloadQueueMode.SMART -> state.currentWindow().toHashSet()
+                DownloadQueueMode.SEQUENTIAL -> first
+                DownloadQueueMode.UNLIMITED -> null
             }
             while (true) {
                 val next = state.waiters
-                    .filter { waiter ->
-                        val allowed = when (currentMode) {
-                            DownloadQueueMode.SMART -> waiter.downloadId in inWindow!!
-                            DownloadQueueMode.SEQUENTIAL -> waiter.downloadId == sequentialLeader
-                            DownloadQueueMode.UNLIMITED -> true
-                        }
-                        allowed && (activePerDownload[waiter.downloadId] ?: 0) < options.maxRequestsPerDownload
+                    .filter {
+                        (allowed == null || it.downloadId in allowed) &&
+                                (activePerDownload[it.downloadId] ?: 0) < options.maxRequestsPerDownload
                     }
                     .minWithOrNull(waiterOrder)
                     ?: break
@@ -352,7 +344,7 @@ internal class SegmentRequestScheduler(
         // 空闲的 host 连同调整过的窗口一起丢弃, 下一批任务重新从 initialWindow 开始.
         hosts.values.removeAll { it.isIdle }
         updateQueuePositionsLocked()
-        if (currentMode == DownloadQueueMode.SMART && sampler == null && hosts.values.any { it.needsSampling() }) {
+        if (mode == DownloadQueueMode.SMART && sampler == null && hosts.values.any { it.needsSampling() }) {
             receivedBytes.value = emptyMap()
             hosts.values.forEach { state ->
                 state.outsideActiveAtLastSample = state.candidates().drop(state.window).any { it in state.active }
@@ -379,7 +371,6 @@ internal class SegmentRequestScheduler(
      * 一次测速: 判断上次扩大窗口的结果, 需要时再次扩大. 返回是否还要继续测速.
      */
     private fun sampleLocked(): Boolean {
-        if (mode != DownloadQueueMode.SMART) return false
         val bytes = receivedBytes.getAndUpdate { emptyMap() }
         for (state in hosts.values) {
             val candidates = state.candidates()
