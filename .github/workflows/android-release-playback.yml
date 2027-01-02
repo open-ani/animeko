@@ -1,0 +1,73 @@
+#  Copyright (C) 2024-2026 OpenAni and contributors.
+#
+#  此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
+#  Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
+#
+#  https://github.com/open-ani/ani/blob/main/LICENSE
+
+name: Android Release Playback Check
+
+on:
+  schedule:
+    - cron: '30 23 * * *'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'build.yml run ID to take ani-android-x86_64-release.apk from (empty = latest successful push on main)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    name: Verify Release APK Playback (API 36 x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download release APK artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          run_ids="${INPUT_RUN_ID:-$(gh api "repos/$repo/actions/workflows/build.yml/runs?branch=main&event=push&status=success&per_page=10" --jq '.workflow_runs[].id')}"
+          artifact_id=""; selected_run=""
+          for rid in $run_ids; do
+            aid=$(gh api "repos/$repo/actions/runs/$rid/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.name == "ani-android-x86_64-release.apk" and (.expired | not)) | .id' | head -n 1)
+            if [ -n "$aid" ]; then artifact_id="$aid"; selected_run="$rid"; break; fi
+          done
+          [ -n "$artifact_id" ] || { echo "ERROR: No unexpired ani-android-x86_64-release.apk artifact found" >&2; exit 1; }
+          echo "Downloading ani-android-x86_64-release.apk (artifact $artifact_id from run $selected_run)"
+          # upload-artifact v7 以 archive=false 上传, 下载结果即原始 APK 文件
+          gh api "repos/$repo/actions/artifacts/$artifact_id/zip" > /tmp/ani-android-x86_64-release.apk
+          unzip -t /tmp/ani-android-x86_64-release.apk > /dev/null
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run release APK playback check on emulator
+        uses: reactivecircus/android-emulator-runner@v2.35.0
+        with:
+          api-level: 36
+          arch: x86_64
+          target: default
+          profile: pixel_2
+          ram-size: 2048M
+          emulator-boot-timeout: 600
+          # android-emulator-runner 把每一行放进单独的 shell 执行, 变量不能跨行, 所以写成一行.
+          script: ./ci-helper/prepare-android-emulator.sh; ./ci-helper/verify-android-release-playback.sh /tmp/ani-android-x86_64-release.apk; status=$?; killall -INT crashpad_handler || true; exit $status
+      - name: Upload playback check artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-playback-artifacts
+          path: android-release-playback-artifacts
+          if-no-files-found: ignore
+          retention-days: 14
