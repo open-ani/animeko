@@ -720,7 +720,7 @@ private fun EpisodeScreenSidebar(
                             },
                             danmakuListState = vm.danmakuListState.collectAsStateWithLifecycle().value,
                             onSetDanmakuQuality = vm::setDanmakuQualityFilter,
-                            onLocalFilePicked = { vm.playLocalVideoFile(it) },
+                            localFilePickerHost = vm,
                             onBeforeOpenMediaSelector = {
                                 if (vm.mediaSelectorMode == null && !page.isLoading) {
                                     vm.mediaSelectorMode = page.initialMediaSelectorMode
@@ -884,7 +884,7 @@ private fun EpisodeScreenPhoneDetails(
                     modifier = Modifier.fillMaxSize(),
                     danmakuListState = vm.danmakuListState.collectAsStateWithLifecycle().value,
                     onSetDanmakuQuality = vm::setDanmakuQualityFilter,
-                    onLocalFilePicked = { vm.playLocalVideoFile(it) },
+                    localFilePickerHost = vm,
                     onBeforeOpenMediaSelector = {
                         if (vm.mediaSelectorMode == null && !page.isLoading) {
                             vm.mediaSelectorMode = page.initialMediaSelectorMode
@@ -1347,10 +1347,7 @@ private fun EpisodeVideo(
                                     vm.fullscreenSelectorVisible = true
                                 }
                             }
-                            val pickLocalFile = rememberLocalVideoFilePicker { file ->
-                                vm.playLocalVideoFile(file)
-                                goBack()
-                            }
+                            val pickLocalFile = rememberLocalVideoFilePicker(vm, onPicked = { goBack() })
                             EpisodeVideoSideSheets.MediaSelectorSheet(
                                 page.mediaSelectorState,
                                 page.mediaSourceResultListPresentation,
@@ -1440,10 +1437,7 @@ private fun FullscreenMediaSelectorContainer(
         sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR)
     }
     val closeAll = { vm.fullscreenSelectorVisible = false }
-    val pickLocalFile = rememberLocalVideoFilePicker { file ->
-        vm.playLocalVideoFile(file)
-        closeAll()
-    }
+    val pickLocalFile = rememberLocalVideoFilePicker(vm, onPicked = closeAll)
     val content: @Composable (compact: Boolean) -> Unit = { compact ->
         MediaSelectorDialogContent(
             mode, compact,

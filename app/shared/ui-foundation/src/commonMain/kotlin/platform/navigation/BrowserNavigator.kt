@@ -76,6 +76,9 @@ fun rememberAsyncBrowserNavigator(): BrowserNavigator {
 
             override fun intentActionView(context: Context, url: String): OpenBrowserResult =
                 open { navigator.intentActionView(context, url) }
+
+            override fun intentOpenVideo(context: Context, url: String): OpenBrowserResult =
+                open { navigator.intentOpenVideo(context, url) }
         }
     }
 }

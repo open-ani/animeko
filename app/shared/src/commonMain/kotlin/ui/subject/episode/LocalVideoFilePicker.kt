@@ -33,9 +33,43 @@ sealed interface LocalVideoFile {
 }
 
 /**
- * 「使用本地视频文件」的文件选择器. 返回的函数用于打开系统文件选择器; 当前平台没有可用的选择器时返回 `null`.
+ * 播放页对「使用本地视频文件」的处理.
+ */
+interface LocalVideoFilePickerHost {
+    /** 即将打开系统文件选择器. 它在 Android 上盖住整个应用, 正在播放的视频应暂停, 否则声音和进度会继续走. */
+    fun onLocalFilePickerOpen()
+
+    /** 用户没有选文件就关闭了选择器, 或选择器打不开. */
+    fun onLocalFilePickerCancelled()
+
+    fun onLocalFilePicked(file: LocalVideoFile)
+}
+
+/**
+ * 打开系统文件选择器, 并把选中的文件交给 [host]. 之后调用 [onPicked], 用于关闭所在的容器.
  *
- * 用户选择的视频文件通过 [onPicked] 回调.
+ * @see rememberLocalVideoFilePicker
  */
 @Composable
-expect fun rememberLocalVideoFilePicker(onPicked: (LocalVideoFile) -> Unit): (() -> Unit)?
+fun rememberLocalVideoFilePicker(host: LocalVideoFilePickerHost, onPicked: () -> Unit): (() -> Unit)? {
+    val launch = rememberLocalVideoFilePicker { file ->
+        if (file == null) {
+            host.onLocalFilePickerCancelled()
+        } else {
+            host.onLocalFilePicked(file)
+            onPicked()
+        }
+    } ?: return null
+    return {
+        host.onLocalFilePickerOpen()
+        launch()
+    }
+}
+
+/**
+ * 「使用本地视频文件」的文件选择器. 返回的函数用于打开系统文件选择器; 当前平台没有可用的选择器时返回 `null`.
+ *
+ * 每次打开都会回调一次 [onResult]: 用户选择的视频文件, 或 `null` (用户取消, 或系统没有文件选择器).
+ */
+@Composable
+expect fun rememberLocalVideoFilePicker(onResult: (LocalVideoFile?) -> Unit): (() -> Unit)?
