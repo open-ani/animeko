@@ -58,7 +58,7 @@ kotlin {
             pod("onnxruntime-objc") {
                 version = libs.versions.onnxruntime.get()
             }
-            // iOS Firebase SDKs are linked from the host Podfile
+            // iOS 统计由 utils:analytics (skikoMain) 通过 GA4 Measurement Protocol 上报, 不依赖原生 Firebase Pod
         }
 
         val httpDownloaderProject = project(":utils:http-downloader")

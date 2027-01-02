@@ -24,8 +24,8 @@
 既有事件的 `episode_exit.source` 与 `media_fetch_result.selected_source` 同样取主机名.
 
 属性值的类型只有 String 与 Long (GA4 / Firebase 的限制): 布尔为 `1` / `0`, 时长为毫秒, 字符串截断到 100 字符.
-GA4 一条事件最多 25 个属性, 其中包括 analytics 实现附加在每条事件上的平台 / 版本 / 会话属性 (Android 4 个, 桌面 6 个, `IAnalytics.extraPropertyCount`);
-超出时 GA4 只保留一部分属性, 丢哪些不确定 (Android 的事件另带 `firebase_error=5`, 桌面没有任何提示). `PlayFlowRecorder.maxProperties` 是扣除后的预算, 超过它会抛异常.
+GA4 一条事件最多 25 个属性, 其中包括 analytics 实现附加在每条事件上的平台 / 版本 / 会话属性 (Android 4 个, 桌面与 iOS 6 个, `IAnalytics.extraPropertyCount`);
+超出时 GA4 只保留一部分属性, 丢哪些不确定 (Android 的事件另带 `firebase_error=5`, 桌面与 iOS 没有任何提示). `PlayFlowRecorder.maxProperties` 是扣除后的预算, 超过它会抛异常.
 `reason` 只放枚举值或异常的简单类名, 不放异常消息; 不发送搜索关键字、条目标题、URL、文件路径.
 
 记录器是 `PlayFlowRecorder` (`app/shared/app-data/.../domain/player/analytics/`). `EpisodeViewModel` 创建它并传给 `EpisodeFetchSelectPlayState`;
@@ -51,7 +51,7 @@ GA4 一条事件最多 25 个属性, 其中包括 analytics 实现附加在每�
 | step | 时机 | 属性 |
 |---|---|---|
 | `search_started` | 本次尝试开始查找资源 | `kind`: `new` (新建查询) / `reused` (切集复用上一集的查询); `count` 参与的数据源数 (不含禁用与本地缓存源); `restarts` 复用时自动重试的失败源数 |
-| `source_failed` | 一轮查询结束时 (紧接在 `search_done` 之前), 这一轮里有失败、限流、需要验证码, 或成功但耗时达到 10 秒的源 | `round`; `count` 本轮有问题的源数; `part` 从 1 起; `sources_1` … `sources_N`: 逗号分隔的 `源=结果` 记号, 每段不超过 100 字符, N 是属性预算减去公共属性与 `round` / `count` / `part` (Android 11, 桌面 9); 一条装不下时按 `part` 分成多条, 所有源都会记录 |
+| `source_failed` | 一轮查询结束时 (紧接在 `search_done` 之前), 这一轮里有失败、限流、需要验证码, 或成功但耗时达到 10 秒的源 | `round`; `count` 本轮有问题的源数; `part` 从 1 起; `sources_1` … `sources_N`: 逗号分隔的 `源=结果` 记号, 每段不超过 100 字符, N 是属性预算减去公共属性与 `round` / `count` / `part` (Android 11, 桌面与 iOS 9); 一条装不下时按 `part` 分成多条, 所有源都会记录 |
 | `search_done` | 一轮查询全部结束, 或用户在结束前离开播放页 | `outcome`: `complete` / `incomplete`; `round`; `count` 本轮到达终态的源数; `media_count` 全部源返回的资源总数; `cached_count` 本轮完全由搜索缓存满足的源数; `duration_ms` 本轮时长 |
 
 `source_failed` 的记号里, 源同 `source`; 结果是 `rate_limited`, `captcha_required`, `slow` (成功但慢), 或失败的原因: `forbidden` (401 / 403),
@@ -128,7 +128,7 @@ ORDER BY seq;
 4. 一次尝试的起播耗时 = `playback_started is_first=1` 的 `since_enter_ms`; 没有这条时, 看最后一条 `info_loaded failed` /
    `auto_select_done no_media|timeout` / `video_load_done failed` 判断卡在哪一步.
 
-桌面端打开 `AnalyticsConfig.debugLogging` 时, 每条事件会以 `Posted event: play_flow` 打到日志, 可按 `seq` 人工核对.
+桌面端与 iOS 在 debug 日志级别下, 每条事件会以 `Posted event: play_flow` 打到日志, 可按 `seq` 人工核对.
 
 设置 → 调试 → 「打开播放流程悬浮窗」会在所有页面之上显示一个可拖动的悬浮窗 (`PlayFlowDebugFloatingWindow`):
 「实时」页以时间线显示当前播放会话的事件 (旧在上, 新在下, 停在底部时自动跟随), 「历史」页列出本次运行内最近的播放会话.
