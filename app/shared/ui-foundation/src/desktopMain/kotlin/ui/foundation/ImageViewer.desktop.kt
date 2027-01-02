@@ -45,6 +45,7 @@ import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
@@ -243,7 +244,10 @@ private fun ImageViewerWindow(
                 },
             )
         }
-        CompositionLocalProvider(LocalPlatformWindow provides platformWindow) {
+        CompositionLocalProvider(
+            LocalPlatformWindow provides platformWindow,
+            LocalClipboard provides rememberRetryingClipboard(),
+        ) {
             val frame = LocalSecondaryWindowFrame.current
             if (frame != null) {
                 frame(windowState, onClose, content)

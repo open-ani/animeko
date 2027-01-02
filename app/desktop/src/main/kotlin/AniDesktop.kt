@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -107,6 +108,7 @@ import me.him188.ani.app.ui.foundation.navigation.LocalOnBackPressedDispatcherOw
 import me.him188.ani.app.ui.foundation.navigation.OnBackPressedDispatcher
 import me.him188.ani.app.ui.foundation.navigation.SkikoOnBackPressedDispatcherOwner
 import me.him188.ani.app.ui.foundation.navigation.BackKeyEventHandler
+import me.him188.ani.app.ui.foundation.rememberRetryingClipboard
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.foundation.theme.LocalSystemDarkThemeOverride
 import me.him188.ani.app.ui.foundation.theme.LocalThemeSettings
@@ -270,6 +272,9 @@ object AniDesktop {
         val logsDir = dataDir.resolve("logs").toFile().apply { mkdirs() }
 
         Log4j2Config.configureLogging(logsDir)
+        Thread.setDefaultUncaughtExceptionHandler(
+            LoggingUncaughtExceptionHandler(Thread.getDefaultUncaughtExceptionHandler()),
+        )
 
         if (AniBuildConfigDesktop.isDebug) {
             logger.info { "Debug mode enabled" }
@@ -581,6 +586,8 @@ object AniDesktop {
                     SkikoOnBackPressedDispatcherOwner(backPressedDispatcher, lifecycleOwner)
                 }
 
+                trayState.TrackWindowComposition()
+
                 DisposableEffect(Unit) {
                     window.extendedState = window.extendedState and Frame.ICONIFIED.inv()
                     window.toFront()
@@ -609,6 +616,7 @@ object AniDesktop {
                 }
                 CompositionLocalProvider(
                     LocalContext provides context,
+                    LocalClipboard provides rememberRetryingClipboard(),
                     LocalWindowState provides windowState,
                     LocalPlatformWindow provides remember(window.windowHandle, this, platform, windowState) {
                         PlatformWindow(
