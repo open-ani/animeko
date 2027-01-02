@@ -48,6 +48,8 @@ import me.him188.ani.app.data.repository.subject.BangumiMergeRepository
 import me.him188.ani.app.data.repository.subject.BangumiSyncCommandRepository
 import me.him188.ani.app.data.repository.subject.DefaultBangumiMergeRepository
 import me.him188.ani.app.data.repository.subject.DefaultSubjectRelationsRepository
+import me.him188.ani.app.data.repository.subject.FollowedSubjectIdsRepository
+import me.him188.ani.app.data.repository.subject.FollowedSubjectIdsRepositoryImpl
 import me.him188.ani.app.data.repository.subject.FollowedSubjectsRepository
 import me.him188.ani.app.data.repository.subject.SubjectCollectionRepository
 import me.him188.ani.app.data.repository.subject.SubjectCollectionRepositoryImpl
@@ -152,6 +154,13 @@ fun KoinApplication.repositoryModules(
         )
     }
 
+    single<FollowedSubjectIdsRepository> {
+        FollowedSubjectIdsRepositoryImpl(
+            subjectService = get(),
+            subjectCollectionDao = database.subjectCollection(),
+            sessionStateProvider = get(),
+        )
+    }
     single<FollowedSubjectsRepository> {
         FollowedSubjectsRepository(
             subjectCollectionRepository = get(),

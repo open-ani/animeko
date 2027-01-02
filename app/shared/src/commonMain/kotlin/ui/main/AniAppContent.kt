@@ -774,6 +774,7 @@ private fun AniAppContentImpl(
                         )
                     },
                     Modifier.fillMaxSize(),
+                    onOnlyFollowedChange = vm::setOnlyFollowed,
                     windowInsets = windowInsets,
                     navigationIcon = {
                         BackNavigationIconButton(
