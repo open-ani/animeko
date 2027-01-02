@@ -20,10 +20,13 @@ import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.setActive
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
 import platform.MediaPlayer.MPVolumeView
 import platform.UIKit.UIApplication
 import platform.UIKit.UIScreen
 import platform.UIKit.UIScreenBrightnessDidChangeNotification
+import platform.UIKit.UISceneActivationStateForegroundActive
+import platform.UIKit.UIWindowScene
 import platform.UIKit.UISlider
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
@@ -38,30 +41,48 @@ private object IosPlatformComponentAccessors : PlatformComponentAccessors {
 }
 
 private class IosBrightnessManager : BrightnessManager {
-    /**
-     * 屏幕亮度
-     *
-     *  UIScreen.mainScreen.brightness 设置后不能马上生效所以get的时候需要一个临时值
-     */
-    var brightness = UIScreen.mainScreen.brightness.toFloat()
+    // 窗口场景可能切换屏幕，切换时从新屏幕初始化亮度缓存。
+    private var lastScreen: UIScreen? = null
+    private var lastBrightness = 0.5f
+
+    private fun resolveScreen(): UIScreen? {
+        val app = UIApplication.sharedApplication
+        val scenes = app.connectedScenes.filterIsInstance<UIWindowScene>()
+        val screen = scenes.firstOrNull {
+            it.activationState == UISceneActivationStateForegroundActive && it.keyWindow != null
+        }?.screen ?: scenes.firstOrNull {
+            it.activationState == UISceneActivationStateForegroundActive
+        }?.screen ?: app.keyWindow?.windowScene?.screen
+        if (screen != lastScreen) {
+            lastScreen = screen
+            lastBrightness = screen?.brightness?.toFloat() ?: 0.5f
+        }
+        return screen
+    }
 
     init {
         NSNotificationCenter.defaultCenter.addObserverForName(
             name = UIScreenBrightnessDidChangeNotification,
             `object` = null,
-            queue = null,
-        ) { _ ->
-            brightness = UIScreen.mainScreen.brightness.toFloat()
+            queue = NSOperationQueue.mainQueue,
+        ) { notification ->
+            val changedScreen = notification?.`object` as? UIScreen
+            if (changedScreen != null && changedScreen == lastScreen) {
+                lastBrightness = changedScreen.brightness.toFloat()
+            }
         }
     }
 
-    override fun getBrightness(): Float = brightness
+    override fun getBrightness(): Float {
+        resolveScreen()
+        return lastBrightness
+    }
 
-    override fun setBrightness(level: Float) =
-        level.coerceIn(0f, 1f).let { savedLevel ->
-            brightness = savedLevel
-            UIScreen.mainScreen.brightness = savedLevel.toDouble()
-        }
+    override fun setBrightness(level: Float) {
+        val screen = resolveScreen() ?: return
+        lastBrightness = level.coerceIn(0f, 1f)
+        screen.brightness = lastBrightness.toDouble()
+    }
 }
 
 @OptIn(ExperimentalForeignApi::class)
