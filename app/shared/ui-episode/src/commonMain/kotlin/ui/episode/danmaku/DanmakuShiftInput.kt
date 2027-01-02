@@ -14,9 +14,6 @@ import kotlin.math.roundToLong
 /** 滑块只覆盖前后各 120 秒，手动输入不受此限制。 */
 const val DANMAKU_SHIFT_SLIDER_MAX_SECONDS = 120L
 
-/** 240 个 1 秒区间，区间之间有 239 个整秒刻度。 */
-const val DANMAKU_SHIFT_SLIDER_STEPS = 239
-
 /** 拖动滑块期间合并预览请求的间隔。 */
 const val DANMAKU_SHIFT_PREVIEW_INTERVAL_MILLIS = 150L
 

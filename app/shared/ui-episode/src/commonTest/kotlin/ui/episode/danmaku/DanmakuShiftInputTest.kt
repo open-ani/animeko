@@ -102,7 +102,6 @@ class DanmakuShiftInputTest {
     @Test
     fun `slider projects out of range values and only produces whole seconds`() {
         assertEquals(120L, DANMAKU_SHIFT_SLIDER_MAX_SECONDS)
-        assertEquals(239, DANMAKU_SHIFT_SLIDER_STEPS)
         assertEquals(150L, DANMAKU_SHIFT_PREVIEW_INTERVAL_MILLIS)
         assertEquals(120f, projectDanmakuShiftToSliderSeconds(120_500L))
         assertEquals(-120f, projectDanmakuShiftToSliderSeconds(-120_500L))

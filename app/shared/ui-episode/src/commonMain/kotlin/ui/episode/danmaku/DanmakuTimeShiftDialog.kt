@@ -12,6 +12,7 @@ package me.him188.ani.app.ui.episode.danmaku
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -136,10 +137,6 @@ fun DanmakuTimeShiftDialog(
         latestDraftHolder.value = newMillis
         rawText = formatDanmakuShiftSeconds(newMillis)
         batcher.onValueChange(newMillis, coalesce = isDragging)?.let(latestOnPreviewShift)
-    }
-
-    fun adjustBy(deltaSeconds: Long) {
-        updateDraft(addDanmakuShiftMillis(draftMillis, deltaSeconds * 1_000L))
     }
 
     LaunchedEffect(sliderInteractionSource) {
@@ -268,7 +265,14 @@ fun DanmakuTimeShiftDialog(
                     Text(
                         currentOffsetText,
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.graphicsLayer { alpha = contentAlpha },
+                        color = if (isDragging) Color.White else AlertDialogDefaults.textContentColor,
+                        modifier = Modifier
+                            .testTag("danmaku-shift-current")
+                            .background(
+                                if (isDragging) Color.Black.copy(alpha = 0.75f) else Color.Transparent,
+                                MaterialTheme.shapes.small,
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
 
                     OutlinedTextField(
@@ -306,24 +310,25 @@ fun DanmakuTimeShiftDialog(
                             }
                         },
                         valueRange = sliderRange,
-                        steps = DANMAKU_SHIFT_SLIDER_STEPS,
                         interactionSource = sliderInteractionSource,
                         modifier = Modifier.fillMaxWidth().testTag("danmaku-shift-slider"),
                     )
 
                     FlowRow(
                         modifier = Modifier.graphicsLayer { alpha = contentAlpha },
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TextButton(
-                            onClick = { adjustBy(-1) },
-                            modifier = Modifier.testTag("danmaku-shift-decrease"),
-                        ) { Text("-1 s") }
-                        TextButton(
-                            onClick = { adjustBy(1) },
-                            modifier = Modifier.testTag("danmaku-shift-increase"),
-                        ) { Text("+1 s") }
+                        for (delta in listOf(-1_000L, -500L, -100L, 100L, 500L, 1_000L)) {
+                            TextButton(
+                                onClick = { updateDraft(addDanmakuShiftMillis(draftMillis, delta)) },
+                                modifier = when (delta) {
+                                    -1_000L -> Modifier.testTag("danmaku-shift-decrease")
+                                    1_000L -> Modifier.testTag("danmaku-shift-increase")
+                                    else -> Modifier
+                                },
+                            ) { Text(formatDanmakuShiftLabel(delta)) }
+                        }
                     }
                     FlowRow(
                         modifier = Modifier.graphicsLayer { alpha = contentAlpha },

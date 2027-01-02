@@ -26,6 +26,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -87,6 +88,16 @@ class DanmakuTimeShiftDialogTest {
         assertEquals(-120f, range.current)
         assertEquals(-120f, range.range.start)
         assertEquals(120f, range.range.endInclusive)
+        assertEquals(0, range.steps)
+
+        for ((label, expected) in listOf(
+            "+0.1 s" to "-120.025", "+0.5 s" to "-119.525",
+            "-0.1 s" to "-119.625", "-0.5 s" to "-120.125",
+        )) {
+            onNodeWithText(label).performClick()
+            assertEquals(expected, onNodeWithTag("danmaku-shift-input").inputText())
+            runOnIdle { assertEquals(parseDanmakuShiftSeconds(expected), previews.last()) }
+        }
 
         onNodeWithTag("danmaku-shift-increase").performClick()
         assertEquals("-119.125", onNodeWithTag("danmaku-shift-input").inputText())
@@ -258,8 +269,15 @@ class DanmakuTimeShiftDialogTest {
         assertEquals(
             0f,
             imageDuring.alphaAt(inputCenterX, inputCenterY),
-            "dialog content other than slider should be transparent while dragging",
+            "input should be transparent while dragging",
         )
+        val offset = onNodeWithTag("danmaku-shift-current").assertIsDisplayed()
+        val seconds = onNodeWithTag(inputTag).inputText().toLong()
+        assertTrue(seconds > 0)
+        assertTrue(offset.fetchSemanticsNode().config[SemanticsProperties.Text].single().text.endsWith("+$seconds s"))
+        val labelImage = offset.captureToImage()
+        assertTrue(labelImage.alphaAt(labelImage.width / 2, labelImage.height / 2) >= 0.7f)
+        assertTrue(labelImage.alphaAt(labelImage.width / 2, 1) >= 0.7f)
         val sliderImageDuring = onNodeWithTag(sliderTag).captureToImage()
         assertTrue(
             sliderImageDuring.opaquePixelCount() > 0,
