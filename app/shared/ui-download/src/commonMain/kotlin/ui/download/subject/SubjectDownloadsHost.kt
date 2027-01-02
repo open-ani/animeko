@@ -59,7 +59,6 @@ internal fun SubjectDownloadsHost(
         pauseAll = presenter::pauseAll,
         resumeAll = presenter::resumeAll,
         reload = presenter::reload,
-        moveToFront = presenter::moveToFront,
     )
     request?.let { dialogState ->
         SubjectDownloadRequestDialogs(

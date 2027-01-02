@@ -71,10 +71,6 @@ data class DownloadSnapshot(
      * 已排队或正在执行的操作, `null` 表示空闲.
      */
     val operation: DownloadOperation?,
-    /**
-     * 在下载队列中排队时为排队的位置 (从 1 开始), 否则为 `null`. 见 [MediaCache.queuePosition].
-     */
-    val queuePosition: Int? = null,
 ) {
     val isBusy: Boolean get() = operation != null
 }
@@ -124,8 +120,7 @@ class MediaDownload internal constructor(
                     cache.state,
                     cache.canPlay,
                     queuedOperation,
-                    cache.queuePosition,
-                ) { (stats, speed), state, canPlay, operation, queuePosition ->
+                ) { (stats, speed), state, canPlay, operation ->
                     DownloadSnapshot(
                         id = id,
                         metadata = metadata,
@@ -137,7 +132,6 @@ class MediaDownload internal constructor(
                         mediaSourceId = origin.mediaSourceId,
                         engineKey = engineKey,
                         operation = operation,
-                        queuePosition = queuePosition,
                     )
                 },
             )

@@ -15,7 +15,6 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.TypeConverters
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -52,18 +51,6 @@ interface HttpDownloader : AutoCloseable {
      */
     val receivedBytesFlow: Flow<Long>
         get() = downloadStatesFlow.map { states -> states.sumOf { it.downloadedBytes } }
-
-    /**
-     * 正在排队的任务: 有分片在等待连接, 并且没有分片正在下载. 值为它排队的位置, 从 1 开始. 不排队的实现始终为空.
-     */
-    val queuePositions: Flow<Map<DownloadId, Int>>
-        get() = flowOf(emptyMap())
-
-    /**
-     * 设置任务的优先级, 数值越小越先分到连接; 没有设置的任务排在最后. 只影响之后空出的连接, 不打断已经开始的请求.
-     * 可以在任务创建前设置. 不排队的实现忽略.
-     */
-    suspend fun setPriority(downloadId: DownloadId, priority: Long) {}
 
     /**
      * Initialize this downloader. Should be called before starting downloads.
@@ -361,11 +348,7 @@ data class SegmentEncryptionInfo(
 
 @Serializable
 data class DownloadOptions(
-    /**
-     * 一个任务同时等待连接或正在下载的分片数. 实际同时下载的分片数还受下载器每个 host 的连接数限制,
-     * 这个值要比后者大: 见 [SegmentRequestScheduler].
-     */
-    val maxConcurrentSegments: Int = 12,
+    val maxConcurrentSegments: Int = 3,
     val segmentRetryCount: Int = 3,
     val connectTimeoutMs: Long = 30_000,
     val readTimeoutMs: Long = 30_000,

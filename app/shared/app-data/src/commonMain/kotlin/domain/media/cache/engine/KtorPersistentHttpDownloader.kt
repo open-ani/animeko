@@ -40,23 +40,14 @@ import me.him188.ani.utils.platform.isDesktop
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 
-// 所有任务的请求共用的上限, 同一 host 的分片另有 maxSegmentRequestsPerHost 的限制. 移动端限制同时占用的线程与连接数.
+// 桌面端允许 40 个文件各下载 3 个分片. 移动端限制同时占用的线程与连接数.
 private val maxCacheRequests = if (currentPlatform().isDesktop()) 128 else 64
-
-// 同一 host 同时下载的分片数, 由下载器按任务的优先级分配.
-private val maxSegmentRequestsPerHost =
-    if (currentPlatform().isDesktop()) KtorHttpDownloader.DEFAULT_MAX_SEGMENT_REQUESTS_PER_HOST else 4
-
-// 引擎自己的每 host 上限要比分片的上限高, 否则多出的请求在引擎里先来先到地排队, 下载器定的顺序不起作用.
-// 播放列表、密钥与 Range 探测不参与下载器的排队, 也要留出余量.
-private const val ENGINE_MAX_REQUESTS_PER_HOST = 16
 
 // Ktor 的 OkHttp 引擎在自己的调度器上阻塞读取响应体. 即使每个请求都在等待数据,
 // 引擎也有额外的并发额度用于处理取消和收尾. 写文件的协程与网络读取分开调度.
 private val cacheNetworkDispatcher = Dispatchers.IO_.limitedParallelism(maxCacheRequests + 8)
 
-fun HttpClientProvider.getMediaDownloadClient(): ScopedHttpClient =
-    get(maxRequestsPerHost = ENGINE_MAX_REQUESTS_PER_HOST, engineDispatcher = cacheNetworkDispatcher)
+fun HttpClientProvider.getMediaDownloadClient(): ScopedHttpClient = get(engineDispatcher = cacheNetworkDispatcher)
 
 /**
  * A persistent version of [me.him188.ani.utils.httpdownloader.KtorHttpDownloader] that automatically:
@@ -82,7 +73,6 @@ class KtorPersistentHttpDownloader(
     parentScope = scope,
     ioDispatcher = ioDispatcher,
     maxConcurrentRequests = maxCacheRequests,
-    maxSegmentRequestsPerHost = maxSegmentRequestsPerHost,
     mediaFileVerifier = mediaFileVerifier,
 ) {
     override suspend fun init() {

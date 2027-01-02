@@ -9,8 +9,6 @@
 
 package me.him188.ani.app.domain.media.download
 
-import androidx.datastore.core.DataStore
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -28,8 +26,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import me.him188.ani.app.data.persistent.MemoryDataStore
 import me.him188.ani.app.domain.media.cache.EpisodeCacheStatus
 import me.him188.ani.app.domain.media.cache.MediaCache
 import me.him188.ani.app.domain.media.cache.MediaCacheState
@@ -42,8 +38,6 @@ import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.MediaCacheMetadata
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.utils.coroutines.flows.flowOfEmptyList
-import me.him188.ani.utils.logging.logger
-import me.him188.ani.utils.logging.warn
 
 /**
  * 聚合各 [MediaCacheStorage] 的持久化下载, 为每条记录维持稳定的 [MediaDownload] 实例, 提供创建、删除与查询入口. 与应用同生命周期.
@@ -51,10 +45,6 @@ import me.him188.ani.utils.logging.warn
 class MediaDownloadManager(
     val storages: List<MediaCacheStorage>,
     override val backgroundScope: CoroutineScope,
-    /**
-     * 用户调整过的下载顺序, 见 [moveToFront].
-     */
-    private val queueOrderStore: DataStore<DownloadQueueOrders> = MemoryDataStore(DownloadQueueOrders.Empty),
 ) : HasBackgroundScope {
     /**
      * 每个存储都给出首个列表后才有首个元素. 存储在启动时异步恢复记录, 恢复完成前列表可能为空.
@@ -82,33 +72,6 @@ class MediaDownloadManager(
      */
     val downloads: StateFlow<List<MediaDownload>> =
         loadedDownloads.stateIn(backgroundScope, SharingStarted.Eagerly, emptyList())
-
-    init {
-        // 把队列顺序交给各下载的引擎, 由引擎决定先下哪个.
-        backgroundScope.launch {
-            combine(loadedDownloads, queueOrderStore.data) { downloads, orders -> downloads to orders }
-                .collect { (downloads, orders) ->
-                    for (download in downloads) {
-                        try {
-                            download.cache.setQueueOrder(orders.orderOf(download.id, download.metadata.creationTime))
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            logger.warn(e) { "Failed to set the queue order of $download" }
-                        }
-                    }
-                }
-        }
-    }
-
-    /**
-     * 把 [ids] 对应的下载移到下载队列最前, 它们之间保持原来的先后. 顺序会持久化.
-     */
-    suspend fun moveToFront(ids: Collection<String>) {
-        val current = downloads.value.map { it.id to it.metadata.creationTime }
-        val targets = ids.toSet()
-        queueOrderStore.updateData { it.movedToFront(current, targets) }
-    }
 
     fun downloadsForSubject(subjectId: Int): Flow<List<MediaDownload>> {
         val subjectKey = subjectId.toString()
@@ -219,8 +182,6 @@ class MediaDownloadManager(
         if (isEmpty()) flowOfEmptyList() else combine(map { it.snapshot }) { it.toList() }
 
     companion object {
-        private val logger = logger<MediaDownloadManager>()
-
         /**
          * 本地数据源不允许有多个实例. 必须是 Factory:MediaSource:Instance = 1:1:1 的关系.
          */

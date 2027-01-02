@@ -28,14 +28,12 @@ import me.him188.ani.app.ui.download.DownloadManagementTestTags
 import me.him188.ani.app.tools.toProgress
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
-import me.him188.ani.app.ui.lang.Lang
-import me.him188.ani.app.ui.lang.cache_episode_move_to_front
 import me.him188.ani.app.ui.lang.cache_episode_pause_download
-import me.him188.ani.app.ui.lang.cache_episode_status_queued
-import me.him188.ani.app.ui.lang.cache_episode_watched_progress
-import me.him188.ani.app.ui.lang.cache_filter_status_finished
 import me.him188.ani.app.ui.lang.cache_management_more_actions
 import me.him188.ani.app.ui.lang.cache_subject_delete
+import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.cache_episode_watched_progress
+import me.him188.ani.app.ui.lang.cache_filter_status_finished
 import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.utils.platform.annotations.TestOnly
 import org.jetbrains.compose.resources.getString
@@ -113,61 +111,5 @@ class DownloadRowUiTest {
         onNodeWithText(metadataText, useUnmergedTree = true).assertExists()
         onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
             .assertCountEquals(0)
-    }
-
-    @Test
-    fun `queued download shows its position and can be moved to the front`() = runAniComposeUiTest {
-        val episode = createTestDownloadItem(1, initialState = DownloadStatus.IN_PROGRESS).copy(queuePosition = 2)
-        var moved = 0
-        val queuedText = runBlocking { getString(Lang.cache_episode_status_queued, 2) }
-        val moveToFront = runBlocking { getString(Lang.cache_episode_move_to_front) }
-        setContent {
-            ProvideCompositionLocalsForPreview {
-                DownloadRow(
-                    episode = episode,
-                    mediaSourceInfoProvider = null,
-                    selectionMode = false,
-                    selected = false,
-                    onToggleSelected = {},
-                    onEnterSelection = {},
-                    onPlay = {},
-                    onResume = {},
-                    onPause = {},
-                    onDelete = {},
-                    onViewDetail = null,
-                    onMoveToFront = { moved++ },
-                )
-            }
-        }
-        onNodeWithText(queuedText).assertExists()
-        onNodeWithText(episode.speedText!!).assertDoesNotExist()
-        onNodeWithContentDescription(runBlocking { getString(Lang.cache_management_more_actions) }).performClick()
-        onNodeWithText(moveToFront).performClick()
-        runOnIdle { assertEquals(1, moved) }
-    }
-
-    @Test
-    fun `finished download has no move to front action`() = runAniComposeUiTest {
-        val episode = createTestDownloadItem(1, initialState = DownloadStatus.COMPLETED, progress = 1f.toProgress())
-        setContent {
-            ProvideCompositionLocalsForPreview {
-                DownloadRow(
-                    episode = episode,
-                    mediaSourceInfoProvider = null,
-                    selectionMode = false,
-                    selected = false,
-                    onToggleSelected = {},
-                    onEnterSelection = {},
-                    onPlay = {},
-                    onResume = {},
-                    onPause = {},
-                    onDelete = {},
-                    onViewDetail = null,
-                    onMoveToFront = {},
-                )
-            }
-        }
-        onNodeWithContentDescription(runBlocking { getString(Lang.cache_management_more_actions) }).performClick()
-        onNodeWithText(runBlocking { getString(Lang.cache_episode_move_to_front) }).assertDoesNotExist()
     }
 }
