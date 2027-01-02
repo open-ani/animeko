@@ -91,6 +91,18 @@ $env:ANI_DISALLOW_PROJECT_DIRECTORIES_FALLBACK = "true"
 Write-Host "Running Ani.exe..."
 $process = Start-Process -FilePath $aniExe.FullName -Wait -PassThru
 
+# Ani.exe has no console, so what the test reports is only in its log file.
+$logFile = Join-Path $env:APPDATA "Him188\Ani\data\logs\app.log"
+if (Test-Path -Path $logFile) {
+    $lineCount = if ($process.ExitCode -ne 0) { 100 } else { 5 }
+    Write-Host "--- Last $lineCount lines of $logFile ---"
+    Get-Content -Path $logFile -Tail $lineCount -Encoding UTF8 | ForEach-Object { Write-Host $_ }
+    Write-Host "---"
+}
+else {
+    Write-Host "No log file at $logFile"
+}
+
 if ($process.ExitCode -ne 0) {
     Write-Error "Ani.exe exited with code $($process.ExitCode)."
     exit $process.ExitCode

@@ -32,6 +32,7 @@ import me.him188.ani.utils.io.toKtPath
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
+import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.Platform
 import me.him188.ani.utils.platform.currentPlatformDesktop
 import me.him188.ani.utils.platform.isLinux
@@ -191,6 +192,7 @@ object TestTasks {
     private fun checkWindowsNativeInput(): Int {
         return when (val result = WindowsNativeInputVerification.runAll()) {
             is WindowsNativeInputVerificationResult.Passed -> {
+                result.retried.forEach { logger.warn { "Windows native input verification retried $it" } }
                 logger.info { "Windows native input verification passed: ${result.scenarios}" }
                 0
             }
