@@ -14,6 +14,34 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class HlsPtsContinuityTest {
+    @Test
+    fun `preserves earliest anchor in a tie with missing probes and nonsequential ids`() {
+        val groups = listOf(
+            Group(20, 20_000, 100_000),
+            Group(50, 1_000, null),
+            Group(40, 20_000, 1_000),
+        )
+        assertEquals(HlsPtsContinuity.Verdict(setOf(40), setOf(20)), HlsPtsContinuity.classify(groups))
+    }
+
+    @Test
+    fun `accepts both tolerance boundaries across a missing probe and an unrelated group`() {
+        val groups = listOf(
+            Group(0, 8_000, 100_000),
+            Group(1, 3_000, null),
+            Group(2, 1_000, 1_470),
+            Group(3, 8_000, 113_000),
+            Group(4, 8_000, 119_000),
+        )
+        assertEquals(HlsPtsContinuity.Verdict(setOf(2), setOf(0, 3, 4)), HlsPtsContinuity.classify(groups))
+    }
+
+    @Test
+    fun `long continuous timeline retains every group`() {
+        val groups = List(2_000) { Group(it, 8_000, 1_500L + it * 8_000) }
+        assertEquals(HlsPtsContinuity.Verdict(emptySet(), groups.indices.toSet()), HlsPtsContinuity.classify(groups))
+    }
+
     private fun detectAds(groups: List<Group>): Set<Int> = HlsPtsContinuity.classify(groups).ads
 
     @Test
