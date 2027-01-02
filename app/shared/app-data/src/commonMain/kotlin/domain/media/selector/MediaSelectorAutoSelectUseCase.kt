@@ -24,7 +24,7 @@ import org.koin.core.component.inject
 interface MediaSelectorAutoSelectUseCase : UseCase {
     /**
      * @param lastPlayed 之前稳定播放的在线资源来自哪里. 用户没有手动选过 Web 源时, 优先用它的源;
-     * 手动选的就是这个源时, 优先用它的线路.
+     * 手动选的就是这个源时, 优先用它的线路. 只在偏好在线资源时有效.
      * @return 这次自动选择的结果.
      */
     suspend operator fun invoke(
@@ -35,11 +35,12 @@ interface MediaSelectorAutoSelectUseCase : UseCase {
 }
 
 /**
- * 在线资源所属的数据源与线路.
+ * 在线资源所属的数据源, 条目页面与线路.
  *
+ * @param subjectName 源里的条目名, 即 [me.him188.ani.datasources.api.MediaProperties.subjectName].
  * @param alliance 线路名, 即 [me.him188.ani.datasources.api.MediaProperties.alliance].
  */
-data class PlayedWebLine(val mediaSourceId: String, val alliance: String)
+data class PlayedWebLine(val mediaSourceId: String, val subjectName: String?, val alliance: String)
 
 class MediaSelectorAutoSelectUseCaseImpl(
     private val koin: Koin = GlobalKoin,
@@ -63,12 +64,12 @@ class MediaSelectorAutoSelectUseCaseImpl(
         }
 
         val subjectId = session.request.first().subjectId.toIntOrNull()
-        val preferredSourceId = subjectId?.let { getPreferredWebMediaSource(it).first() } ?: lastPlayed?.mediaSourceId
         return MediaAutoSelector(mediaSelector).select(
             session,
             MediaAutoSelector.Config(
-                preferredSourceId = preferredSourceId,
-                preferredAlliance = lastPlayed?.takeIf { it.mediaSourceId == preferredSourceId }?.alliance,
+                preferredSourceId = subjectId?.let { getPreferredWebMediaSource(it).first() },
+                // 偏好 BT 时在线资源只是这一集没有 BT 的退路, 不能让之后的剧集也跳过 BT
+                lastPlayed = lastPlayed?.takeIf { settings.preferKind == MediaSourceKind.WEB },
                 web = if (settings.preferKind == MediaSourceKind.WEB) MediaAutoSelector.Web(
                     sourceTiers = getMediaSelectorSourceTiers().first(),
                     fastSelect = settings.fastSelectWebKind,

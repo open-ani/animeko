@@ -546,7 +546,7 @@ class MediaAutoSelectorWebTest {
     }
 
     @Test
-    fun `preferred line wins within the preferred source`() = runFetchMediaSelectorTestSuite {
+    fun `last played line wins within the remembered source`() = runFetchMediaSelectorTestSuite {
         initWeb()
         val (_, session, sources) = configureFetchSession {
             object {
@@ -557,15 +557,39 @@ class MediaAutoSelectorWebTest {
             media(kind = WEB, subjectName = "Example Series", alliance = "线路1"),
             media(kind = WEB, subjectName = "Example Series", alliance = "线路2"),
         )
+        val sourceId = sources.web1.instance.mediaSourceId
+        // 保存的偏好指向放不了的线路
+        preferenceApi.savedUserPreference.value = MediaPreference.Any.copy(alliance = "线路1", mediaSourceId = sourceId)
         launchSelection(
-            session, preferredSourceId = sources.web1.instance.mediaSourceId, preferredAlliance = "线路2",
+            session, preferredSourceId = sourceId, lastPlayed = PlayedWebLine(sourceId, "Example Series", "线路2"),
         )
         testScope().runCurrent()
         assertEquals("线路2", selector.selected.value?.properties?.alliance)
     }
 
     @Test
-    fun `preferred source is still used when it no longer has the preferred line`() = runFetchMediaSelectorTestSuite {
+    fun `remembered line is used when the last played line is gone`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val web1 by web()
+            }
+        }
+        sources.web1.complete(
+            media(kind = WEB, subjectName = "Example Series", alliance = "线路3"),
+            media(kind = WEB, subjectName = "Example Series", alliance = "线路1"),
+        )
+        val sourceId = sources.web1.instance.mediaSourceId
+        preferenceApi.savedUserPreference.value = MediaPreference.Any.copy(alliance = "线路1", mediaSourceId = sourceId)
+        launchSelection(
+            session, preferredSourceId = sourceId, lastPlayed = PlayedWebLine(sourceId, "Example Series", "线路2"),
+        )
+        testScope().runCurrent()
+        assertEquals("线路1", selector.selected.value?.properties?.alliance)
+    }
+
+    @Test
+    fun `last played source is still used when it no longer has the line`() = runFetchMediaSelectorTestSuite {
         initWeb()
         val (_, session, sources) = configureFetchSession {
             object {
@@ -575,11 +599,64 @@ class MediaAutoSelectorWebTest {
         }
         sources.web1.complete(media(kind = WEB, subjectName = "Example Series"))
         sources.web2.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+        val sourceId = sources.web2.instance.mediaSourceId
+        launchSelection(session, lastPlayed = PlayedWebLine(sourceId, "Example Series", "线路2"))
+        testScope().runCurrent()
+        assertEquals(sourceId, selector.selected.value?.mediaSourceId)
+    }
+
+    @Test
+    fun `last played page wins over another page with the same line`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val web1 by web()
+            }
+        }
+        sources.web1.complete(
+            media(kind = WEB, subjectName = "Example Series Dubbed", alliance = "线路2"),
+            media(kind = WEB, subjectName = "Example Series", alliance = "线路1"),
+        )
         launchSelection(
-            session, preferredSourceId = sources.web2.instance.mediaSourceId, preferredAlliance = "线路2",
+            session, lastPlayed = PlayedWebLine(sources.web1.instance.mediaSourceId, "Example Series", "线路2"),
         )
         testScope().runCurrent()
-        assertEquals(sources.web2.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
+        assertEquals("Example Series", selector.selected.value?.properties?.subjectName)
+    }
+
+    @Test
+    fun `last played fuzzy page is used directly`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val web1 by web { tier = 0 }
+                val web2 by web { tier = 3 }
+            }
+        }
+        sources.web1.complete(media(kind = WEB, subjectName = "Example Series"))
+        sources.web2.complete(media(kind = WEB, subjectName = "Example Series HD", alliance = "线路1"))
+        val sourceId = sources.web2.instance.mediaSourceId
+        launchSelection(session, lastPlayed = PlayedWebLine(sourceId, "Example Series HD", "线路1"))
+        testScope().runCurrent()
+        assertEquals(sourceId, selector.selected.value?.mediaSourceId)
+    }
+
+    @Test
+    fun `other fuzzy page of the last played source does not win over an exact match`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val web1 by web { tier = 0 }
+                val web2 by web { tier = 3 }
+            }
+        }
+        sources.web1.complete(media(kind = WEB, subjectName = "Example Series"))
+        sources.web2.complete(media(kind = WEB, subjectName = "Example Series Dubbed", alliance = "线路1"))
+        launchSelection(
+            session, lastPlayed = PlayedWebLine(sources.web2.instance.mediaSourceId, "Example Series", "线路1"),
+        )
+        testScope().runCurrent()
+        assertEquals(sources.web1.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
     }
 
     private fun FetchMediaSelectorTestSuite.initWeb() {
@@ -594,14 +671,14 @@ class MediaAutoSelectorWebTest {
     private fun FetchMediaSelectorTestSuite.launchSelection(
         session: MediaFetchSession,
         preferredSourceId: String? = null,
-        preferredAlliance: String? = null,
+        lastPlayed: PlayedWebLine? = null,
         exactAfter: Duration = 5.seconds,
         fuzzyAfter: Duration = 15.seconds,
         fastSelect: Boolean = true,
     ): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         MediaAutoSelector(selector).select(session, MediaAutoSelector.Config(
             preferredSourceId = preferredSourceId,
-            preferredAlliance = preferredAlliance,
+            lastPlayed = lastPlayed,
             web = MediaAutoSelector.Web(
                 sourceTiers = preferenceApi.sourceTiers!!,
                 fastSelect = fastSelect,

@@ -613,6 +613,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
     private suspend fun TestScope.selectedInNextEpisodeAfterAutoSwitch(
         playFor: Duration,
         preferredSource: String? = null,
+        preference: MediaPreference = MediaPreference.Any,
         beforeSwitchEpisode: suspend (MediaSelector, Media) -> Unit = { _, _ -> },
     ): String? {
         val web1: CompletableDeferred<List<Media>>
@@ -622,9 +623,10 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
             web2 = suite.mediaSelectorTestBuilder.delayedMediaSource("web2")
             registerPerEpisodeBundles(suite)
             preferredWebMediaSource.value = preferredSource
+            // 自动选择启动时就读取设置, 所以要在创建播放状态之前设置
+            mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB, fastSelectWebKind = true)
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = preference
         }
-        mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB, fastSelectWebKind = true)
-        suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
         startMediaFetcher(state, testScope)
         val builder = suite.mediaSelectorTestBuilder
         val line2 = builder.createMedia("web2", alliance = "线路2").copy(mediaId = "web2.line2")
@@ -681,10 +683,56 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
 
     @Test
     fun `next episode keeps the line that played when its source was chosen manually`() = runTest {
+        // 手动选择会把线路和源一起写入偏好
         assertEquals(
             "web2.line2",
-            selectedInNextEpisodeAfterAutoSwitch(playFor = 31.seconds, preferredSource = "web2"),
+            selectedInNextEpisodeAfterAutoSwitch(
+                playFor = 31.seconds, preferredSource = "web2",
+                preference = MediaPreference.Any.copy(alliance = "线路1", mediaSourceId = "web2"),
+            ),
         )
+    }
+
+    @Test
+    fun `next episode uses the source that played when the saved preference names another one`() = runTest {
+        // 记忆的源查询失败后只删除源的记忆, 条目偏好里仍是它
+        assertEquals(
+            "web2.line2",
+            selectedInNextEpisodeAfterAutoSwitch(
+                playFor = 31.seconds,
+                preference = MediaPreference.Any.copy(alliance = "线路1", mediaSourceId = "web1"),
+            ),
+        )
+    }
+
+    @Test
+    fun `preferring BT ignores the web source that played when BT was missing`() = runTest {
+        val bt: CompletableDeferred<List<Media>>
+        val web: CompletableDeferred<List<Media>>
+        val (testScope, suite, state) = createCase { _, suite ->
+            bt = suite.mediaSelectorTestBuilder.delayedMediaSource("bt", kind = MediaSourceKind.BitTorrent)
+            web = suite.mediaSelectorTestBuilder.delayedMediaSource("web")
+            registerPerEpisodeBundles(suite)
+            mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.BitTorrent)
+            suite.mediaSelectorTestBuilder.mediaSelectorSettings.value = mediaSelectorSettings.value
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+        }
+        startMediaFetcher(state, testScope)
+        val builder = suite.mediaSelectorTestBuilder
+        web.complete(listOf(builder.createMedia("web")))
+        runCurrent()
+        val selector = state.mediaSelectorFlow.filterNotNull().first()
+        selector.selectTemporarily(builder.createMedia("web"), SelectTrigger.AUTO_STARTUP)
+        advanceTimeBy(31.seconds)
+        runCurrent()
+
+        state.switchEpisode(initialEpisodeId + 1)
+        runCurrent()
+        assertNull(state.mediaSelectorFlow.filterNotNull().first().selected.value) // 仍在等 BT
+        bt.complete(listOf(builder.createMedia("bt", kind = MediaSourceKind.BitTorrent)))
+        runCurrent()
+        assertEquals("bt", state.mediaSelectorFlow.filterNotNull().first().selected.value?.mediaSourceId)
+        testScope.cancel()
     }
 
     private fun startMediaFetcher(

@@ -125,7 +125,9 @@ class AutoSelectExtension(
                         SelectOrigin.MANUAL -> lastPlayedWebLine = null
                         SelectOrigin.AUTOMATIC -> if (media.kind == MediaSourceKind.WEB && !LocalFileMedia.isLocalFile(media)) {
                             awaitStablePlayback()
-                            lastPlayedWebLine = PlayedWebLine(media.mediaSourceId, media.properties.alliance)
+                            lastPlayedWebLine = PlayedWebLine(
+                                media.mediaSourceId, media.properties.subjectName, media.properties.alliance,
+                            )
                         }
 
                         SelectOrigin.BROWSE_MEMORY, null -> {}
