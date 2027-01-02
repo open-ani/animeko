@@ -10,9 +10,12 @@
 package me.him188.ani.app.videoplayer.ui.gesture
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +32,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import me.him188.ani.app.ui.framework.AniComposeUiTest
 import me.him188.ani.app.ui.framework.assertScreenshot
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
+import me.him188.ani.app.videoplayer.ui.gesture.GestureIndicatorState.State.BRIGHTNESS
+import me.him188.ani.app.videoplayer.ui.gesture.GestureIndicatorState.State.FAST_FORWARD
+import me.him188.ani.app.videoplayer.ui.gesture.GestureIndicatorState.State.VOLUME
 import org.openani.mediamp.InternalForInheritanceMediampApi
 import org.openani.mediamp.features.PlaybackSpeed
 import kotlin.test.Test
@@ -55,6 +61,8 @@ class LongPressFastSkipTest {
         val fastSkip = PlayerFastSkipState(speed, indicator, fastForwardSpeed = 2.5f).fastSkipState
         val visible = mutableStateOf(true)
         val pointerType = mutableStateOf(PointerType.Touch)
+        val brightness = TestLevelController()
+        val volume = TestLevelController()
 
         fun assertRestored(expectedUpdates: List<Float>) {
             assertEquals(1.3f, speed.value)
@@ -63,7 +71,20 @@ class LongPressFastSkipTest {
         }
     }
 
-    private fun runGestureTest(block: AniComposeUiTest.(Fixture) -> Unit) = runAniComposeUiTest {
+    private class TestLevelController : LevelController {
+        private var currentLevel = 0.5f
+        override val range = 0f..1f
+        override val level: Float get() = currentLevel
+
+        override fun setLevel(level: Float) {
+            currentLevel = level
+        }
+    }
+
+    private fun runGestureTest(
+        withLevelControls: Boolean = false,
+        block: AniComposeUiTest.(Fixture) -> Unit,
+    ) = runAniComposeUiTest {
         val fixture = Fixture()
         setContent {
             MaterialTheme {
@@ -74,12 +95,35 @@ class LongPressFastSkipTest {
                             .longPressFastSkip(fixture.fastSkip, SkipDirection.FORWARD, fixture.pointerType.value),
                         contentAlignment = Alignment.Center,
                     ) {
+                        if (withLevelControls) {
+                            val canAdjust = !fixture.indicator.visible || fixture.indicator.state != FAST_FORWARD
+                            Row {
+                                LevelControl("brightness", fixture.brightness, fixture.indicator, BRIGHTNESS, canAdjust)
+                                LevelControl("volume", fixture.volume, fixture.indicator, VOLUME, canAdjust)
+                            }
+                        }
                         GestureIndicator(fixture.indicator)
                     }
                 }
             }
         }
         block(fixture)
+    }
+
+    @Composable
+    private fun LevelControl(
+        tag: String,
+        controller: TestLevelController,
+        indicator: GestureIndicatorState,
+        type: GestureIndicatorState.State,
+        enabled: Boolean,
+    ) {
+        Box(
+            Modifier.size(160.dp).testTag(tag).swipeLevelControlWithIndicator(
+                controller, 48.dp, Orientation.Vertical, indicator, enabled = enabled,
+                setup = { indicator.state = type },
+            ),
+        )
     }
 
     private fun AniComposeUiTest.startLongPress(fixture: Fixture) {
@@ -96,6 +140,36 @@ class LongPressFastSkipTest {
         startLongPress(fixture)
         onNodeWithTag("target").performTouchInput { up() }
         runOnIdle { fixture.assertRestored(listOf(2.5f, 1.3f)) }
+    }
+
+    @Test
+    fun `vertical drags adjust both levels immediately after fast forward`() = runGestureTest(withLevelControls = true) { fixture ->
+        for ((tag, controller, type) in listOf(
+            Triple("brightness", fixture.brightness, BRIGHTNESS),
+            Triple("volume", fixture.volume, VOLUME),
+        )) {
+            startLongPress(fixture)
+            onNodeWithTag("target").performTouchInput { up() }
+            val control = onNodeWithTag(tag)
+            control.performTouchInput {
+                down(center)
+                moveTo(center - Offset(0f, height / 6f))
+            }
+            runOnIdle {
+                assertEquals(1.3f, fixture.speed.value)
+                assertEquals(0.5f, controller.level)
+                assertEquals(type, fixture.indicator.state)
+                assertTrue(fixture.indicator.visible)
+            }
+            control.performTouchInput {
+                moveTo(center - Offset(0f, height * 0.48f))
+                up()
+            }
+            runOnIdle {
+                assertTrue(controller.level > 0.5f)
+                assertFalse(fixture.indicator.visible)
+            }
+        }
     }
 
     @Test
