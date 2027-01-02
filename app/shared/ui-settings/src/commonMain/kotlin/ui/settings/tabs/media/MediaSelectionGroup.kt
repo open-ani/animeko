@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Hd
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.SubtitlesOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +27,7 @@ import androidx.compose.ui.util.fastAll
 import me.him188.ani.app.data.models.preference.MediaPreference
 import me.him188.ani.app.data.models.preference.MediaSelectorSettings
 import me.him188.ani.app.data.models.preference.VideoResolverSettings
+import me.him188.ani.app.domain.media.selector.filter.ExcludedAllianceMatcher
 import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.lang.Lang
@@ -47,6 +49,8 @@ import me.him188.ani.app.ui.lang.settings_media_cache_ttl_30min
 import me.him188.ani.app.ui.lang.settings_media_cache_ttl_5min
 import me.him188.ani.app.ui.lang.settings_media_cache_ttl_6h
 import me.him188.ani.app.ui.lang.settings_media_cache_ttl_none
+import me.him188.ani.app.ui.lang.settings_media_excluded_alliance
+import me.him188.ani.app.ui.lang.settings_media_excluded_alliance_description
 import me.him188.ani.app.ui.lang.settings_media_fast_select_web
 import me.him188.ani.app.ui.lang.settings_media_fast_select_web_description
 import me.him188.ani.app.ui.lang.settings_media_hide_no_subtitle
@@ -253,6 +257,32 @@ internal fun SettingsScope.MediaSelectionGroup(
                         alliancePatterns = new.split(",", "，").map { it.trim() },
                     ),
                 )
+            },
+            sanitizeValue = { it.replace("，", ",") },
+        )
+
+        HorizontalDividerItem()
+
+        val excludedAllianceRegexes by remember(state) {
+            derivedStateOf { state.defaultMediaPreference.excludedAlliancePatterns?.joinToString() ?: "" }
+        }
+        TextFieldItem(
+            value = excludedAllianceRegexes,
+            title = { Text(stringResource(Lang.settings_media_excluded_alliance)) },
+            description = {
+                Text(stringResource(Lang.settings_media_excluded_alliance_description))
+            },
+            icon = { Icon(Icons.Outlined.SubtitlesOff, null) },
+            placeholder = { Text(textNone) },
+            onValueChangeCompleted = { new ->
+                state.defaultMediaPreferenceState.update(
+                    state.defaultMediaPreference.copy(
+                        excludedAlliancePatterns = parseAlliancePatterns(new),
+                    ),
+                )
+            },
+            isErrorProvider = { value ->
+                parseAlliancePatterns(value)?.any { !ExcludedAllianceMatcher.isValidPattern(it) } == true
             },
             sanitizeValue = { it.replace("，", ",") },
         )
@@ -527,3 +557,9 @@ fun autoCacheDescription(sliderValue: Float) = when (sliderValue) {
     else -> stringResource(Lang.settings_media_auto_cache_partial, sliderValue.toInt()) +
             stringResource(Lang.settings_media_auto_cache_space, 600.megaBytes * sliderValue)
 }
+
+/**
+ * 把逗号分隔的输入拆成规则列表, 去掉空白项. 没有规则时返回 `null`.
+ */
+private fun parseAlliancePatterns(text: String): List<String>? =
+    text.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }

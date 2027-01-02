@@ -105,6 +105,12 @@ sealed class MediaExclusionReason {
     data object MediaWithoutSubtitle : MediaExclusionReason()
 
     /**
+     * 资源的字幕组在用户的排除名单中
+     * @see me.him188.ani.app.data.models.preference.MediaPreference.excludedAlliancePatterns
+     */
+    data object ExcludedAlliance : MediaExclusionReason()
+
+    /**
      * 当前平台的播放器不支持播放该资源
      * @see
      */

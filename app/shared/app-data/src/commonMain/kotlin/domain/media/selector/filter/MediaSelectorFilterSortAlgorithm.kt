@@ -122,11 +122,12 @@ class MediaSelectorFilterSortAlgorithm {
 
         val subjectNames = NormalizedNames(context.subjectInfo?.allNames.orEmpty() + sourceNamePages.names)
         val seriesSubjectNames = NormalizedNames(context.subjectSeriesInfo?.seriesSubjectNamesWithoutSelf.orEmpty().toList())
+        val excludedAlliances = ExcludedAllianceMatcher.create(preference.excludedAlliancePatterns)
 
         return list.map { media ->
             filterMedia(
                 media, preference, settings, context, mediaListFilterContext, seasonFilterContext, episodeMatch, splitSeasonMatcher,
-                subjectNames, seriesSubjectNames, sourceNamePages, mappedSourceNamePages,
+                subjectNames, seriesSubjectNames, sourceNamePages, mappedSourceNamePages, excludedAlliances,
             )
         }
     }
@@ -217,6 +218,7 @@ class MediaSelectorFilterSortAlgorithm {
         seriesSubjectNames: NormalizedNames,
         sourceNamePages: NormalizedNames,
         mappedSourceNamePages: NormalizedNames,
+        excludedAlliances: ExcludedAllianceMatcher,
     ): MaybeExcludedMedia {
         val mediaSubjectName = media.properties.subjectName
         val mediaSubjectNameOrOriginalTitle = mediaSubjectName ?: media.originalTitle
@@ -265,6 +267,11 @@ class MediaSelectorFilterSortAlgorithm {
         }
 
         if (media.isLocalCache()) return include() // 本地缓存总是要显示
+
+        // 先于其他规则: 用户明确不想要的字幕组, 排除原因就是这一条
+        if (excludedAlliances.matches(media.properties.alliance)) {
+            return exclude(MediaExclusionReason.ExcludedAlliance)
+        }
 
         if (settings.hideSingleEpisodeForCompleted
             && context.subjectFinished == true // 还未加载到剧集信息时, 先显示

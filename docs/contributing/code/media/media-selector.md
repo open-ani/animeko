@@ -203,6 +203,12 @@ Sealed class [`MaybeExcludedMedia`][MaybeExcludedMedia] 表示一个可能被排
 共用页面上的集已经由数据源对到了条目的剧集上，第 0 条规则对它只认 `sort`，不按 `ep` 或特别篇同号放宽，
 也不套用拆分季的规则。专属页面照常对集，包括拆分季：下发的名字说明页面是谁的，不说明它怎么编号。
 
+**排除的字幕组**：资源的字幕组（`Media.properties.alliance`）匹配用户在设置里填写的排除名单
+（默认偏好的 `MediaPreference.excludedAlliancePatterns`）时，以 `MediaExclusionReason.ExcludedAlliance` 排除。
+每项按正则表达式不区分大小写地查找；空白项忽略，不是合法正则的项按字面匹配，见 `ExcludedAllianceMatcher`。
+这条规则排在本地缓存豁免之后、其余规则之前：已缓存的资源不受影响，被排除时原因就是这一条。
+和其他按偏好过滤的原因一样，被排除的资源不参与自动选择，展开“显示已被排除的资源”后仍可手动选择。
+
 `MediaSelector.subjectCandidates` 跳过第 0 条规则、保留其余规则与排序，
 提供整个条目的候选，供[批量下载](media-downloads.md#添加下载)按线路规划各集的资源，
 以及 BT 资源页取消按集筛选时展示。
