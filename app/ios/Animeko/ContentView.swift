@@ -63,17 +63,28 @@ class MyUIViewController : UIViewController {
 	}
 }
 
+private final class StatusBarState: ObservableObject {
+    static let shared = StatusBarState()
+    @Published var hidden = false
+}
+
 struct ContentView: View {
 	let app: AniIosApplication
+    @ObservedObject private var statusBarState = StatusBarState.shared
 	
 	var body: some View {
 		ComposeView(app: app)
 			.ignoresSafeArea(.all)
+            .statusBarHidden(statusBarState.hidden)
 		// .ignoresSafeArea(.keyboard)
 	}
 }
 
 class SwiftBridgeImpl : ISwiftBridge {
+    func setStatusBarHidden(hidden: Bool) {
+        StatusBarState.shared.hidden = hidden
+    }
+
     func createEnhancedPlayerView(player: AVPlayer, onUnavailable: @escaping () -> Void) -> UIView {
         EnhancedPlayerView(player: player, onUnavailable: onUnavailable)
     }
