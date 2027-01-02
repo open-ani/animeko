@@ -27,7 +27,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -53,6 +55,7 @@ import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorAutoSelectUseCase
 import me.him188.ani.app.domain.media.selector.MediaSelectorAutoSelectUseCaseImpl
 import me.him188.ani.app.domain.media.selector.MediaSelectorSourceTiers
+import me.him188.ani.app.domain.media.selector.PlayedWebLine
 import me.him188.ani.app.domain.media.selector.ReplayBrowseMemoryUseCase
 import me.him188.ani.app.domain.media.selector.ReplayMissReason
 import me.him188.ani.app.domain.media.selector.ReplayResult
@@ -61,6 +64,7 @@ import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
 import me.him188.ani.app.domain.mediasource.GetPreferredWebMediaSourceUseCase
 import me.him188.ani.app.domain.settings.GetMediaSelectorSettingsFlowUseCase
 import me.him188.ani.datasources.api.CachedMedia
+import me.him188.ani.datasources.api.DefaultMedia
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.source.MediaSourceKind
@@ -79,6 +83,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
@@ -122,9 +129,13 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         suite.registerComponent<MediaSelectorAutoSelectUseCase> {
             val impl = MediaSelectorAutoSelectUseCaseImpl(koin)
             object : MediaSelectorAutoSelectUseCase {
-                override suspend fun invoke(session: MediaFetchSession, mediaSelector: MediaSelector): MediaAutoSelectOutcome {
+                override suspend fun invoke(
+                    session: MediaFetchSession,
+                    mediaSelector: MediaSelector,
+                    lastPlayed: PlayedWebLine?,
+                ): MediaAutoSelectOutcome {
                     autoSelectCalls++
-                    return impl(session, mediaSelector)
+                    return impl(session, mediaSelector, lastPlayed)
                 }
             }
         }
@@ -497,15 +508,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
                     }
                 }
             }
-            suite.registerComponent<CreateMediaFetchSelectBundleFlowUseCase> {
-                CreateMediaFetchSelectBundleFlowUseCase { infoBundleFlow ->
-                    val builder = suite.mediaSelectorTestBuilder
-                    val fetchSession = builder.createMediaFetchSession(builder.createMediaFetcher())
-                    infoBundleFlow.distinctUntilChanged().map { info ->
-                        info?.let { MediaFetchSelectBundle(fetchSession, builder.createMediaSelector(fetchSession)) }
-                    }
-                }
-            }
+            registerPerEpisodeBundles(suite)
         }
         try {
             context.state.mediaSelectorFlow.filterNotNull().first()
@@ -515,6 +518,21 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         } finally {
             context.scope.cancel()
             directory.deleteRecursively()
+        }
+    }
+
+    /**
+     * 每集有自己的 MediaSelector, 共用一个查询会话, 与生产一致.
+     */
+    private fun registerPerEpisodeBundles(suite: EpisodePlayerTestSuite) {
+        suite.registerComponent<CreateMediaFetchSelectBundleFlowUseCase> {
+            CreateMediaFetchSelectBundleFlowUseCase { infoBundleFlow ->
+                val builder = suite.mediaSelectorTestBuilder
+                val fetchSession = builder.createMediaFetchSession(builder.createMediaFetcher())
+                infoBundleFlow.distinctUntilChanged().map { info ->
+                    info?.let { MediaFetchSelectBundle(fetchSession, builder.createMediaSelector(fetchSession)) }
+                }
+            }
         }
     }
 
@@ -585,6 +603,136 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
             web1.complete(listOf(online))
             awaitSelectedTitle(state, online.originalTitle)
         }
+    }
+
+    /**
+     * 第一集自动选中 web1, 然后自动换到 web2 的第二条线路并播放 [playFor], 再换到下一集.
+     *
+     * @return 下一集自动选中的资源.
+     */
+    private suspend fun TestScope.selectedInNextEpisodeAfterAutoSwitch(
+        playFor: Duration,
+        preferredSource: String? = null,
+        preference: MediaPreference = MediaPreference.Any,
+        beforeSwitchEpisode: suspend (MediaSelector, Media) -> Unit = { _, _ -> },
+    ): String? {
+        val web1: CompletableDeferred<List<Media>>
+        val web2: CompletableDeferred<List<Media>>
+        val (testScope, suite, state) = createCase { _, suite ->
+            web1 = suite.mediaSelectorTestBuilder.delayedMediaSource("web1")
+            web2 = suite.mediaSelectorTestBuilder.delayedMediaSource("web2")
+            registerPerEpisodeBundles(suite)
+            preferredWebMediaSource.value = preferredSource
+            // 自动选择启动时就读取设置, 所以要在创建播放状态之前设置
+            mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB, fastSelectWebKind = true)
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = preference
+        }
+        startMediaFetcher(state, testScope)
+        val builder = suite.mediaSelectorTestBuilder
+        val line2 = builder.createMedia("web2", alliance = "线路2").copy(mediaId = "web2.line2")
+        web1.complete(listOf(builder.createMedia("web1")))
+        web2.complete(listOf(builder.createMedia("web2", alliance = "线路1").copy(mediaId = "web2.line1"), line2))
+        runCurrent()
+        val selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertEquals(preferredSource ?: "web1", selector.selected.value?.mediaSourceId)
+
+        selector.selectTemporarily(line2, SelectTrigger.AUTO_ERROR_SWITCH)
+        runCurrent()
+        assertTrue(suite.player.state.value.isPlaying)
+        advanceTimeBy(playFor)
+        runCurrent()
+        beforeSwitchEpisode(selector, line2)
+        runCurrent()
+
+        state.switchEpisode(initialEpisodeId + 1)
+        runCurrent()
+        val newSelector = state.mediaSelectorFlow.filterNotNull().first()
+        assertNotSame(selector, newSelector)
+        return newSelector.selected.value?.mediaId.also { testScope.cancel() }
+    }
+
+    @Test
+    fun `next episode uses the line that played for a while`() = runTest {
+        assertEquals("web2.line2", selectedInNextEpisodeAfterAutoSwitch(playFor = 31.seconds))
+    }
+
+    @Test
+    fun `next episode ignores a source that only played briefly`() = runTest {
+        assertEquals("web1.1", selectedInNextEpisodeAfterAutoSwitch(playFor = 10.seconds))
+    }
+
+    @Test
+    fun `next episode is matched as usual after a manual choice`() = runTest {
+        // 手动选择只对本集有效的资源 (没有写入偏好), 即使来自播放过的源
+        assertEquals(
+            "web1.1",
+            selectedInNextEpisodeAfterAutoSwitch(playFor = 31.seconds) { selector, line2 ->
+                selector.selectTemporarily((line2 as DefaultMedia).copy(mediaId = "web2.temp"))
+                advanceTimeBy(1.minutes)
+            },
+        )
+    }
+
+    @Test
+    fun `next episode prefers the manually chosen source over the one that played`() = runTest {
+        assertEquals(
+            "web1.1",
+            selectedInNextEpisodeAfterAutoSwitch(playFor = 31.seconds, preferredSource = "web1"),
+        )
+    }
+
+    @Test
+    fun `next episode keeps the line that played when its source was chosen manually`() = runTest {
+        // 手动选择会把线路和源一起写入偏好
+        assertEquals(
+            "web2.line2",
+            selectedInNextEpisodeAfterAutoSwitch(
+                playFor = 31.seconds, preferredSource = "web2",
+                preference = MediaPreference.Any.copy(alliance = "线路1", mediaSourceId = "web2"),
+            ),
+        )
+    }
+
+    @Test
+    fun `next episode uses the source that played when the saved preference names another one`() = runTest {
+        // 记忆的源查询失败后只删除源的记忆, 条目偏好里仍是它
+        assertEquals(
+            "web2.line2",
+            selectedInNextEpisodeAfterAutoSwitch(
+                playFor = 31.seconds,
+                preference = MediaPreference.Any.copy(alliance = "线路1", mediaSourceId = "web1"),
+            ),
+        )
+    }
+
+    @Test
+    fun `preferring BT ignores the web source that played when BT was missing`() = runTest {
+        val bt: CompletableDeferred<List<Media>>
+        val web: CompletableDeferred<List<Media>>
+        val (testScope, suite, state) = createCase { _, suite ->
+            bt = suite.mediaSelectorTestBuilder.delayedMediaSource("bt", kind = MediaSourceKind.BitTorrent)
+            web = suite.mediaSelectorTestBuilder.delayedMediaSource("web")
+            registerPerEpisodeBundles(suite)
+            mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.BitTorrent)
+            suite.mediaSelectorTestBuilder.mediaSelectorSettings.value = mediaSelectorSettings.value
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+        }
+        startMediaFetcher(state, testScope)
+        val builder = suite.mediaSelectorTestBuilder
+        web.complete(listOf(builder.createMedia("web")))
+        runCurrent()
+        val selector = state.mediaSelectorFlow.filterNotNull().first()
+        selector.selectTemporarily(builder.createMedia("web"), SelectTrigger.AUTO_STARTUP)
+        advanceTimeBy(31.seconds)
+        runCurrent()
+
+        state.switchEpisode(initialEpisodeId + 1)
+        runCurrent()
+        assertNull(state.mediaSelectorFlow.filterNotNull().first().selected.value) // 仍在等 BT
+        bt.complete(listOf(builder.createMedia("bt", kind = MediaSourceKind.BitTorrent)))
+        runCurrent()
+        assertEquals("bt", state.mediaSelectorFlow.filterNotNull().first().selected.value?.mediaSourceId)
+        testScope.cancel()
     }
 
     private fun startMediaFetcher(

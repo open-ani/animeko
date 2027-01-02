@@ -10,9 +10,13 @@
 package me.him188.ani.app.domain.player.extension
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.him188.ani.app.data.models.episode.EpisodeInfo
@@ -27,9 +31,11 @@ import me.him188.ani.app.domain.media.selector.MediaAutoSelectOutcome
 import me.him188.ani.app.domain.media.selector.MediaAutoSelectReason
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorAutoSelectUseCase
+import me.him188.ani.app.domain.media.selector.PlayedWebLine
 import me.him188.ani.app.domain.media.selector.ReplayBrowseMemoryUseCase
 import me.him188.ani.app.domain.media.selector.ReplayMissReason
 import me.him188.ani.app.domain.media.selector.ReplayResult
+import me.him188.ani.app.domain.media.selector.SelectOrigin
 import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.domain.media.selector.UnsafeOriginalMediaAccess
 import me.him188.ani.app.domain.player.analytics.PlayFlowEpisode
@@ -62,6 +68,8 @@ import kotlin.time.TimeMark
  * 接着播本地文件: 用户在本播放页用本地文件 ([LocalFileMedia]) 看一集后换集, 如果同一文件夹里有新一集的文件, 就直接播放它.
  * 同一集的 bundle 重建时 (例如条目信息更新) 继续播放原来的文件. 用户换成其他资源后不再接着播.
  *
+ * 自动选择优先用本播放页里最近稳定播放过的源和线路 ([lastPlayedWebLine]): 前一集自动换过源时, 不必再从失败的源开始逐个试.
+ *
  * 本任务挂在 session 的 sessionScope 下, 未捕获的异常会包成 ExtensionException 并终止任务, 之后本集及每次 bundle 重建都失去自动选择;
  * 所以缓存检查与回放都自行捕获非取消异常, 失败只是退回自动选择.
  *
@@ -86,6 +94,13 @@ class AutoSelectExtension(
 
     private class PlayedLocalFile(val media: Media, val episode: EpisodeInfo)
 
+    /**
+     * 本播放页里自动选中且连续播放了 [STABLE_PLAYBACK_DURATION] 的在线资源所属的源与线路, 取最近的一个.
+     * 跨集保留, 不保存到偏好. 用户手动选择资源时清除.
+     */
+    @Volatile
+    private var lastPlayedWebLine: PlayedWebLine? = null
+
     override fun onStart(
         episodeSession: EpisodeSession,
         backgroundTaskScope: ExtensionBackgroundTaskScope
@@ -98,6 +113,24 @@ class AutoSelectExtension(
                         PlayedLocalFile(media, episodeInfo)
                     } else {
                         null
+                    }
+                }
+            }
+        }
+        backgroundTaskScope.launch("TrackPlayedWebLine") {
+            episodeSession.fetchSelectFlow.filterNotNull().collectLatest { fetchSelect ->
+                fetchSelect.mediaSelector.selected.filterNotNull().collectLatest { media ->
+                    when (fetchSelect.mediaSelector.selectedOriginOf(media)) {
+                        // 用户不想用自动选的源. 手动选的源由偏好记住; 临时选择只对本集有效, 下一集照常自动匹配
+                        SelectOrigin.MANUAL -> lastPlayedWebLine = null
+                        SelectOrigin.AUTOMATIC -> if (media.kind == MediaSourceKind.WEB && !LocalFileMedia.isLocalFile(media)) {
+                            awaitStablePlayback()
+                            lastPlayedWebLine = PlayedWebLine(
+                                media.mediaSourceId, media.properties.subjectName, media.properties.alliance,
+                            )
+                        }
+
+                        SelectOrigin.BROWSE_MEMORY, null -> {}
                     }
                 }
             }
@@ -123,13 +156,26 @@ class AutoSelectExtension(
                             && !hasLocalCacheForEpisode(fetchSelect.mediaFetchSession, fetchSelect.mediaSelector)
                             && replayBrowseMemory(episodeInfo, fetchSelect.mediaSelector, report)
                     if (!replayed) {
-                        report.onAutoSelected(mediaSelectorAutoSelectUseCase(fetchSelect.mediaFetchSession, fetchSelect.mediaSelector))
+                        report.onAutoSelected(
+                            mediaSelectorAutoSelectUseCase(
+                                fetchSelect.mediaFetchSession, fetchSelect.mediaSelector, lastPlayedWebLine,
+                            ),
+                        )
                     }
                 } finally {
                     report.recordIfNeeded()
                 }
             }
         }
+    }
+
+    private suspend fun awaitStablePlayback() {
+        context.player.state.map { it.isPlaying }.distinctUntilChanged().transformLatest { isPlaying ->
+            if (isPlaying) {
+                delay(STABLE_PLAYBACK_DURATION)
+                emit(Unit)
+            }
+        }.first()
     }
 
     /**
@@ -323,6 +369,11 @@ class AutoSelectExtension(
 
     companion object : EpisodePlayerExtensionFactory<AutoSelectExtension> {
         private val CACHE_CHECK_TIMEOUT = 2.seconds
+
+        /**
+         * 连续播放 (不暂停, 不缓冲) 这么久才算这个源能用.
+         */
+        private val STABLE_PLAYBACK_DURATION = 30.seconds
         private val logger = logger<AutoSelectExtension>()
 
         override fun create(context: PlayerExtensionContext, koin: Koin): AutoSelectExtension {
