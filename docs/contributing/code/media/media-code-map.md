@@ -124,8 +124,8 @@
    `VideoLoadingState.OpenTimedOut` 失败并由它换源；否则继续等待。不用于投屏、BT 与本地文件。
 
    桌面端在打开网络资源前还会由 `PlaybackProxyConfigurator` 把应用的代理设置传给 mpv（`http-proxy` 选项）。
-   绕过规则按打开的地址判断，HLS 的分片沿用同一结果；SOCKS 代理 mpv 不支持，播放时直连；用户的自定义 mpv 选项里有
-   `http-proxy` 时以它为准。Android 和 iOS 的播放器由系统处理代理。
+   绕过规则按打开的地址判断，HLS 的分片沿用同一结果；mpv 不支持 SOCKS 代理，此时经本机的 `SocksHttpProxyRelay` 转发；
+   用户的自定义 mpv 选项里有 `http-proxy` 时以它为准。Android 和 iOS 的播放器由系统处理代理。
 
 每次选择都带 `SelectTrigger`（`SelectEvent.trigger`），区分自动匹配页、BT 页、手动查找、拖入文件、TV 与启动时 / 失败换源的自动选择。
 整个流程的埋点见 [播放加载流程埋点](../analytics-play-flow.md)。
