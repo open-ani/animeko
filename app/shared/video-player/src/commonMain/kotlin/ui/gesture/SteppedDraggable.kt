@@ -45,7 +45,7 @@ enum class StepDirection {
     BACKWARD,
 }
 
-private class SteppedDraggableStateImpl(
+internal class SteppedDraggableStateImpl(
     @MainThread private val onStep: (StepDirection) -> Unit,
     private val stepSizePx: Float,
 ) : SteppedDraggableState {
@@ -59,6 +59,7 @@ private class SteppedDraggableStateImpl(
             offset.y
         }
         currentOffset = startOffset
+        lastCallbackOffset = 0f
     }
 
     override fun onDragStopped(velocity: Float) {
