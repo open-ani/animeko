@@ -11,21 +11,29 @@ package me.him188.ani.app.domain.media.cache.engine
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
+import kotlinx.io.IOException
+import me.him188.ani.app.data.persistent.MemoryDataStore
 import me.him188.ani.app.data.persistent.database.dao.HttpCacheDownloadStateDao
 import me.him188.ani.app.domain.media.TestMediaList
+import me.him188.ani.app.domain.media.cache.storage.HttpMediaCacheStorage
+import me.him188.ani.app.domain.media.cache.storage.MediaCacheSave
 import me.him188.ani.app.domain.media.player.data.MediaDataProvider
 import me.him188.ani.app.domain.media.resolver.EpisodeMetadata
 import me.him188.ani.app.domain.media.resolver.MediaResolver
@@ -97,14 +105,7 @@ class HttpUrlRefreshTest {
         Path("/unused-test-downloads"),
         resolver,
         "test-storage",
-        object : HttpCacheDownloadStateDao {
-            override fun getAll() = flowOf(downloader.states.values.toList())
-            override suspend fun upsert(state: DownloadState) = Unit
-            override suspend fun updateStatus(id: DownloadId, status: DownloadStatus) = Unit
-            override suspend fun deleteAll() = Unit
-            override suspend fun deleteById(id: DownloadId) = Unit
-            override suspend fun getById(id: DownloadId) = downloader.states[id]
-        },
+        downloader.dao(),
         urlRefreshDelays = listOf(0.seconds, 1.minutes, 5.minutes),
     )
 
@@ -190,6 +191,47 @@ class HttpUrlRefreshTest {
     }
 
     @Test
+    fun `restoring downloads does not wait for the new urls`() = runTest {
+        val downloader = RejectingDownloader()
+        val resolver = CountingResolver()
+        val engine = engine(downloader, resolver)
+        val lastRun = CoroutineScope(backgroundScope.coroutineContext + Job())
+        val id = (engine.createCache(media, metadata, episodeMetadata, lastRun.coroutineContext) as HttpMediaCacheEngine.HttpMediaCache).downloadId
+        lastRun.cancel()
+        downloader.reject(id)
+        runCurrent()
+
+        val store = MemoryDataStore(listOf(MediaCacheSave(media, metadata, MediaCacheEngineKey.WebM3u)))
+        val storage = HttpMediaCacheStorage("test-storage", store, downloader.dao(), engine, "Test", backgroundScope.coroutineContext)
+        resolver.gate = CompletableDeferred() // 源站很慢
+        backgroundScope.launch { storage.restorePersistedCaches() }
+        // 恢复记录在 IO 线程上进行, 按真实时间等待.
+        val restored = withContext(Dispatchers.Default) {
+            withTimeout(10.seconds) { storage.listFlow.first { it.isNotEmpty() } }
+        }
+        assertEquals(1, restored.size)
+    }
+
+    @Test
+    fun `a refresh that fails is tried again`() = runTest {
+        val downloader = RejectingDownloader()
+        val resolver = CountingResolver()
+        val cache = engine(downloader, resolver).createCache(media, metadata, episodeMetadata, backgroundScope.coroutineContext)
+        val id = (cache as HttpMediaCacheEngine.HttpMediaCache).downloadId
+        downloader.replaceFailures = 1
+        downloader.reject(id)
+        runCurrent()
+        assertEquals(listOf("replace https://example.com/v2.mp4"), downloader.calls)
+
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(
+            listOf("replace https://example.com/v2.mp4", "replace https://example.com/v3.mp4", "resume"),
+            downloader.calls,
+        )
+    }
+
+    @Test
     fun `other failures are not refreshed`() = runTest {
         val downloader = RejectingDownloader()
         val resolver = CountingResolver()
@@ -247,6 +289,20 @@ private class RejectingDownloader : HttpDownloader {
     var segmentsPerResume = 0
     var maxSegments = 0
 
+    /**
+     * [replaceUrl] 还要抛出几次异常, 模拟写数据库失败.
+     */
+    var replaceFailures = 0
+
+    fun dao() = object : HttpCacheDownloadStateDao {
+        override fun getAll() = flowOf(states.values.toList())
+        override suspend fun upsert(state: DownloadState) = Unit
+        override suspend fun updateStatus(id: DownloadId, status: DownloadStatus) = Unit
+        override suspend fun deleteAll() = Unit
+        override suspend fun deleteById(id: DownloadId) = Unit
+        override suspend fun getById(id: DownloadId) = states[id]
+    }
+
     fun reject(id: DownloadId) {
         states[id] = states.getValue(id).copy(
             status = DownloadStatus.FAILED,
@@ -291,6 +347,10 @@ private class RejectingDownloader : HttpDownloader {
 
     override suspend fun replaceUrl(downloadId: DownloadId, url: String, headers: Map<String, String>): Boolean {
         calls += "replace $url"
+        if (replaceFailures > 0) {
+            replaceFailures--
+            throw IOException("disk full")
+        }
         states[downloadId] = states.getValue(downloadId).copy(url = url, requestHeaders = headers)
         return true
     }

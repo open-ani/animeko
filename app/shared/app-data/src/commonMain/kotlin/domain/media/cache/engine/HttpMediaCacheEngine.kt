@@ -399,10 +399,10 @@ class HttpMediaCacheEngine(
         }
 
         override suspend fun resume() {
-            // 用户手动继续时立即重新解析地址, 并重新计数.
+            // 地址被拒绝时立即重新解析, 并重新计数. 解析可能很久, 恢复记录时要调用这里, 不等结果.
             if (downloader.getState(downloadId)?.error?.code == DownloadErrorCode.URL_REJECTED) {
                 urlRefreshAttempts = 0
-                refreshUrl()
+                cacheScope.launch { refreshUrl() }
                 return
             }
             downloader.resume(downloadId)
@@ -414,20 +414,20 @@ class HttpMediaCacheEngine(
         private suspend fun refreshUrl() = urlRefreshLock.withLock {
             if (downloader.getState(downloadId)?.error?.code != DownloadErrorCode.URL_REJECTED) return@withLock
             logger.info { "The URL of $downloadId was rejected, resolving a new one" }
-            val mediaData = try {
-                mediaResolver.resolve(origin, metadata.toEpisodeMetadata()).open(cacheScope)
+            try {
+                val mediaData = mediaResolver.resolve(origin, metadata.toEpisodeMetadata()).open(cacheScope)
+                if (mediaData !is UriMediaData) {
+                    logger.warn { "The resolver gave ${mediaData::class.simpleName} for $downloadId, which cannot be downloaded" }
+                    return@withLock
+                }
+                if (downloader.replaceUrl(downloadId, mediaData.uri, mediaData.headers)) {
+                    downloader.resume(downloadId)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                logger.warn(e) { "Failed to resolve a new URL for $downloadId" }
-                return@withLock
-            }
-            if (mediaData !is UriMediaData) {
-                logger.warn { "The resolver gave ${mediaData::class.simpleName} for $downloadId, which cannot be downloaded" }
-                return@withLock
-            }
-            if (downloader.replaceUrl(downloadId, mediaData.uri, mediaData.headers)) {
-                downloader.resume(downloadId)
+                // 任务仍是地址被拒绝的状态, 按下一个等待时间再试.
+                logger.warn(e) { "Failed to refresh the URL of $downloadId" }
             }
         }
 
