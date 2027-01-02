@@ -10,9 +10,12 @@
 package me.him188.ani.app.domain.player.extension
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.him188.ani.app.data.models.episode.displayName
@@ -73,8 +76,14 @@ class RememberPlayProgressExtension(
             }
         }
 
+        @OptIn(ExperimentalCoroutinesApi::class)
         backgroundTaskScope.launch("PlaybackStateListener") {
-            context.player.state.collectLatest { state ->
+            // 忽略短于 1 秒的缓冲: 它恢复后状态与之前相同, 不会让下面的计时从头开始
+            val playerState = context.player.state.transformLatest { state ->
+                if (state.isBuffering && state.playWhenReady) delay(1.seconds)
+                emit(state)
+            }.distinctUntilChanged()
+            playerState.collectLatest { state ->
                 when {
                     state.isPlaying -> {
                         // 持续播放 5 秒后才保存, 之后每 [periodicReportInterval] 保存一次

@@ -210,6 +210,105 @@ class RememberPlayProgressExtensionTest : AbstractPlayerExtensionTest() {
     }
 
     @Test
+    fun `reports initial and periodic progress despite short buffering hiccups`() = runTest {
+        val (testScope, suite, state) = createCase(periodicReportInterval = 1.minutes)
+        advanceUntilIdle()
+
+        loadSelectedMedia(suite, state, advanceUntilSettled = false)
+        suite.player.seekTo(10_000)
+        runCurrent()
+
+        // 模拟播放器每 2 秒短暂缓冲 100ms, 累计播放 5 秒后应完成首次保存
+        repeat(3) {
+            advanceTimeBy(2_000)
+            runCurrent()
+            suite.player.injectStall(true)
+            advanceTimeBy(100)
+            runCurrent()
+            suite.player.injectStall(false)
+            runCurrent()
+        }
+        assertEquals(
+            listOf(10_000L),
+            repository.pendingOpsFlow.first()
+                .filterIsInstance<PlaybackHistoryPendingOp.Upsert>()
+                .map { it.positionMillis },
+        )
+
+        // 继续在 2 秒播放 / 100ms 缓冲交替下累计播放满 1 分钟, 应触发定期保存
+        suite.player.seekTo(70_000)
+        runCurrent()
+        repeat(30) {
+            advanceTimeBy(2_000)
+            runCurrent()
+            suite.player.injectStall(true)
+            advanceTimeBy(100)
+            runCurrent()
+            suite.player.injectStall(false)
+            runCurrent()
+        }
+        assertEquals(
+            listOf(70_000L),
+            repository.pendingOpsFlow.first()
+                .filterIsInstance<PlaybackHistoryPendingOp.Upsert>()
+                .map { it.positionMillis },
+        )
+
+        suite.player.pause()
+        runCurrent()
+        testScope.cancel()
+    }
+
+    @Test
+    fun `saves five seconds after playback resumes from a seek with two seconds of buffering`() = runTest {
+        val (testScope, suite, state) = createCase(periodicReportInterval = 1.minutes)
+        advanceUntilIdle()
+
+        loadSelectedMedia(suite, state, advanceUntilSettled = false)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertSingleSavedHistoryList(0)
+
+        // 跳转并经历 2 秒缓冲 (>= 1s), 恢复播放后应在 5 秒时保存新位置
+        suite.player.seekTo(15_000)
+        suite.player.injectStall(true)
+        advanceTimeBy(2_000)
+        runCurrent()
+        suite.player.injectStall(false)
+        runCurrent()
+
+        advanceTimeBy(4_999)
+        runCurrent()
+        assertSingleSavedHistoryList(0)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertSingleSavedHistoryList(15_000)
+
+        suite.player.pause()
+        runCurrent()
+        testScope.cancel()
+    }
+
+    @Test
+    fun `saves immediately when paused during short buffering`() = runTest {
+        val (testScope, suite, state) = createCase()
+        advanceUntilIdle()
+
+        loadSelectedMedia(suite, state)
+        suite.player.seekTo(8_000)
+        suite.player.injectStall(true)
+        advanceTimeBy(200)
+        runCurrent()
+
+        suite.player.pause()
+        runCurrent()
+        assertSingleSavedHistoryList(8_000)
+
+        testScope.cancel()
+    }
+
+    @Test
     fun `does nothing initially`() = runTest {
         val (testScope) = createCase()
         advanceUntilIdle()
