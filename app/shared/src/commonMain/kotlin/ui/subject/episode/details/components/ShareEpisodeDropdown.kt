@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalUriHandler
 import me.him188.ani.app.platform.LocalContext
 import me.him188.ani.app.platform.navigation.rememberAsyncBrowserNavigator
 import me.him188.ani.app.ui.episode.share.MediaShareData
@@ -51,7 +50,6 @@ fun ShareEpisodeDropdown(
 ) {
     val clipboard = LocalClipboard.current
     val scope = rememberAsyncHandler()
-    val uriHandler = LocalUriHandler.current
     val browserNavigator = rememberAsyncBrowserNavigator()
     val context = LocalContext.current
 
@@ -87,7 +85,7 @@ fun ShareEpisodeDropdown(
                 text = { Text(openDownloadText) },
                 onClick = {
                     onDismissRequest()
-                    uriHandler.openUri(download.uri)
+                    browserNavigator.intentActionView(context, download.uri)
                 },
                 leadingIcon = { Icon(Icons.Rounded.ArrowOutward, null) },
             )
@@ -120,7 +118,7 @@ fun ShareEpisodeDropdown(
                 text = { Text(openSourcePageText) },
                 onClick = {
                     onDismissRequest()
-                    uriHandler.openUri(websiteUrl)
+                    browserNavigator.intentActionView(context, websiteUrl)
                 },
                 leadingIcon = { Icon(Icons.Rounded.ArrowOutward, null) },
             )

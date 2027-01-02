@@ -25,8 +25,8 @@ import me.him188.ani.utils.io.inSystem
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-actual fun rememberLocalVideoFilePicker(onPicked: (LocalVideoFile) -> Unit): (() -> Unit)? {
-    val onPickedUpdated by rememberUpdatedState(onPicked)
+actual fun rememberLocalVideoFilePicker(onResult: (LocalVideoFile?) -> Unit): (() -> Unit)? {
+    val onResultUpdated by rememberUpdatedState(onResult)
     val launcher = rememberFilePickerLauncher(
         type = FileKitType.File(LocalFileMedia.VIDEO_EXTENSIONS),
         dialogSettings = FileKitDialogSettings(
@@ -34,7 +34,7 @@ actual fun rememberLocalVideoFilePicker(onPicked: (LocalVideoFile) -> Unit): (()
             parentWindow = LocalPlatformWindow.current.windowScope?.window,
         ),
     ) { file ->
-        file?.let { onPickedUpdated(LocalVideoFile.File(Path(it.absolutePath()).inSystem)) }
+        onResultUpdated(file?.let { LocalVideoFile.File(Path(it.absolutePath()).inSystem) })
     }
     return launcher::launch
 }

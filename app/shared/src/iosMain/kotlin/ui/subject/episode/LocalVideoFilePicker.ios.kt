@@ -15,4 +15,4 @@ import androidx.compose.runtime.Composable
  * iOS 暂未提供本地视频文件选择器.
  */
 @Composable
-actual fun rememberLocalVideoFilePicker(onPicked: (LocalVideoFile) -> Unit): (() -> Unit)? = null
+actual fun rememberLocalVideoFilePicker(onResult: (LocalVideoFile?) -> Unit): (() -> Unit)? = null

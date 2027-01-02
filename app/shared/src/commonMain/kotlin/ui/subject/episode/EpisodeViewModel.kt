@@ -337,7 +337,7 @@ open class EpisodeViewModel(
     context: Context,
     val getCurrentDate: () -> PackedDate = { PackedDate.now() },
     private val koin: Koin = GlobalKoin,
-) : KoinComponent, AbstractViewModel(), HasBackgroundScope {
+) : KoinComponent, AbstractViewModel(), HasBackgroundScope, LocalVideoFilePickerHost {
     // region dependencies
     private val playerStateFactory: MediampPlayerFactory<*> by inject()
     private val episodeCollectionRepository: EpisodeCollectionRepository by inject()
@@ -1466,6 +1466,24 @@ open class EpisodeViewModel(
             logger.info { "Playing local video: ${media.originalUrl}" }
             mediaSelector.selectTemporarily(media, trigger)
         }
+    }
+
+    private var pausedForLocalFilePicker = false
+
+    override fun onLocalFilePickerOpen() {
+        // 只管本机的播放: 投屏时电视上的播放不受手机上的文件选择器影响
+        pausedForLocalFilePicker = !playbackAutomationSuppressed.value && localPlayer.state.value.playWhenReady
+        if (pausedForLocalFilePicker) localPlayer.pause()
+    }
+
+    override fun onLocalFilePickerCancelled() {
+        if (pausedForLocalFilePicker) localPlayer.play()
+        pausedForLocalFilePicker = false
+    }
+
+    override fun onLocalFilePicked(file: LocalVideoFile) {
+        pausedForLocalFilePicker = false // 新资源打开后自动播放
+        playLocalVideoFile(file)
     }
 
     /**

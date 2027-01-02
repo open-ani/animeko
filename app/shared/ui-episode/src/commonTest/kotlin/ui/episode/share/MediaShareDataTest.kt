@@ -21,6 +21,7 @@ import org.openani.mediamp.source.UriMediaData
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class MediaShareDataTest {
     private fun media(download: ResourceLocation, originalUrl: String): Media = DefaultMedia(
@@ -63,18 +64,6 @@ class MediaShareDataTest {
     }
 
     @Test
-    fun `content uri does not throw and falls back to media download`() {
-        val localFile = ResourceLocation.LocalFile(
-            "content://com.android.externalstorage.documents/document/primary%3AMovies%2Fqa.mp4",
-        )
-        val data = MediaShareData.from(
-            media = media(localFile, "content://com.android.externalstorage.documents/document/primary%3AMovies%2Fqa.mp4"),
-            mediaData = UriMediaData("content://com.android.externalstorage.documents/document/primary%3AMovies%2Fqa.mp4"),
-        )
-        assertEquals(localFile, data.download)
-    }
-
-    @Test
     fun `content uri without media falls back to null`() {
         val data = MediaShareData.from(
             media = null,
@@ -84,13 +73,14 @@ class MediaShareDataTest {
     }
 
     @Test
-    fun `local file media created from content uri keeps local file download`() {
+    fun `picked content uri file has nothing to share`() {
         val media = LocalFileMedia.createFromContentUri(
             "content://com.android.externalstorage.documents/document/primary%3AMovies%2Fqa.mp4",
             displayName = "qa.mp4",
         )
-        val data = MediaShareData.from(media, UriMediaData(media.originalUrl))
-        assertEquals(media.download, data.download)
-        assertIs<ResourceLocation.LocalFile>(data.download)
+        // 打开前 mediaData 为 null, 此时也不能把地址交出去
+        for (mediaData in listOf(null, UriMediaData(media.originalUrl))) {
+            assertTrue(MediaShareData.from(media, mediaData).isEmpty)
+        }
     }
 }

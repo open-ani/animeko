@@ -104,6 +104,20 @@ class EpisodeVideoMediaSelectorSideSheetTest {
     }
 
     @Test
+    fun `every mode offers the local file in the mode menu`() = runAniComposeUiTest {
+        var localFileClicks = 0
+        for (mode in MediaSelectorMode.entries) {
+            render(mode, onRequestLocalFile = { localFileClicks++ })
+            awaitTag(MediaSelectorChromeTestTags.MODE_CHIP)
+            onNodeWithTag(MediaSelectorChromeTestTags.MODE_CHIP, useUnmergedTree = true).performClick()
+            awaitTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM)
+            onNodeWithTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM, useUnmergedTree = true).performClick()
+            awaitNoTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM)
+        }
+        assertEquals(MediaSelectorMode.entries.size, localFileClicks)
+    }
+
+    @Test
     fun `manual mode shows the manual page in the sheet with a single header`() = runAniComposeUiTest {
         render(MediaSelectorMode.MANUAL)
         onNodeWithTag(TAG_MEDIA_SELECTOR_SHEET, useUnmergedTree = true).assertExists()

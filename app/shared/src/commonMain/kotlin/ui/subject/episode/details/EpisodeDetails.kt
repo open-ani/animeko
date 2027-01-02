@@ -151,7 +151,7 @@ import me.him188.ani.app.ui.subject.details.SubjectDetailsScreen
 import me.him188.ani.app.ui.subject.details.state.SubjectDetailsStateLoader
 import me.him188.ani.app.ui.subject.details.state.createTestSubjectDetailsLoader
 import me.him188.ani.app.ui.subject.episode.EpisodePageLoadError
-import me.him188.ani.app.ui.subject.episode.LocalVideoFile
+import me.him188.ani.app.ui.subject.episode.LocalVideoFilePickerHost
 import me.him188.ani.app.ui.subject.episode.details.components.DanmakuMatchInfoGrid
 import me.him188.ani.app.ui.subject.episode.details.components.DanmakuSourceCard
 import me.him188.ani.app.ui.subject.episode.details.components.FavoriteIconButton
@@ -228,9 +228,9 @@ fun EpisodeDetails(
     danmakuListState: DanmakuListState? = null,
     onSetDanmakuQuality: (DanmakuQualityFilter) -> Unit = {},
     /**
-     * 选中本地视频文件后的回调. 为 null 时不显示「使用本地视频文件」按钮.
+     * 为 null 时不显示「使用本地视频文件」.
      */
-    onLocalFilePicked: ((LocalVideoFile) -> Unit)? = null,
+    localFilePickerHost: LocalVideoFilePickerHost? = null,
     /**
      * 入口按钮 (onClickManualSelect / onClickSwitchSource) 打开容器前调用一次; 宿主在这里锁存模式.
      */
@@ -557,14 +557,7 @@ fun EpisodeDetails(
         val showBt = sourceResults.btSources.isNotEmpty()
         val closeSelector = { showMediaSelector = false }
         val closeSelectorText = stringResource(Lang.subject_episode_close_selector)
-        val localFilePicker = if (onLocalFilePicked != null) {
-            rememberLocalVideoFilePicker { file ->
-                onLocalFilePicked(file)
-                closeSelector()
-            }
-        } else {
-            null
-        }
+        val localFilePicker = localFilePickerHost?.let { rememberLocalVideoFilePicker(it, onPicked = closeSelector) }
         // 侧边栏占满窗口高度. 窗口太矮 (手机横屏) 时手动查找与 BT 改开窗口级对话框, 规则与播放器侧边栏相同.
         // 关掉对话框回到侧边栏并把模式置回自动匹配, 否则侧边栏立刻又变回对话框; 选中播放后全部关闭.
         val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
@@ -584,6 +577,7 @@ fun EpisodeDetails(
                     onFetchRequestChange = onFetchRequestChange,
                     onRestartSource = onRestartSource,
                     manualBrowseState = manualBrowseState,
+                    onRequestLocalFile = localFilePicker,
                 )
             }
         } else if (atLeastMedium) {
@@ -610,7 +604,12 @@ fun EpisodeDetails(
                             )
                         },
                         actions = {
-                            MediaSelectorModeChip(mediaSelectorMode, onMediaSelectorModeChange, showBt = showBt)
+                            MediaSelectorModeChip(
+                                mediaSelectorMode,
+                                onMediaSelectorModeChange,
+                                showBt = showBt,
+                                onRequestLocalFile = localFilePicker,
+                            )
                             closeButton()
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -696,7 +695,12 @@ fun EpisodeDetails(
                             Modifier.weight(1f),
                             style = MaterialTheme.typography.titleLarge,
                         )
-                        MediaSelectorModeChip(mediaSelectorMode, onMediaSelectorModeChange, showBt = showBt)
+                        MediaSelectorModeChip(
+                            mediaSelectorMode,
+                            onMediaSelectorModeChange,
+                            showBt = showBt,
+                            onRequestLocalFile = localFilePicker,
+                        )
                     }
                 }
                 when (mediaSelectorMode) {

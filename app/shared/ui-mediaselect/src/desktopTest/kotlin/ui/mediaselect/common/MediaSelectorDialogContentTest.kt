@@ -40,6 +40,7 @@ import kotlin.test.assertEquals
 class MediaSelectorDialogContentTest {
     private var closed = 0
     private var played = 0
+    private var localFileRequested = 0
     private lateinit var selectorState: MediaSelectorState
 
     private fun AniComposeUiTest.render(mode: MediaSelectorMode, compact: Boolean) {
@@ -60,6 +61,7 @@ class MediaSelectorDialogContentTest {
                         onFetchRequestChange = {},
                         onRestartSource = {},
                         manualBrowseState = rememberTestManualBrowseState(),
+                        onRequestLocalFile = { localFileRequested++ },
                     )
                 }
             }
@@ -87,6 +89,20 @@ class MediaSelectorDialogContentTest {
         awaitTag(BtResourcesPageTestTags.ROOT)
         onNodeWithTag(MediaSelectorChromeTestTags.MODE_CHIP).assertIsDisplayed()
         onNodeWithTag(MediaSelectorDialogTestTags.CLOSE).assertIsDisplayed()
+    }
+
+    @Test
+    fun `mode menu requests a local file without closing the dialog`() = runAniComposeUiTest {
+        render(MediaSelectorMode.BT, compact = false)
+        awaitTag(BtResourcesPageTestTags.ROOT)
+        onNodeWithTag(MediaSelectorChromeTestTags.MODE_CHIP).performClick()
+        awaitTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM)
+        onNodeWithTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM).performClick()
+
+        assertEquals(1, localFileRequested)
+        // 选中文件后才由宿主关闭, 用户也可能在文件选择器里取消.
+        assertEquals(0, closed)
+        assertEquals(0, played)
     }
 
     @Test
