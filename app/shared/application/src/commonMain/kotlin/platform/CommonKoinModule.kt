@@ -55,6 +55,7 @@ import me.him188.ani.app.data.repository.episode.EpisodeCollectionRepository
 import me.him188.ani.app.data.repository.episode.EpisodeSubjectRepository
 import me.him188.ani.app.data.repository.episode.EpisodeCollectionSyncer
 import me.him188.ani.app.data.repository.player.PlaybackHistorySyncer
+import me.him188.ani.app.data.repository.subject.SubjectCollectionRepository
 import me.him188.ani.app.data.repository.repositoryModules
 import me.him188.ani.app.data.repository.torrent.peer.PeerFilterSubscriptionRepository
 import me.him188.ani.app.data.repository.user.AccessTokenSession
@@ -112,6 +113,8 @@ import me.him188.ani.app.domain.notification.NotificationBadgeManagerImpl
 import me.him188.ani.app.domain.mediasource.web.captcha.WebSourceCookieJar
 import me.him188.ani.app.domain.mediasource.web.captcha.WebSourceIdentityRegistry
 import me.him188.ani.app.domain.media.cache.PikPakWebM3uCacheMigration
+import me.him188.ani.app.domain.media.cache.DeleteSubjectCachesWhenDoneUseCase
+import me.him188.ani.app.domain.media.cache.DeleteSubjectCachesWhenDoneUseCaseImpl
 import me.him188.ani.app.domain.media.cache.engine.HttpMediaCacheEngine
 import me.him188.ani.app.domain.media.cache.engine.KtorPersistentHttpDownloader
 import me.him188.ani.app.domain.media.cache.engine.getMediaDownloadClient
@@ -136,6 +139,8 @@ import me.him188.ani.app.domain.torrent.TorrentManager
 import me.him188.ani.app.domain.update.UpdateManager
 import me.him188.ani.app.domain.watchtogether.LocalPlaybackBridge
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
+import me.him188.ani.app.domain.episode.PlayingEpisodeRegistry
+import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.app.domain.watchtogether.WatchTogetherManager
 import me.him188.ani.app.domain.usecase.useCaseModules
 import me.him188.ani.app.ui.subject.details.state.DefaultSubjectDetailsStateFactory
@@ -277,6 +282,20 @@ private fun KoinApplication.otherModules(
     }
     single<LocalPlaybackBridge> { LocalPlaybackBridge() }
     single<PlaybackAutomationGate> { PlaybackAutomationGate() }
+    single<PlayingEpisodeRegistry> { PlayingEpisodeRegistry() }
+    single<DeleteSubjectCachesWhenDoneUseCase> {
+        val subjectCollections = get<SubjectCollectionRepository>()
+        DeleteSubjectCachesWhenDoneUseCaseImpl(
+            settings = get<SettingsRepository>().mediaCacheSettings,
+            downloadManager = get(),
+            downloadOperations = get(),
+            playingEpisodes = get(),
+            isSubjectDone = { subjectId ->
+                subjectCollections.subjectCollectionFlow(subjectId).first().collectionType == UnifiedCollectionType.DONE
+            },
+            scope = coroutineScope,
+        )
+    }
     single { DlnaCastService(get(), get(), coroutineScope) }
     single<CastDeviceDiscovery> { get<DlnaCastService>().discovery }
     single<CastPlayerFactory> { get<DlnaCastService>().playerFactory }

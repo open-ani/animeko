@@ -17,4 +17,5 @@ actual fun SettingsScope.CacheDirectoryGroup(state: CacheDirectoryGroupState) {
     // TODO: IOS CacheDirectoryGroup
     DownloadQueueModeSettings(state.mediaCacheSettingsState)
     DanmakuCacheSettings(state)
+    DeleteCachesWhenSubjectDoneItem(state)
 }

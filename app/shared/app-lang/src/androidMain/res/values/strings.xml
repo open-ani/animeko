@@ -477,6 +477,8 @@
     <string name="settings_storage_backup_op_restore_warning">Importing settings will overwrite all app settings and cannot be undone. Proceed?</string>
     <string name="settings_storage_backup_op_restore_error">Clipboard content is invalid or not a settings backup</string>
     <string name="settings_storage_backup_op_restore_succees">Settings imported successfully</string>
+    <string name="settings_storage_delete_caches_when_subject_done">Delete caches after marking as watched</string>
+    <string name="settings_storage_delete_caches_when_subject_done_description">When you manually mark an anime as “Watched”, delete all of its caches on this device, including unfinished downloads. The episode being played is deleted after you leave the player.</string>
     <string name="settings_storage_danmaku_cache_strategy_title">Danmaku cache strategy</string>
     <string name="settings_storage_danmaku_cache_strategy_description_do_not_cache">Don’t cache danmakus, fetch from network on every play.</string>
     <string name="settings_storage_danmaku_cache_strategy_description_cache_on_collection_doing_media_play">Cache danmakus on playing episodes which subject collection state is watching. Delete danmaku caches if subject collection state changed to others.</string>

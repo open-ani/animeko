@@ -11,6 +11,7 @@ package me.him188.ani.app.data.models.preference
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import me.him188.ani.app.domain.media.cache.DeleteSubjectCachesWhenDoneUseCase
 import me.him188.ani.utils.httpdownloader.DownloadQueueMode
 
 
@@ -39,6 +40,12 @@ data class MediaCacheSettings(
      * @since 6.7.0
      */
     val downloadQueueMode: DownloadQueueMode = DownloadQueueMode.SMART,
+
+    /**
+     * 手动把条目标记为看过后删除它的全部缓存.
+     * @see DeleteSubjectCachesWhenDoneUseCase
+     */
+    val deleteCachesWhenSubjectDone: Boolean = false,
 
     @Suppress("PropertyName") @Transient val _placeholder: Int = 0,
 ) {
