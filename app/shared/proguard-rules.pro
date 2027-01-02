@@ -56,4 +56,7 @@
 -keepattributes LineNumberTable,SourceFile
 -renamesourcefileattribute SourceFile
 -keepnames class me.him188.ani.** { *; }
--keepnames class ** { *; } # Keep all names as this only increases pacakge size by a few MBs, but significantly helps with debugging.
+# 部分电视固件在 BOOTCLASSPATH 预置旧版 org.jsoup，Android 父优先类加载会遮蔽 APK 自带版本导致网页源全部失败 (#3804)。
+# 保留其余类名以便排障，只允许 R8 重命名 org.jsoup.** 并连同 R8 合成类一并放入自有中性包名 me.him188.ani.r8，避免与固件类冲突。
+-keepnames class !org.jsoup.**, ** { *; }
+-repackageclasses 'me.him188.ani.r8'
