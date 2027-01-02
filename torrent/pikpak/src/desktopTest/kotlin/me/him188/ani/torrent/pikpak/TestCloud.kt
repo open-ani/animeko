@@ -94,6 +94,7 @@ internal fun testEntry(
     onHandleCountChanged: suspend () -> Unit = {},
     kept: Boolean = false,
     persistKept: suspend (Boolean) -> Unit = {},
+    concurrency: Int = 2,
 ) = PikPakFileEntry(
     index = 0,
     length = length,
@@ -103,7 +104,7 @@ internal fun testEntry(
     parentCoroutineContext = Dispatchers.IO,
     meta = PikPakFileMeta(index = 0, pathInTorrent = path, gcid = gcid, length = length),
     cloudFactory = { storeProvider ->
-        FakeCloudSource(source, length, storeProvider, onPrepare).also(onCloud)
+        FakeCloudSource(source, length, storeProvider, onPrepare, concurrency).also(onCloud)
     },
     onHandleCountChanged = onHandleCountChanged,
     kept = kept,

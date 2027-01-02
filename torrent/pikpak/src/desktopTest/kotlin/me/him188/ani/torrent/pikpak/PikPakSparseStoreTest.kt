@@ -197,8 +197,35 @@ class PikPakSparseStoreTest {
         }
     }
 
+    @Test
+    fun `hasWritten is set before creating the data file even when a write fails`() = runBlocking {
+        val file = SystemPaths.createTempDirectory("sparse-written").resolve("ep.mkv")
+        val content = payload((block * 2).toInt())
+        var heldCalls = 0
+        val store = store(
+            file,
+            content.size.toLong(),
+            onHeld = { heldCalls++ },
+            openDataFile = { FailingWrite(openRandomAccessDataFile(it)) },
+        )
+        try {
+            assertFalse(store.hasWritten)
+            val error = runCatching { store.write("k", 0, blockOf(content, 0)) }.exceptionOrNull()
+            assertTrue(error is IOException)
+            assertTrue(file.exists(), "opening the handle created the data file")
+            assertEquals(0, heldCalls, "onHeld must not run after a failed write")
+            assertTrue(store.hasWritten, "store must record that it touched the data file")
+        } finally {
+            store.delete()
+        }
+    }
+
     /** A data file whose sync always fails: what reaches the kernel never reaches the medium. */
     private class NeverDurable(private val delegate: DataFile) : DataFile by delegate {
         override fun sync() = throw IOException("the device refused the sync")
+    }
+
+    private class FailingWrite(private val delegate: DataFile) : DataFile by delegate {
+        override fun write(buffer: ByteArray, offset: Int, length: Int) = throw IOException("simulated write failure")
     }
 }

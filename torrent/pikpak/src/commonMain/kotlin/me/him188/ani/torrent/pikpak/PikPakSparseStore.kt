@@ -102,6 +102,11 @@ internal class PikPakSparseStore(
     @Volatile
     private var closed = false
 
+    /** Whether [write] has created or written to [dataFile] in this store instance. */
+    @Volatile
+    var hasWritten: Boolean = false
+        private set
+
     private val scope = CoroutineScope(parentCoroutineContext + SupervisorJob(parentCoroutineContext[Job]))
 
     init {
@@ -144,6 +149,8 @@ internal class PikPakSparseStore(
         if (isHeld(block)) return
         withContext(Dispatchers.IO_) {
             ioMutex.withLock {
+                if (closed) throw IOException("the store for $dataFile is closed")
+                hasWritten = true
                 val opened = openHandle()
                 opened.seek(offset)
                 opened.write(bytes, 0, bytes.size)
