@@ -40,11 +40,16 @@ import me.him188.ani.app.data.network.EpisodeServiceImpl
 import me.him188.ani.app.data.network.SubjectService
 import me.him188.ani.app.data.persistent.database.AniDatabase
 import me.him188.ani.app.data.persistent.database.createTestAniDatabase
+import me.him188.ani.app.data.persistent.database.dao.EpisodeCollectionDao
 import me.him188.ani.app.data.persistent.database.dao.EpisodeCollectionEntity
 import me.him188.ani.app.data.persistent.database.dao.SubjectCollectionDao
 import me.him188.ani.app.data.persistent.database.dao.SubjectCollectionEntity
 import me.him188.ani.app.data.repository.episode.AnimeScheduleRepository
 import me.him188.ani.app.data.repository.episode.EpisodeCollectionRepository
+import me.him188.ani.app.domain.episode.EpisodeLink
+import me.him188.ani.app.domain.episode.EpisodeLinkDestination
+import me.him188.ani.app.domain.episode.EpisodeLinkResolution
+import me.him188.ani.app.domain.episode.ResolveEpisodeLinkUseCase
 import me.him188.ani.app.domain.session.SessionEvent
 import me.him188.ani.app.domain.session.SessionState
 import me.him188.ani.app.domain.session.SessionStateProvider
@@ -251,11 +256,26 @@ class SubjectCollectionRepositoryInvalidateTest {
         }
     }
 
+    private class HookedEpisodeCollectionDao(
+        private val delegate: EpisodeCollectionDao,
+        private val onUpsertWithEpisodes: () -> Unit,
+    ) : EpisodeCollectionDao by delegate {
+        override suspend fun upsertSubjectWithEpisodes(
+            subject: SubjectCollectionEntity,
+            episodes: List<EpisodeCollectionEntity>,
+        ) {
+            onUpsertWithEpisodes()
+            delegate.upsertSubjectWithEpisodes(subject, episodes)
+        }
+    }
+
     private class Fixture(
         val database: AniDatabase,
         val service: FakeSubjectService,
         val repository: SubjectCollectionRepository,
+        val episodeRepository: EpisodeCollectionRepository,
         val repositoryDao: HookedSubjectCollectionDao,
+        val episodeTypeFilters: MutableStateFlow<List<EpisodeType>>,
     ) {
         val dao: SubjectCollectionDao get() = database.subjectCollection()
     }
@@ -273,7 +293,8 @@ class SubjectCollectionRepositoryInvalidateTest {
             val service = FakeSubjectService()
             val episodeService = EpisodeServiceImpl(UnusedSubjectsApi, UnusedBangumiClient)
             val animeScheduleRepository = AnimeScheduleRepository(AnimeScheduleService(UnusedScheduleApi))
-            val getEpisodeTypeFiltersUseCase = GetEpisodeTypeFiltersUseCase { flowOf(EpisodeType.entries) }
+            val episodeTypeFilters = MutableStateFlow<List<EpisodeType>>(EpisodeType.entries)
+            val getEpisodeTypeFiltersUseCase = GetEpisodeTypeFiltersUseCase { episodeTypeFilters }
             val repositoryDao = HookedSubjectCollectionDao(database.subjectCollection())
             lateinit var repository: SubjectCollectionRepositoryImpl
             val episodeCollectionRepository = EpisodeCollectionRepository(
@@ -292,12 +313,12 @@ class SubjectCollectionRepositoryInvalidateTest {
                 episodeCollectionRepository = episodeCollectionRepository,
                 animeScheduleRepository = animeScheduleRepository,
                 episodeService = episodeService,
-                episodeCollectionDao = database.episodeCollection(),
+                episodeCollectionDao = HookedEpisodeCollectionDao(database.episodeCollection()) { repositoryDao.onUpserted() },
                 sessionManager = FakeSessionStateProvider(),
                 nsfwModeSettingsFlow = flowOf(NsfwMode.DISPLAY),
                 getEpisodeTypeFiltersUseCase = getEpisodeTypeFiltersUseCase,
             )
-            Fixture(database, service, repository, repositoryDao).block()
+            Fixture(database, service, repository, episodeCollectionRepository, repositoryDao, episodeTypeFilters).block()
         } finally {
             database.close()
         }
@@ -358,6 +379,7 @@ class SubjectCollectionRepositoryInvalidateTest {
                 episodeId = episodeId.toLong(),
                 subjectId = subjectId.toLong(),
                 sort = (index + 1).toString(),
+                ep = (index + 1).toString(),
                 type = AniEpisodeType.MAIN,
                 name = "ep",
                 nameCn = "第 ${index + 1} 集",
@@ -435,18 +457,22 @@ class SubjectCollectionRepositoryInvalidateTest {
         episodeId: Int,
         sort: Int,
         lastFetched: Long,
+        episodeType: EpisodeType? = EpisodeType.MainStory,
+        sortRaw: String = sort.toString(),
+        sortNumber: Float = sort.toFloat(),
+        selfCollectionType: UnifiedCollectionType = UnifiedCollectionType.DONE,
     ) = EpisodeCollectionEntity(
         subjectId = subjectId,
         episodeId = episodeId,
-        episodeType = EpisodeType.MainStory,
+        episodeType = episodeType,
         name = "ep",
-        nameCn = "第 $sort 集",
+        nameCn = "第 $sortRaw 集",
         airDate = PackedDate.Invalid,
         comment = 0,
         desc = "",
-        sort = EpisodeSort(sort),
-        sortNumber = sort.toFloat(),
-        selfCollectionType = UnifiedCollectionType.DONE,
+        sort = EpisodeSort(sortRaw),
+        sortNumber = sortNumber,
+        selfCollectionType = selfCollectionType,
         lastFetched = lastFetched,
     )
 
@@ -982,6 +1008,180 @@ class SubjectCollectionRepositoryInvalidateTest {
         }
         assertEquals(listOf(11, 12), database.episodeCollection().listIdBySubjectId(1).first())
         assertEquals(listOf(21), database.episodeCollection().listIdBySubjectId(2).first())
+    }
+
+    // endregion
+
+    // region 条目与剧集原子写入及单查询观察
+
+    @Test
+    fun `INV-26 冷缓存通过 subjectEpisodeCollectionInfosFlow first 解析剧集链接不会读到空剧集`() = runRepositoryTest(queryCoroutineContext = Dispatchers.IO) {
+        service.serverSubjects[400602] = serverSubject(400602, type = null, episodeIds = listOf(1001, 1002))
+        val resolve = ResolveEpisodeLinkUseCase(
+            getEpisodes = { id -> episodeRepository.subjectEpisodeCollectionInfosFlow(id).first().map { it.episodeInfo } },
+            getSubjectId = { null },
+        )
+        val resolution = withTimeout(10.seconds) {
+            resolve(EpisodeLink.Subject(400602, EpisodeSort(1)))
+        }
+        assertEquals(
+            EpisodeLinkResolution(EpisodeLinkDestination(400602, 1001)),
+            resolution,
+        )
+    }
+
+    @Test
+    fun `INV-27 未缓存条目首次发射必然包含剧集, 刷新同时移除服务端已删剧集`() = runRepositoryTest(queryCoroutineContext = Dispatchers.IO) {
+        service.serverSubjects[1] = serverSubject(1, episodeIds = listOf(11, 12))
+
+        val first = withTimeout(10.seconds) { repository.subjectCollectionFlow(1).first() }
+        assertEquals(listOf(11, 12), first.episodes.map { it.episodeId })
+
+        // 过期后服务端移除了 12、保留 11
+        dao.upsert(subject(1, lastFetched = 0))
+        service.serverSubjects[1] = serverSubject(1, episodeIds = listOf(11))
+        repository.subjectCollectionFlow(1).test {
+            // 先发射旧缓存 (含 11, 12)
+            assertEquals(listOf(11, 12), awaitItem().episodes.map { it.episodeId })
+            // 刷新完成后单事务覆盖并删除多余剧集
+            assertEquals(listOf(11), awaitItem().episodes.map { it.episodeId })
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `INV-28 过期条目刷新进行中标记剧集看过不触发第二次网络请求且保留看过状态`() = runRepositoryTest(queryCoroutineContext = Dispatchers.IO) {
+        dao.upsert(subject(1, lastFetched = 1000L))
+        database.episodeCollection().upsert(
+            listOf(episode(1, 11, sort = 1, lastFetched = 1000L, selfCollectionType = UnifiedCollectionType.WISH)),
+        )
+        // 服务端返回仍是未看 (null), 但本地刚标记的看过 (pending op) 应在事务内被重新套用
+        service.serverSubjects[1] = serverSubject(1, episodeIds = listOf(11)).let { s ->
+            s.copy(episodes = s.episodes.map { it.copy(collectionType = null) })
+        }
+        val gate = CompletableDeferred<Unit>()
+        service.gate = gate
+
+        repository.subjectCollectionFlow(1).test {
+            val cached = awaitItem()
+            assertEquals(UnifiedCollectionType.WISH, cached.episodes.single().collectionType)
+            assertEquals(1, withTimeout(5.seconds) { service.firstFetch.await() })
+
+            // 刷新挂起期间修改剧集看过状态
+            episodeRepository.setEpisodeCollectionType(1, 11, UnifiedCollectionType.DONE)
+            gate.complete(Unit)
+
+            // 等待刷新完成的新快照到达 (lastFetched 更新后不会再触发第二次拉取)
+            var latest = awaitItem()
+            while (latest.episodes.single().collectionType != UnifiedCollectionType.DONE ||
+                assertNotNull(dao.findById(1).first()).lastFetched == 1000L
+            ) {
+                latest = awaitItem()
+            }
+            delay(200)
+            assertEquals(listOf(1), service.fetchedSubjectIds)
+            assertEquals(UnifiedCollectionType.DONE, latest.episodes.single().collectionType)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `INV-29 离线过期缓存立即可用, 拉取失败或 404 后修改剧集均不触发第二次请求`() = runRepositoryTest(queryCoroutineContext = Dispatchers.IO) {
+        // 情况 A: 离线抛出网络异常 — 立即先发射过期缓存, 随后流因异常结束, 之后修改剧集不再请求
+        dao.upsert(subject(1, lastFetched = 1000L))
+        database.episodeCollection().upsert(
+            listOf(episode(1, 11, sort = 1, lastFetched = 1000L, selfCollectionType = UnifiedCollectionType.WISH)),
+        )
+        service.failingSubjectIds += 1
+        val gate = CompletableDeferred<Unit>()
+        service.gate = gate
+
+        repository.subjectCollectionFlow(1).test {
+            // 即使网络被 gate 卡住, 离线过期缓存也应立即发射
+            val cached = withTimeout(5.seconds) { awaitItem() }
+            assertEquals(1, cached.subjectId)
+            assertEquals(listOf(11), cached.episodes.map { it.episodeId })
+            gate.complete(Unit)
+            assertNotNull(awaitError())
+        }
+        episodeRepository.setEpisodeCollectionType(1, 11, UnifiedCollectionType.DONE)
+        delay(200)
+        assertEquals(listOf(1), service.fetchedSubjectIds)
+
+        // 情况 B: 服务端返回 null (404, 流保持存活) — 后续修改剧集正常发射新状态, 且不触发第二次网络请求
+        dao.upsert(subject(2, lastFetched = 1000L))
+        database.episodeCollection().upsert(
+            listOf(episode(2, 21, sort = 1, lastFetched = 1000L, selfCollectionType = UnifiedCollectionType.WISH)),
+        )
+        service.gate = null
+        service.fetchedSubjectIds.clear()
+
+        repository.subjectCollectionFlow(2).test {
+            assertEquals(UnifiedCollectionType.WISH, awaitItem().episodes.single().collectionType)
+            withTimeout(5.seconds) {
+                while (service.fetchedSubjectIds.isEmpty()) delay(10)
+            }
+            episodeRepository.setEpisodeCollectionType(2, 21, UnifiedCollectionType.DONE)
+            assertEquals(UnifiedCollectionType.DONE, awaitItem().episodes.single().collectionType)
+            delay(200)
+            assertEquals(listOf(2), service.fetchedSubjectIds)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `INV-30 剧集顺序与类型过滤和 filterBySubjectId 完全一致, 且过滤外剧集变化被 distinctUntilChanged 吸收`() =
+        runRepositoryTest(queryCoroutineContext = Dispatchers.IO) {
+            val now = currentTimeMillis()
+            dao.upsert(subject(1, lastFetched = now))
+            database.episodeCollection().upsert(
+                listOf(
+                    episode(1, 101, sort = 1, lastFetched = now, episodeType = EpisodeType.SP, sortRaw = "SP1"),
+                    episode(1, 102, sort = 10, lastFetched = now, episodeType = EpisodeType.MainStory, sortRaw = "10"),
+                    episode(1, 103, sort = 2, lastFetched = now, episodeType = EpisodeType.MainStory, sortRaw = "2"),
+                    episode(1, 104, sort = 1, lastFetched = now, episodeType = EpisodeType.MainStory, sortRaw = "1"),
+                    episode(1, 105, sort = 1, lastFetched = now, episodeType = EpisodeType.MainStory, sortRaw = "1.5", sortNumber = 1.5f),
+                    episode(1, 106, sort = 1, lastFetched = now, episodeType = EpisodeType.OP, sortRaw = "OP1"),
+                    episode(1, 107, sort = 1, lastFetched = now, episodeType = EpisodeType.ED, sortRaw = "ED1"),
+                    episode(1, 108, sort = 1, lastFetched = now, episodeType = null, sortRaw = "99"),
+                ),
+            )
+
+            // 全部类型: 与 filterBySubjectId 顺序一致且排除 null 类型
+            val expectedAll = database.episodeCollection().filterBySubjectId(1, EpisodeType.entries).first().map { it.episodeId }
+            val actualAll = repository.subjectCollectionFlow(1).first().episodes.map { it.episodeId }
+            assertEquals(listOf(104, 105, 103, 102, 101, 106, 107), expectedAll)
+            assertEquals(expectedAll, actualAll)
+
+            // 子集过滤 + distinctUntilChanged: 修改不在过滤列表中的 OP 剧集不会触发重复发射
+            val subset = listOf(EpisodeType.MainStory, EpisodeType.SP)
+            episodeTypeFilters.value = subset
+            val expectedSubset = database.episodeCollection().filterBySubjectId(1, subset).first().map { it.episodeId }
+            assertEquals(listOf(104, 105, 103, 102, 101), expectedSubset)
+
+            repository.subjectCollectionFlow(1).test {
+                assertEquals(expectedSubset, awaitItem().episodes.map { it.episodeId })
+                database.episodeCollection().updateSelfCollectionType(1, 106, UnifiedCollectionType.WISH)
+                delay(200)
+                expectNoEvents()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun `INV-31 未缓存条目服务端返回 404 后写入其他条目的剧集不会触发第二次请求`() = runRepositoryTest(queryCoroutineContext = Dispatchers.IO) {
+        val now = currentTimeMillis()
+        dao.upsert(subject(2, lastFetched = now))
+
+        repository.subjectCollectionFlow(1).test {
+            assertEquals(1, withTimeout(5.seconds) { service.firstFetch.await() })
+            // 写入另一个条目的剧集, 会让 episode_collection 表产生失效通知
+            database.episodeCollection().upsert(listOf(episode(2, 21, sort = 1, lastFetched = now)))
+            delay(200)
+            assertEquals(listOf(1), service.fetchedSubjectIds)
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     // endregion

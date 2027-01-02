@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -39,7 +38,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retry
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -65,6 +63,7 @@ import me.him188.ani.app.data.models.subject.Tag
 import me.him188.ani.app.data.models.subject.TmdbImage
 import me.him188.ani.app.data.network.EpisodeService
 import me.him188.ani.app.data.network.SubjectService
+import me.him188.ani.app.data.persistent.database.dao.EPISODE_COLLECTION_ORDER
 import me.him188.ani.app.data.persistent.database.dao.EpisodeCollectionDao
 import me.him188.ani.app.data.persistent.database.dao.EpisodeCollectionEntity
 import me.him188.ani.app.data.persistent.database.dao.SubjectCollectionDao
@@ -306,29 +305,36 @@ class SubjectCollectionRepositoryImpl(
     override fun subjectCollectionFlow(
         subjectId: Int
     ): Flow<SubjectCollectionInfo> = getEpisodeTypeFiltersUseCase().flatMapLatest { epTypes ->
-        subjectCollectionDao.findById(subjectId)
+        flow {
+            // 已经为哪个 lastFetched 拉取过. 剧集变化也会触发查询, 拉取期间标记看过或服务端返回 404 时, 同一份过期缓存不再拉取第二次
+            var refetchedExpiredAt: Long? = null
+            subjectCollectionDao.findWithEpisodesById(subjectId)
+                .distinctUntilChanged()
+                .collect { existing ->
+                    if (existing != null) {
+                        // 不管是不是过期都先 emit, 确保离线时能播放
+                        emit(existing)
+                    }
+                    val lastFetched = existing?.collection?.lastFetched
+                    if (existing == null || (existing.collection.isExpired() && refetchedExpiredAt != lastFetched)) {
+                        refetchedExpiredAt = lastFetched
+                        refetchSubjectCollection(subjectId)
+                        // TODO: 2025/5/24 handle subject not found
+                    } else if (!existing.collection.isExpired()) {
+                        refetchedExpiredAt = null
+                    }
+                }
+        }
             .restartOnNewLogin(sessionManager)
-            .transform { existing ->
-                if (existing != null) {
-                    // 不管是不是过期都先 emit, 确保离线时能播放
-                    emit(existing)
-                }
-
-                // 如果没有缓存, 则 fetch 然后插入 subject 缓存
-                if (existing == null || existing.isExpired()) {
-                    refetchSubjectCollection(subjectId)
-                    // TODO: 2025/5/24 handle subject not found 
-                }
+            .map { existing ->
+                val episodes = existing.episodesOfAnyType
+                    .filter { it.episodeType in epTypes }
+                    .sortedWith(EPISODE_COLLECTION_ORDER)
+                    .map { it.toEpisodeCollectionInfo() }
+                existing.collection to episodes
             }
-            .filterNotNull()
-            // 有 subject 缓存后才能从 episodeCollectionRepository fetch episodes
-            .combine(
-                episodeCollectionDao
-                    .filterBySubjectId(subjectId, epTypes)
-                    .map { list -> list.map { it.toEpisodeCollectionInfo() } }
-                    .distinctUntilChanged(),
-                nsfwModeSettingsFlow,
-            ) { entity, episodes, nsfwModeSettings ->
+            .distinctUntilChanged()
+            .combine(nsfwModeSettingsFlow) { (entity, episodes), nsfwModeSettings ->
                 entity.toSubjectCollectionInfo(
                     episodes = episodes,
                     currentDate = getCurrentDate(),
@@ -359,19 +365,9 @@ class SubjectCollectionRepositoryImpl(
         val episodeEntities = subject.episodes.map {
             it.toEntity1(subjectId, lastFetched = lastFetched)
         }
-        // 开始写入后不能取消: 如果只写入了条目, 它会被视为最新, 在缓存过期前一直没有剧集
+        // 开始写入后不能取消, 且条目与剧集在同一事务中提交, 观察者不会看到只有条目而没有剧集的中间态
         withContext(NonCancellable) {
-            subjectCollectionDao.upsert(subjectEntity)
-
-            // 更新剧集列表
-            val oldIds = episodeCollectionDao.listIdBySubjectId(subjectId).first().toMutableList()
-            episodeCollectionDao.upsert(episodeEntities)
-            for (newEntity in episodeEntities) {
-                oldIds.remove(newEntity.episodeId)
-            }
-            if (oldIds.isNotEmpty()) { // 删除本地存的多余的剧集 (通常没有)
-                episodeCollectionDao.deleteAllByEpisodeIds(subjectId, oldIds)
-            }
+            episodeCollectionDao.upsertSubjectWithEpisodes(subjectEntity, episodeEntities)
         }
         return subject
     }
