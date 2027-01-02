@@ -53,7 +53,7 @@ class EmbyMediaSource(
             "playMode",
             PLAY_MODE_DOWNLOAD,
             PLAY_MODE_STREAM,
-            default = PLAY_MODE_DOWNLOAD,
+            default = PLAY_MODE_STREAM,
             description = "播放模式: download 使用原始下载接口; stream 使用流媒体接口",
         )
         val transcode = boolean(

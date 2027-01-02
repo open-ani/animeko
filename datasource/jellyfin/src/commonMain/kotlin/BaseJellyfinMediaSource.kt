@@ -17,6 +17,8 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLBuilder
+import io.ktor.http.appendPathSegments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.serialization.Serializable
@@ -48,6 +50,7 @@ private const val TYPE_SERIES = "Series"
 private const val TITLE_SEARCH_PAGE_SIZE = 50
 private const val TITLE_SEARCH_MAX_PAGES = 4
 private const val TITLE_SEARCH_ITEM_TYPES = "$TYPE_SERIES,$TYPE_SEASON,$TYPE_EPISODE,$TYPE_MOVIE"
+private const val MEDIA_STREAMS_BATCH_SIZE = 50
 private const val FIELD_PROVIDER_IDS = "ProviderIds"
 private const val PROVIDER_ID_BANGUMI = "Bangumi"
 private const val PROVIDER_ID_BANGUMI_SUBJECT = "BangumiSubject"
@@ -100,7 +103,7 @@ abstract class BaseJellyfinMediaSource(
 
     override suspend fun fetch(query: MediaFetchRequest): SizedSource<MediaMatch> {
         return SinglePagePagedSource {
-            val matches = findBySubjectNames(query)
+            val matches = hydrateMediaStreams(findBySubjectNames(query))
             val authorization = getAuthorization()
             matches
                 .mapNotNull { it.toMediaMatch(query, authorization.accessToken) }
@@ -150,7 +153,7 @@ abstract class BaseJellyfinMediaSource(
                 continue
             }
 
-            hydrateMediaStreams(matches).forEach { match ->
+            matches.forEach { match ->
                 val existing = fallbackMatches[match.item.Id]
                 if (existing == null || match.confidence > existing.confidence) {
                     fallbackMatches[match.item.Id] = match
@@ -375,26 +378,30 @@ abstract class BaseJellyfinMediaSource(
 
     /**
      * MediaStreams is large and unnecessary during discovery. Fetch it only for selected items.
+     * Bounded batches keep the item ids query within reverse proxy request URI limits.
      * If this optional enrichment fails, keep the playable item and continue without subtitles.
      */
     private suspend fun hydrateMediaStreams(matches: List<MatchedItem>): List<MatchedItem> {
         if (matches.isEmpty()) return emptyList()
 
-        val hydratedItems = try {
-            doSearch(
-                recursive = false,
-                itemIds = matches.joinToString(",") { it.item.Id },
-                fields = "MediaStreams",
-                limit = matches.size,
-                enableTotalRecordCount = false,
-            ).Items.associateBy { it.Id }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            logger.warn(e) {
-                "Failed to load MediaStreams for Jellyfin items; continuing without subtitle metadata"
+        val hydratedItems = buildMap {
+            for (batch in matches.distinctBy { it.item.Id }.chunked(MEDIA_STREAMS_BATCH_SIZE)) {
+                try {
+                    doSearch(
+                        recursive = false,
+                        itemIds = batch.joinToString(",") { it.item.Id },
+                        fields = "MediaStreams",
+                        limit = batch.size,
+                        enableTotalRecordCount = false,
+                    ).Items.forEach { put(it.Id, it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logger.warn(e) {
+                        "Failed to load MediaStreams for Jellyfin items; continuing without subtitle metadata for this batch"
+                    }
+                }
             }
-            emptyMap()
         }
 
         return matches.map { match ->
@@ -474,17 +481,28 @@ abstract class BaseJellyfinMediaSource(
     }
 
     protected open fun getMediaUri(itemId: String, accessToken: String): String {
-        return when (playMode) {
-            PLAY_MODE_DOWNLOAD -> "$baseUrl/Items/$itemId/Download?$apiKeyQueryParameterName=$accessToken"
-            PLAY_MODE_STREAM -> if (transcode) {
-                val bitrateBps = transcodeBitrateMbps.coerceAtLeast(1) * BITS_PER_MBPS
-                "$baseUrl/Videos/$itemId/master.m3u8?MediaSourceId=$itemId&VideoCodec=h264&AudioCodec=aac&VideoBitrate=$bitrateBps&MaxStreamingBitrate=$bitrateBps&$apiKeyQueryParameterName=$accessToken"
-            } else {
-                "$baseUrl/Videos/$itemId/stream?static=true&MediaSourceId=$itemId&$apiKeyQueryParameterName=$accessToken"
-            }
+        return URLBuilder(baseUrl).apply {
+            when (playMode) {
+                PLAY_MODE_DOWNLOAD -> appendPathSegments("Items", itemId, "Download")
 
-            else -> error("Unknown Jellyfin play mode: $playMode")
-        }
+                PLAY_MODE_STREAM -> if (transcode) {
+                    val bitrateBps = (transcodeBitrateMbps.coerceAtLeast(1) * BITS_PER_MBPS).toString()
+                    appendPathSegments("Videos", itemId, "master.m3u8")
+                    parameters.append("MediaSourceId", itemId)
+                    parameters.append("VideoCodec", "h264")
+                    parameters.append("AudioCodec", "aac")
+                    parameters.append("VideoBitrate", bitrateBps)
+                    parameters.append("MaxStreamingBitrate", bitrateBps)
+                } else {
+                    appendPathSegments("Videos", itemId, "stream")
+                    parameters.append("static", "true")
+                    parameters.append("MediaSourceId", itemId)
+                }
+
+                else -> error("Unknown Jellyfin play mode: $playMode")
+            }
+            parameters.append(apiKeyQueryParameterName, accessToken)
+        }.buildString()
     }
 
     private fun getSubtitles(itemId: String, mediaStreams: List<MediaStream>, accessToken: String): List<Subtitle> {
