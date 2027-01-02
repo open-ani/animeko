@@ -829,7 +829,15 @@
     <string name="settings_media_torrent_limit_upload_on_metered_description">在计费网络环境下限制上传速度为 1 KB/s</string>
     <string name="settings_media_torrent_extra_trackers">额外 Tracker</string>
     <string name="settings_media_torrent_extra_trackers_description">在 BT 下载开始前额外添加的 tracker 服务器，帮助发现更多用户</string>
-    <string name="settings_media_torrent_extra_trackers_dialog_description">每行一个 tracker 地址，例如 udp://tracker.example.com:6969/announce。将在 BT 下载开始前与内置 tracker 一起添加。修改仅对之后开始的下载生效。</string>
+    <string name="settings_media_torrent_extra_trackers_dialog_description">每行一个 tracker 地址，例如 udp://tracker.example.com:6969/announce。将在 BT 下载开始前与内置 tracker 一起添加。新增的 tracker 也会添加到进行中的下载。</string>
+    <string name="settings_media_torrent_tracker_subscriptions">Tracker 订阅</string>
+    <string name="settings_media_torrent_tracker_subscriptions_description">每天从这些地址获取公共 tracker 列表，与内置及额外 tracker 一起使用</string>
+    <string name="settings_media_torrent_tracker_subscriptions_dialog_description">每行一个列表地址，例如 https://example.com/trackers.txt。支持每行一个或用逗号分隔的列表。每天重新获取一次；获取失败时继续使用上次获取的 tracker。</string>
+    <string name="settings_media_torrent_tracker_subscriptions_status">%1$d 个 tracker，%2$s 更新</string>
+    <string name="settings_media_torrent_tracker_subscriptions_status_not_fetched">尚未获取</string>
+    <string name="settings_media_torrent_tracker_subscriptions_status_error">上次更新失败：%1$s</string>
+    <string name="settings_media_torrent_tracker_subscriptions_status_empty_list">列表中没有 tracker</string>
+    <string name="settings_media_torrent_tracker_subscriptions_refresh">立即更新</string>
     <string name="settings_media_torrent_peer_filter">Peer 过滤和屏蔽设置</string>
     <string name="settings_media_torrent_peer_filter_description">在下载或上传缓存的番剧时不与黑名单或命中过滤规则的客户端连接</string>
 

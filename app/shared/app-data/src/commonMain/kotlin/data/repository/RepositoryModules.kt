@@ -56,7 +56,9 @@ import me.him188.ani.app.data.repository.subject.SubjectRelationsRepository
 import me.him188.ani.app.data.repository.subject.SubjectSearchCompletionRepository
 import me.him188.ani.app.data.repository.subject.SubjectSearchHistoryRepository
 import me.him188.ani.app.data.repository.subject.SubjectSearchRepository
+import me.him188.ani.app.data.repository.torrent.TrackerSubscriptionRepository
 import me.him188.ani.app.data.repository.torrent.peer.PeerFilterSubscriptionRepository
+import me.him188.ani.app.data.repository.torrent.trackerSubscriptionUrlList
 import me.him188.ani.app.data.repository.user.DefaultDeveloperVerificationRepository
 import me.him188.ani.app.data.repository.user.DefaultQrLoginRepository
 import me.him188.ani.app.data.repository.user.DeveloperVerificationRepository
@@ -262,6 +264,14 @@ fun KoinApplication.repositoryModules(
             ruleSaveDir = getContext().files.dataDir.resolve("peerfilter-subs"),
             httpClient = get<HttpClientProvider>().get(ScopedHttpClientUserAgent.ANI),
             builtinPeerFilterRuleApi = get<AniApiProvider>().pfRuleApi,
+        )
+    }
+
+    single<TrackerSubscriptionRepository> {
+        TrackerSubscriptionRepository(
+            urls = get<SettingsRepository>().anitorrentConfig.flow.map { it.trackerSubscriptionUrlList() },
+            dataStore = getContext().dataStores.trackerSubscriptionStore,
+            httpClient = get<HttpClientProvider>().get(ScopedHttpClientUserAgent.ANI),
         )
     }
 

@@ -39,6 +39,11 @@ data class AnitorrentConfig(
      * 额外的 tracker 服务器, 每行一个. 将在 BT 下载开始前与内置 tracker 一起添加.
      */
     val extraTrackers: String = "",
+    /**
+     * Tracker 列表的订阅地址, 每行一个. 获取到的 tracker 与内置及 [extraTrackers] 一起添加.
+     * @see me.him188.ani.app.data.repository.torrent.TrackerSubscriptionRepository
+     */
+    val trackerSubscriptionUrls: String = "",
     @Transient private val _placeholder: Int = 0,
 ) {
     companion object {

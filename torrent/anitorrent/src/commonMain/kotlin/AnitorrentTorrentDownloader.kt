@@ -93,8 +93,8 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
         private set
 
     /**
-     * 用户设置的额外 tracker, 在 [startDownload] 时与内置 tracker 一起添加.
-     * 只影响之后开始的下载, 不影响已经开始的.
+     * 用户设置的额外 tracker (包括订阅获取的), 在 [startDownload] 时与内置 tracker 一起添加.
+     * [applyConfig] 新增的 tracker 也会添加到已经开始的下载, 移除的不会从已经开始的下载中移除.
      */
     @Volatile
     var extraTrackers: List<String> = emptyList()
@@ -387,7 +387,11 @@ abstract class AnitorrentTorrentDownloader<THandle : TorrentHandle, TAddInfo : T
     }
 
     fun applyConfig(config: TorrentDownloaderConfig) {
+        val added = config.extraTrackers - extraTrackers.toSet()
         extraTrackers = config.extraTrackers
+        if (added.isNotEmpty()) {
+            openSessions.value.values.forEach { it.addTrackers(added) }
+        }
         native.applyConfig(config)
     }
 

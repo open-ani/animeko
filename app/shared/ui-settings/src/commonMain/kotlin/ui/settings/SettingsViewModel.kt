@@ -49,6 +49,7 @@ import me.him188.ani.app.data.network.danmaku.AniBangumiSeverBaseUrls
 import me.him188.ani.app.data.repository.media.MediaSourceInstanceRepository
 import me.him188.ani.app.data.repository.media.MediaSourceSubscriptionRepository
 import me.him188.ani.app.data.repository.player.DanmakuRegexFilterRepository
+import me.him188.ani.app.data.repository.torrent.TrackerSubscriptionRepository
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.data.repository.user.TokenRepository
 import me.him188.ani.app.data.repository.user.TokenSave
@@ -79,6 +80,7 @@ import me.him188.ani.app.ui.settings.tabs.media.CacheDirectoryGroupState
 import me.him188.ani.app.ui.settings.tabs.media.MediaSelectionGroupState
 import me.him188.ani.app.ui.settings.tabs.media.PikPakDriveUsageState
 import me.him188.ani.app.ui.settings.tabs.media.PikPakLegacyNoticeState
+import me.him188.ani.app.ui.settings.tabs.media.TrackerSubscriptionState
 import me.him188.ani.app.ui.settings.tabs.media.source.EditMediaSourceState
 import me.him188.ani.app.ui.settings.tabs.media.source.MediaSourceGroupState
 import me.him188.ani.app.ui.settings.tabs.media.source.MediaSourceLoader
@@ -111,6 +113,7 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
     private val clientProvider: HttpClientProvider by inject()
     private val tokenRepository: TokenRepository by inject()
     private val pikpakEngine: PikPakEngine by inject()
+    private val trackerSubscriptionRepository: TrackerSubscriptionRepository by inject()
 
     private val systemProxyProvider: SystemProxyProvider by inject()
 
@@ -143,6 +146,15 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
 
     val torrentSettingsState: SettingsState<AnitorrentConfig> =
         settingsRepository.anitorrentConfig.stateInBackground(AnitorrentConfig.Default.copy(_placeholder = -1))
+
+    // 只有 BT 设置页使用, 延迟到首次访问时才解析仓库
+    val trackerSubscriptionState by lazy {
+        TrackerSubscriptionState(
+            entries = trackerSubscriptionRepository.entries,
+            refreshAll = { trackerSubscriptionRepository.refresh() },
+            backgroundScope = backgroundScope,
+        )
+    }
 
     val pikpakSettingsState: SettingsState<PikPakConfig> =
         settingsRepository.pikpakConfig.stateInBackground(PikPakConfig.Default)

@@ -414,7 +414,7 @@ fun SettingsScreen(
                             )
 
                             SettingsTab.BT -> {
-                                TorrentEngineGroup(vm.torrentSettingsState)
+                                TorrentEngineGroup(vm.torrentSettingsState, vm.trackerSubscriptionState)
                                 PikPakAcceleratorGroup(
                                     vm.pikpakSettingsState,
                                     vm.mediaSelectorSettingsState,

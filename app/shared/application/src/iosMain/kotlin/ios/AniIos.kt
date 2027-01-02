@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.SystemFileSystem
 import me.him188.ani.app.data.persistent.database.AniDatabase
+import me.him188.ani.app.data.repository.torrent.TrackerSubscriptionRepository
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.data.repository.user.UserRepository
 import me.him188.ani.app.domain.foundation.HttpClientProvider
@@ -352,6 +353,7 @@ fun getIosModules(
             meteredNetworkDetector = get(),
             baseSaveDir = { defaultTorrentCacheDir },
             pikpak = get<PikPakEngine>(),
+            trackerSubscriptions = get<TrackerSubscriptionRepository>().trackers,
         )
     }
     single<HttpMediaCacheEngine> {
