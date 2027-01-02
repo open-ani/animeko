@@ -12,12 +12,14 @@ package me.him188.ani.app.domain.player
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import me.him188.ani.app.domain.episode.EpisodeFetchSelectPlayState
 import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.EpisodeSwitchTrigger
 import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
 import me.him188.ani.app.domain.episode.getCurrentEpisodeId
 import me.him188.ani.app.domain.episode.player
+import me.him188.ani.app.domain.media.selector.PlayedWebLine
 import me.him188.ani.app.domain.player.analytics.PlayFlowRecorder
 import me.him188.ani.app.domain.player.extension.EpisodePlayerExtensionFactory
 import me.him188.ani.app.domain.player.extension.PlayerExtension
@@ -45,6 +47,8 @@ class PlayerExtensionManager(
             get() = state.playerSession.videoLoadingState
         override val sessionFlow: Flow<EpisodeSession>
             get() = state.episodeSessionFlow
+
+        override val failedWebLines: MutableStateFlow<Set<PlayedWebLine>> = MutableStateFlow(emptySet())
 
         override val broadcastEvent: MutableSharedFlow<PlayerExtensionEvent> =
             MutableSharedFlow(0, 1, BufferOverflow.DROP_OLDEST)

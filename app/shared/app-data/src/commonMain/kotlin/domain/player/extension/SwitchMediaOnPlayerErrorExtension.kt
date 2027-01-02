@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.him188.ani.app.domain.cast.isCastDeviceUnreachable
 import me.him188.ani.app.domain.episode.EpisodeSession
@@ -33,7 +34,9 @@ import me.him188.ani.app.domain.media.selector.MediaAutoSelectOutcome
 import me.him188.ani.app.domain.media.selector.MediaAutoSelector
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorSourceTiers
+import me.him188.ani.app.domain.media.selector.PlayedWebLine
 import me.him188.ani.app.domain.media.selector.SelectTrigger
+import me.him188.ani.app.domain.media.selector.toWebLineOrNull
 import me.him188.ani.app.domain.player.analytics.PlayFlowEpisode
 import me.him188.ani.app.domain.player.analytics.PlayFlowStep
 import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
@@ -118,6 +121,8 @@ class SwitchMediaOnPlayerErrorExtension(
         val handler = PlayerLoadErrorHandler(
             getPreferKind = { getMediaSelectorSettingsFlowUseCase().first().preferKind },
             getSourceTiers = { getSourceTiersUseCase().first() },
+            getFailedWebLines = { context.failedWebLines.value },
+            onWebLineFailed = { line -> context.failedWebLines.update { it + line } },
         )
 
         // 播放失败时自动切换下一个 media.
@@ -230,6 +235,8 @@ class SwitchMediaOnPlayerErrorExtension(
 internal class PlayerLoadErrorHandler(
     private val getPreferKind: suspend () -> MediaSourceKind?,
     private val getSourceTiers: suspend () -> MediaSelectorSourceTiers,
+    private val getFailedWebLines: () -> Set<PlayedWebLine> = { emptySet() },
+    private val onWebLineFailed: (PlayedWebLine) -> Unit = {},
 ) {
     @Volatile // findReplacement 在另一个协程里读
     private var blacklistedMediaIds = persistentHashSetOf<String>()
@@ -265,9 +272,10 @@ internal class PlayerLoadErrorHandler(
         // 播放出错了
         logger.info { "Player errored, automatically switching to next media" }
 
-        // 将当前播放的 mediaId 加入黑名单
+        // 将当前播放的 mediaId 加入黑名单, 并将失败的在线线路记入本次访问的失败集合
         failedMedia?.let {
             blacklistedMediaIds = blacklistedMediaIds.add(it.mediaId) // thread-safe
+            it.toWebLineOrNull()?.let(onWebLineFailed)
         }
 
         delay(1.seconds) // 稍等让用户看到播放出错
@@ -282,7 +290,7 @@ internal class PlayerLoadErrorHandler(
 
         val outcome = MediaAutoSelector(mediaSelector).select(
             session,
-            switchConfig(sourceTiers, blacklistedMediaIds),
+            switchConfig(sourceTiers, blacklistedMediaIds, getFailedWebLines()),
             expectedSelection = failedMedia,
         )
         logger.info { "Player errored, automatically switched to next media: $outcome" }
@@ -293,8 +301,8 @@ internal class PlayerLoadErrorHandler(
      * 如果 [failedMedia] 现在失败, [handleError] 会把它换成哪个资源; 不会换源时返回 `null`. 不写入选择, 也不改变黑名单.
      *
      * 与 [handleError] 用同样的条件和同样的自动选择配置: 拖入的本地文件不换, 偏好类型不是在线不换,
-     * 黑名单 (之前选过的资源) 加上 [failedMedia] 之外有可选的在线资源才换. 判断只看现在的候选 ([MediaAutoSelector.peek]),
-     * [handleError] 稍等一秒才选, 这期间数据源返回的新结果不算在内.
+     * 黑名单 (之前选过的资源) 加上 [failedMedia] 之外有未失败的在线资源才换 (不把本次访问已失败的线路当作替代).
+     * 判断只看现在的候选 ([MediaAutoSelector.peek]), [handleError] 稍等一秒才选, 这期间数据源返回的新结果不算在内.
      */
     suspend fun findReplacement(
         session: MediaFetchSession,
@@ -305,10 +313,11 @@ internal class PlayerLoadErrorHandler(
         if (mediaSelector.selected.value != failedMedia) return null
         val (preferKind, sourceTiers) = preferKindAndSourceTiers()
         if (preferKind != MediaSourceKind.WEB) return null
+        val failedLines = getFailedWebLines()
         return MediaAutoSelector(mediaSelector).peek(
             session,
-            switchConfig(sourceTiers, blacklistedMediaIds.add(failedMedia.mediaId)),
-        )
+            switchConfig(sourceTiers, blacklistedMediaIds.add(failedMedia.mediaId), failedLines),
+        )?.takeUnless { it.toWebLineOrNull() in failedLines }
     }
 
     private suspend fun preferKindAndSourceTiers(): Pair<MediaSourceKind?, MediaSelectorSourceTiers> {
@@ -320,12 +329,17 @@ internal class PlayerLoadErrorHandler(
     }
 
     /**
-     * 换源时自动选择的配置: 只在在线资源里选, 跳过 [blacklist], 不等待还在查询的数据源.
+     * 换源时自动选择的配置: 只在在线资源里选, 跳过 [blacklist], 将 [failedLines] 排在同匹配等级的未失败候选之后, 不等待还在查询的数据源.
      */
-    private fun switchConfig(sourceTiers: MediaSelectorSourceTiers, blacklist: Set<String>) = MediaAutoSelector.Config(
+    private fun switchConfig(
+        sourceTiers: MediaSelectorSourceTiers,
+        blacklist: Set<String>,
+        failedLines: Set<PlayedWebLine>,
+    ) = MediaAutoSelector.Config(
         trigger = SelectTrigger.AUTO_ERROR_SWITCH,
         selectCache = false,
         blacklist = blacklist,
+        failedLines = failedLines,
         web = MediaAutoSelector.Web(
             sourceTiers = sourceTiers,
             // 错误切换不需要等太长时间。

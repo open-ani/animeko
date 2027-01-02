@@ -38,6 +38,7 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import me.him188.ani.app.data.models.episode.EpisodeInfo
 import me.him188.ani.app.data.models.preference.MediaPreference
 import me.him188.ani.app.data.models.preference.MediaSelectorSettings
+import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.domain.episode.CreateMediaFetchSelectBundleFlowUseCase
 import me.him188.ani.app.domain.episode.EpisodeFetchSelectPlayState
 import me.him188.ani.app.domain.episode.EpisodePlayerTestSuite
@@ -62,7 +63,9 @@ import me.him188.ani.app.domain.media.selector.ReplayResult
 import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
 import me.him188.ani.app.domain.mediasource.GetPreferredWebMediaSourceUseCase
+import me.him188.ani.app.domain.mediasource.codec.MediaSourceTier
 import me.him188.ani.app.domain.settings.GetMediaSelectorSettingsFlowUseCase
+import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
 import me.him188.ani.datasources.api.CachedMedia
 import me.him188.ani.datasources.api.DefaultMedia
 import me.him188.ani.datasources.api.EpisodeSort
@@ -74,6 +77,8 @@ import me.him188.ani.utils.io.deleteRecursively
 import me.him188.ani.utils.io.inSystem
 import me.him188.ani.utils.io.resolve
 import me.him188.ani.utils.io.writeBytes
+import org.openani.mediamp.PlaybackErrorCode
+import org.openani.mediamp.PlaybackException
 import org.openani.mediamp.source.UriMediaData
 import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
@@ -114,6 +119,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
     )
 
     private fun TestScope.createCase(
+        extensions: List<EpisodePlayerExtensionFactory<*>> = listOf(AutoSelectExtension),
         config: (scope: CoroutineScope, suite: EpisodePlayerTestSuite) -> Unit = { _, _ -> },
     ): Context {
         contract {
@@ -133,9 +139,10 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
                     session: MediaFetchSession,
                     mediaSelector: MediaSelector,
                     lastPlayed: PlayedWebLine?,
+                    failedLines: Set<PlayedWebLine>,
                 ): MediaAutoSelectOutcome {
                     autoSelectCalls++
-                    return impl(session, mediaSelector, lastPlayed)
+                    return impl(session, mediaSelector, lastPlayed, failedLines)
                 }
             }
         }
@@ -169,11 +176,7 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         config(testScope, suite)
 
 
-        val state = suite.createState(
-            listOf(
-                AutoSelectExtension,
-            ),
-        )
+        val state = suite.createState(extensions)
         state.onUIReady()
         advanceUntilIdle()
         return Context(testScope, suite, state)
@@ -732,6 +735,326 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         bt.complete(listOf(builder.createMedia("bt", kind = MediaSourceKind.BitTorrent)))
         runCurrent()
         assertEquals("bt", state.mediaSelectorFlow.filterNotNull().first().selected.value?.mediaSourceId)
+        testScope.cancel()
+    }
+
+    @Test
+    fun `failed lines are tried last across episodes and after C fails D is tried before A and B`() = runTest {
+        val sources = linkedMapOf<String, CompletableDeferred<List<Media>>>()
+        val (testScope, suite, state) = createCase(
+            extensions = listOf(AutoSelectExtension, SwitchMediaOnPlayerErrorExtension),
+        ) { _, suite ->
+            listOf("webA", "webB", "webC", "webD").forEach { id ->
+                sources[id] = suite.mediaSelectorTestBuilder.delayedMediaSource(id)
+            }
+            registerPerEpisodeBundles(suite)
+            suite.registerComponent<GetVideoScaffoldConfigUseCase> {
+                GetVideoScaffoldConfigUseCase {
+                    flowOf(VideoScaffoldConfig.AllDisabled.copy(autoSwitchMediaOnPlayerError = true))
+                }
+            }
+            suite.registerComponent<GetMediaSelectorSourceTiersUseCase> {
+                GetMediaSelectorSourceTiersUseCase {
+                    flowOf(
+                        MediaSelectorSourceTiers(
+                            mapOf(
+                                "webA" to MediaSourceTier(0u),
+                                "webB" to MediaSourceTier(1u),
+                                "webC" to MediaSourceTier(2u),
+                                "webD" to MediaSourceTier(3u),
+                            ),
+                        ),
+                    )
+                }
+            }
+            mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB, fastSelectWebKind = true)
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+        }
+        startMediaFetcher(state, testScope)
+        val builder = suite.mediaSelectorTestBuilder
+        sources.forEach { (id, deferred) ->
+            deferred.complete(listOf(builder.createMedia(id, alliance = "线路1")))
+        }
+        runCurrent()
+
+        val ep1Selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertEquals("webA", ep1Selector.selected.value?.mediaSourceId)
+
+        // A 失败 -> 切到 B
+        suite.player.injectError(PlaybackException(PlaybackErrorCode.IO, "A failed"))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals("webB", ep1Selector.selected.value?.mediaSourceId)
+
+        // B 失败 -> 切到 C
+        suite.player.injectError(PlaybackException(PlaybackErrorCode.IO, "B failed"))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals("webC", ep1Selector.selected.value?.mediaSourceId)
+
+        // C 播放 30 秒
+        assertTrue(suite.player.state.value.isPlaying)
+        advanceTimeBy(31.seconds)
+        runCurrent()
+
+        // 下一集直接从 C 开始
+        state.switchEpisode(initialEpisodeId + 1)
+        runCurrent()
+        val ep2Selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertNotSame(ep1Selector, ep2Selector)
+        assertEquals("webC", ep2Selector.selected.value?.mediaSourceId)
+
+        // 第 2 集 C 也失败 -> 优先试未失败的 D, 而不是 tier 更高的已失败 A/B
+        suite.player.injectError(PlaybackException(PlaybackErrorCode.IO, "C failed"))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals("webD", ep2Selector.selected.value?.mediaSourceId)
+
+        testScope.cancel()
+    }
+
+    @Test
+    fun `preferred source failed and C played starts next episode with C while keeping preference and manual choice clears failure`() =
+        runTest {
+            val sources = linkedMapOf<String, CompletableDeferred<List<Media>>>()
+            val (testScope, suite, state) = createCase(
+                extensions = listOf(AutoSelectExtension, SwitchMediaOnPlayerErrorExtension),
+            ) { _, suite ->
+                listOf("webA", "webC").forEach { id ->
+                    sources[id] = suite.mediaSelectorTestBuilder.delayedMediaSource(id)
+                }
+                registerPerEpisodeBundles(suite)
+                preferredWebMediaSource.value = "webA"
+                suite.registerComponent<GetVideoScaffoldConfigUseCase> {
+                    GetVideoScaffoldConfigUseCase {
+                        flowOf(VideoScaffoldConfig.AllDisabled.copy(autoSwitchMediaOnPlayerError = true))
+                    }
+                }
+                suite.registerComponent<GetMediaSelectorSourceTiersUseCase> {
+                    GetMediaSelectorSourceTiersUseCase {
+                        flowOf(
+                            MediaSelectorSourceTiers(
+                                mapOf("webA" to MediaSourceTier(0u), "webC" to MediaSourceTier(2u)),
+                            ),
+                        )
+                    }
+                }
+                mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB, fastSelectWebKind = true)
+                suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+            }
+            startMediaFetcher(state, testScope)
+            val builder = suite.mediaSelectorTestBuilder
+            val mediaA = builder.createMedia("webA", alliance = "线路1")
+            val mediaC = builder.createMedia("webC", alliance = "线路1")
+            sources["webA"]!!.complete(listOf(mediaA))
+            sources["webC"]!!.complete(listOf(mediaC))
+            runCurrent()
+
+            val ep1Selector = state.mediaSelectorFlow.filterNotNull().first()
+            assertEquals("webA", ep1Selector.selected.value?.mediaSourceId)
+
+            // 偏好源 A 失败 -> 自动切到 C 并播满 30 秒
+            suite.player.injectError(PlaybackException(PlaybackErrorCode.IO, "A failed"))
+            advanceTimeBy(2.seconds)
+            runCurrent()
+            assertEquals("webC", ep1Selector.selected.value?.mediaSourceId)
+            advanceTimeBy(31.seconds)
+            runCurrent()
+
+            // 保存的偏好不变, 但下一集从 C 开始
+            assertEquals("webA", preferredWebMediaSource.value)
+            state.switchEpisode(initialEpisodeId + 1)
+            runCurrent()
+            val ep2Selector = state.mediaSelectorFlow.filterNotNull().first()
+            assertEquals("webC", ep2Selector.selected.value?.mediaSourceId)
+
+            // 本次访问手动选择 A -> 清除 A 的失败记录, 下一集重新从 A 开始
+            ep2Selector.select(mediaA)
+            runCurrent()
+            state.switchEpisode(initialEpisodeId + 2)
+            runCurrent()
+            val ep3Selector = state.mediaSelectorFlow.filterNotNull().first()
+            assertEquals("webA", ep3Selector.selected.value?.mediaSourceId)
+
+            testScope.cancel()
+        }
+
+    @Test
+    fun `pause and buffering during first 30 seconds accumulate total playing time`() = runTest {
+        val web1: CompletableDeferred<List<Media>>
+        val web2: CompletableDeferred<List<Media>>
+        val (testScope, suite, state) = createCase { _, suite ->
+            web1 = suite.mediaSelectorTestBuilder.delayedMediaSource("web1")
+            web2 = suite.mediaSelectorTestBuilder.delayedMediaSource("web2")
+            registerPerEpisodeBundles(suite)
+            mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB, fastSelectWebKind = true)
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+        }
+        startMediaFetcher(state, testScope)
+        val builder = suite.mediaSelectorTestBuilder
+        val line2 = builder.createMedia("web2", alliance = "线路2").copy(mediaId = "web2.line2")
+        web1.complete(listOf(builder.createMedia("web1")))
+        web2.complete(listOf(line2))
+        runCurrent()
+
+        val ep1Selector = state.mediaSelectorFlow.filterNotNull().first()
+        ep1Selector.selectTemporarily(line2, SelectTrigger.AUTO_ERROR_SWITCH)
+        runCurrent()
+        assertTrue(suite.player.state.value.isPlaying)
+
+        // 12s 播放 + 10s 暂停 + 10s 播放 + 8s 缓冲 + 9s 播放 = 累计 31s (单段最长仅 12s)
+        advanceTimeBy(12.seconds)
+        suite.player.pause()
+        runCurrent()
+        advanceTimeBy(10.seconds)
+        suite.player.resume()
+        runCurrent()
+        advanceTimeBy(10.seconds)
+        suite.player.injectStall(true)
+        runCurrent()
+        advanceTimeBy(8.seconds)
+        suite.player.injectStall(false)
+        runCurrent()
+        advanceTimeBy(9.seconds)
+        runCurrent()
+
+        state.switchEpisode(initialEpisodeId + 1)
+        runCurrent()
+        val ep2Selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertEquals("web2.line2", ep2Selector.selected.value?.mediaId)
+
+        testScope.cancel()
+    }
+
+    @Test
+    fun `previous media still playing when a failed line is selected does not clear its failure`() = runTest {
+        val sources = linkedMapOf<String, CompletableDeferred<List<Media>>>()
+        val (testScope, suite, state) = createCase(
+            extensions = listOf(AutoSelectExtension, SwitchMediaOnPlayerErrorExtension),
+        ) { _, suite ->
+            listOf("webA", "webB", "webD").forEach { id ->
+                sources[id] = suite.mediaSelectorTestBuilder.delayedMediaSource(id)
+            }
+            registerPerEpisodeBundles(suite)
+            suite.registerComponent<GetVideoScaffoldConfigUseCase> {
+                GetVideoScaffoldConfigUseCase {
+                    flowOf(VideoScaffoldConfig.AllDisabled.copy(autoSwitchMediaOnPlayerError = true))
+                }
+            }
+            suite.registerComponent<GetMediaSelectorSourceTiersUseCase> {
+                GetMediaSelectorSourceTiersUseCase {
+                    flowOf(
+                        MediaSelectorSourceTiers(
+                            mapOf(
+                                "webA" to MediaSourceTier(0u),
+                                "webB" to MediaSourceTier(1u),
+                                "webD" to MediaSourceTier(2u),
+                            ),
+                        ),
+                    )
+                }
+            }
+            mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB, fastSelectWebKind = true)
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+        }
+        startMediaFetcher(state, testScope)
+        val builder = suite.mediaSelectorTestBuilder
+        val mediaA = builder.createMedia("webA", alliance = "线路1")
+        val mediaB = builder.createMedia("webB", alliance = "线路1")
+        val mediaD = builder.createMedia("webD", alliance = "线路1")
+        sources["webA"]!!.complete(listOf(mediaA))
+        sources["webB"]!!.complete(listOf(mediaB))
+        sources["webD"]!!.complete(listOf(mediaD))
+        runCurrent()
+
+        val ep1Selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertEquals("webA", ep1Selector.selected.value?.mediaSourceId)
+
+        // A 失败 -> 切到 B 并处于播放中 (isPlaying = true)
+        suite.player.injectError(PlaybackException(PlaybackErrorCode.IO, "A failed"))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals("webB", ep1Selector.selected.value?.mediaSourceId)
+        assertTrue(suite.player.state.value.isPlaying)
+
+        // 仍在播放旧资源 B 时自动选回 A, 但未播满 30 秒就切集 -> A 的失败记录不应被清除
+        ep1Selector.selectTemporarily(mediaA, SelectTrigger.AUTO_ERROR_SWITCH)
+        runCurrent()
+        advanceTimeBy(5.seconds)
+        runCurrent()
+
+        // 下一集应选未失败的 B (而非 tier 更高的已失败 A)
+        state.switchEpisode(initialEpisodeId + 1)
+        runCurrent()
+        val ep2Selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertEquals("webB", ep2Selector.selected.value?.mediaSourceId)
+
+        testScope.cancel()
+    }
+
+    @Test
+    fun `failed line is forgotten once it plays 30 seconds again`() = runTest {
+        val sources = linkedMapOf<String, CompletableDeferred<List<Media>>>()
+        val (testScope, suite, state) = createCase(
+            extensions = listOf(AutoSelectExtension, SwitchMediaOnPlayerErrorExtension),
+        ) { _, suite ->
+            listOf("webA", "webB").forEach { id ->
+                sources[id] = suite.mediaSelectorTestBuilder.delayedMediaSource(id)
+            }
+            registerPerEpisodeBundles(suite)
+            suite.registerComponent<GetVideoScaffoldConfigUseCase> {
+                GetVideoScaffoldConfigUseCase {
+                    flowOf(VideoScaffoldConfig.AllDisabled.copy(autoSwitchMediaOnPlayerError = true))
+                }
+            }
+            suite.registerComponent<GetMediaSelectorSourceTiersUseCase> {
+                GetMediaSelectorSourceTiersUseCase {
+                    flowOf(
+                        MediaSelectorSourceTiers(
+                            mapOf("webA" to MediaSourceTier(0u), "webB" to MediaSourceTier(2u)),
+                        ),
+                    )
+                }
+            }
+            mediaSelectorSettings.value = defaultSettings.copy(preferKind = MediaSourceKind.WEB, fastSelectWebKind = true)
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+        }
+        startMediaFetcher(state, testScope)
+        val builder = suite.mediaSelectorTestBuilder
+        val mediaA = builder.createMedia("webA", alliance = "线路1")
+        val mediaB = builder.createMedia("webB", alliance = "线路1")
+        sources["webA"]!!.complete(listOf(mediaA))
+        sources["webB"]!!.complete(listOf(mediaB))
+        runCurrent()
+
+        // 第 1 集 A 失败 -> 切到 B (仅播 5 秒, 不满 30 秒)
+        val ep1Selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertEquals("webA", ep1Selector.selected.value?.mediaSourceId)
+        suite.player.injectError(PlaybackException(PlaybackErrorCode.IO, "A failed"))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals("webB", ep1Selector.selected.value?.mediaSourceId)
+        advanceTimeBy(5.seconds)
+        runCurrent()
+
+        // 第 2 集先选未失败的 B -> B 失败 -> 只剩已失败的 A, 切回 A 并播满 30 秒 -> 清除 A 的失败记录
+        state.switchEpisode(initialEpisodeId + 1)
+        runCurrent()
+        val ep2Selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertEquals("webB", ep2Selector.selected.value?.mediaSourceId)
+        suite.player.injectError(PlaybackException(PlaybackErrorCode.IO, "B failed"))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals("webA", ep2Selector.selected.value?.mediaSourceId)
+        advanceTimeBy(31.seconds)
+        runCurrent()
+
+        // 第 3 集 A 的失败记录已清除, 恢复为优先
+        state.switchEpisode(initialEpisodeId + 2)
+        runCurrent()
+        val ep3Selector = state.mediaSelectorFlow.filterNotNull().first()
+        assertEquals("webA", ep3Selector.selected.value?.mediaSourceId)
+
         testScope.cancel()
     }
 

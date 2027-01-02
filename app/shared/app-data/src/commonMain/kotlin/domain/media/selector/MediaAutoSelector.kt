@@ -51,6 +51,8 @@ internal class MediaAutoSelector(
         /** Select available local caches first; otherwise wait for their lookups before considering network media. */
         val selectCache: Boolean = true,
         val blacklist: Set<String> = emptySet(),
+        /** 本次播放页访问内失败过的在线线路: 在同匹配等级中排在未失败线路之后, 仅在到达 [Web.lastStage] 时允许选中. */
+        val failedLines: Set<PlayedWebLine> = emptySet(),
         /** Null waits for the preferred source kind to complete, using the existing BT preference rules. */
         val web: Web? = null,
         /** Startup may fall back to another kind; player-error replacement stays within WEB. */
@@ -192,7 +194,8 @@ internal class MediaAutoSelector(
 
     /** Pure decision over a coherent snapshot. Only [select] advances time or writes selection. */
     private fun decide(snapshot: MediaAutoSelectSnapshot, config: Config, stage: MediaAutoSelectStage): Decision {
-        val preferredSourceId = config.preferredSourceId ?: config.lastPlayed?.mediaSourceId
+        val activeLastPlayed = config.lastPlayed?.takeUnless { it in config.failedLines }
+        val preferredSourceId = config.preferredSourceId ?: activeLastPlayed?.mediaSourceId
         val preferredSource = snapshot.sources.firstOrNull {
             it.kind == MediaSourceKind.WEB && it.mediaSourceId == preferredSourceId
         }
@@ -215,13 +218,15 @@ internal class MediaAutoSelector(
         if (stage == MediaAutoSelectStage.PREFERRED_SOURCE && preferredSource?.state?.isFinal == true &&
             snapshot.context.allFieldsLoaded()
         ) {
-            val media = config.lastPlayed?.takeIf { it.mediaSourceId == preferredSource.mediaSourceId }?.let { lastPlayed ->
+            val nonFailedCandidates = candidates.filterNot { it.result.toWebLineOrNull() in config.failedLines }
+            val nonFailedPreferred = preferred.filterNot { it.result.toWebLineOrNull() in config.failedLines }
+            val media = activeLastPlayed?.takeIf { it.mediaSourceId == preferredSource.mediaSourceId }?.let { lastPlayed ->
                 findLastPlayed(
-                    snapshot, candidates, preferred, lastPlayed,
+                    snapshot, nonFailedCandidates, nonFailedPreferred, lastPlayed,
                     sameLineOnly = config.preferredSourceId != null,
                 )
             } ?: config.preferredSourceId?.let { id ->
-                findWebCandidate(snapshot, preferred.filter { it.result.mediaSourceId == id })
+                findWebCandidate(snapshot, nonFailedPreferred.filter { it.result.mediaSourceId == id })
             }
             if (media != null) return Decision.Select(media, MediaAutoSelectReason.PREFERRED_SOURCE)
         }
@@ -275,7 +280,9 @@ internal class MediaAutoSelector(
         val webCandidates = candidates.filter { it.result.kind == MediaSourceKind.WEB && it.result.mediaSourceId in succeededIds }
         if (webSources.any { it.results.isNotEmpty() } && !snapshot.context.allFieldsLoaded()) return Decision.Wait
 
+        val allowFailed = effectiveStage == web.lastStage
         val eligible = webCandidates.filter { candidate ->
+            if (!allowFailed && candidate.result.toWebLineOrNull() in config.failedLines) return@filter false
             val exact = candidate.metadata.subjectMatchKind == SubjectMatchKind.EXACT
             when (effectiveStage) {
                 MediaAutoSelectStage.INSTANT -> exact && web.sourceTiers.get(
@@ -286,13 +293,14 @@ internal class MediaAutoSelector(
                 MediaAutoSelectStage.PREFERRED_SOURCE -> error("Handled before Web fallback")
             }
         }
-        // Preferences apply within each match/tier group, never ahead of match quality or tier.
+        // Preferences apply within each match/failed/tier group, never ahead of match quality, failure history or tier.
         val groups = eligible.groupBy {
-            Pair(
+            Triple(
                 it.metadata.subjectMatchKind != SubjectMatchKind.EXACT,
+                it.result.toWebLineOrNull() in config.failedLines,
                 web.sourceTiers.get(it.result.mediaSourceId, it.result.properties.alliance),
             )
-        }.toList().sortedWith(compareBy({ it.first.first }, { it.first.second }))
+        }.toList().sortedWith(compareBy({ it.first.first }, { it.first.second }, { it.first.third }))
         for ((_, group) in groups) {
             val media = findWebCandidatePreferring(snapshot, group, preferred)
             if (media != null) {
