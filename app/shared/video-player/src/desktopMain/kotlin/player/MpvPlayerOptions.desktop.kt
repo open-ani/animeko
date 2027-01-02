@@ -12,6 +12,7 @@ package me.him188.ani.app.videoplayer.player
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import me.him188.ani.app.videoplayer.AudioStallRecoveryControl
 import me.him188.ani.utils.logging.error
 import me.him188.ani.utils.logging.info
 import me.him188.ani.utils.logging.logger
@@ -136,5 +137,29 @@ actual fun MediampPlayer.installMpvExtraSubtitles(scope: CoroutineScope) {
                 }
             }
         }
+    }
+}
+
+actual fun MediampPlayer.mpvAudioStallControl(): AudioStallRecoveryControl? {
+    val mpvPlayer = this as? MpvMediampPlayer ?: return null
+    fun <T> mpv(default: T, block: MPVHandle.() -> T): T =
+        runCatching { (mpvPlayer.impl as? MPVHandle)?.block() ?: default }.getOrDefault(default)
+    return object : AudioStallRecoveryControl {
+        override fun isAudioPlaybackActive() = mpv(false) {
+            getPropertyBooleanOrNull("core-idle") == false &&
+                getPropertyBooleanOrNull("seeking") == false &&
+                getPropertyBooleanOrNull("paused-for-cache") == false &&
+                getPropertyBooleanOrNull("pause") == false &&
+                getPropertyBooleanOrNull("eof-reached") == false &&
+                !getPropertyString("current-ao").isNullOrEmpty() &&
+                getPropertyString("aid").let { it != null && it != "no" }
+        }
+        override fun reloadAudioOutput() = mpv(false) { command("ao-reload") }
+        override fun disableAudio() = mpv<String?>(null) {
+            val prev = getPropertyString("options/aid")?.takeIf { it != "no" } ?: "auto"
+            if (setPropertyString("aid", "no")) prev else null
+        }
+        override fun restoreAudio(previousTrack: String) = mpv(false) { setPropertyString("aid", previousTrack) }
+        override fun isAudioDisabled() = mpv(false) { getPropertyString("aid") == "no" }
     }
 }

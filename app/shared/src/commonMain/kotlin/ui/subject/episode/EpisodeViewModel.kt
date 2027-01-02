@@ -124,9 +124,11 @@ import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.domain.player.analytics.PlayFlowEpisode
 import me.him188.ani.app.domain.player.analytics.PlayFlowRecorder
 import me.him188.ani.app.domain.player.extension.AnalyticsExtension
+import me.him188.ani.app.domain.player.extension.AudioStallRecoveryExtension
 import me.him188.ani.app.domain.player.extension.AutoSelectExtension
 import me.him188.ani.app.domain.player.extension.CacheOnBtPlayExtension
 import me.him188.ani.app.domain.player.extension.EpisodeExitAnalyticsExtension
+import me.him188.ani.app.domain.player.extension.EpisodePlayerExtensionFactory
 import me.him188.ani.app.domain.player.extension.MarkAsWatchedExtension
 import me.him188.ani.app.domain.player.extension.MediaFetchAnalyticsExtension
 import me.him188.ani.app.domain.player.extension.ObserveWebMediaSourcePreferenceExtension
@@ -217,6 +219,7 @@ import me.him188.ani.app.ui.user.SelfInfoUiState
 import me.him188.ani.app.videoplayer.player.applyMpvOptions
 import me.him188.ani.app.videoplayer.player.installMpvExtraSubtitles
 import me.him188.ani.app.videoplayer.player.isMpv
+import me.him188.ani.app.videoplayer.player.mpvAudioStallControl
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
 import me.him188.ani.app.videoplayer.videoenhancement.createVideoEnhancementController
@@ -446,10 +449,13 @@ open class EpisodeViewModel(
         )
     }
 
+    /** 音频设备无响应且已静音续播时的播放器内提示显隐状态. */
+    val showAudioStallMutedHint: MutableStateFlow<Boolean> = MutableStateFlow(false)
+
     @OptIn(UnsafeEpisodeSessionApi::class)
     protected val fetchPlayState = EpisodeFetchSelectPlayState(
         subjectId, initialEpisodeId, player, backgroundScope,
-        extensions = listOf(
+        extensions = listOfNotNull(
             AnalyticsExtension,
             EpisodeExitAnalyticsExtension,
             MediaFetchAnalyticsExtension,
@@ -473,6 +479,9 @@ open class EpisodeViewModel(
             SaveMediaPreferenceExtension,
             RememberSubtitlePreferenceExtension,
             ObserveWebMediaSourcePreferenceExtension,
+            localPlayer.mpvAudioStallControl()?.let { control ->
+                EpisodePlayerExtensionFactory { ctx, _ -> AudioStallRecoveryExtension(ctx, control, showAudioStallMutedHint) }
+            },
         ),
         koin,
         sharingStarted = SharingStarted.WhileSubscribed(5_000),

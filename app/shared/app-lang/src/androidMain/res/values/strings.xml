@@ -904,6 +904,7 @@
     <string name="video_player_send">Send</string>
     <string name="video_player_speed">Speed</string>
     <string name="video_player_skip_op_ed">Skipping OP or ED soon</string>
+    <string name="video_player_audio_stalled_muted_hint">Audio device not responding. Continuing muted. After switching your audio device, pause and resume to restore sound.</string>
     <string name="video_player_cancel">Cancel</string>
     <string name="video_player_release_to_cancel">Release to cancel</string>
     <string name="video_player_stats_title">Playback Info</string>
