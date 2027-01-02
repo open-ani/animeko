@@ -214,6 +214,8 @@ import me.him188.ani.app.ui.subject.episode.video.PlayerSkipOpEdState
 import me.him188.ani.app.ui.subject.episode.video.sidesheet.EpisodeSelectorState
 import me.him188.ani.app.ui.user.SelfInfoStateProducer
 import me.him188.ani.app.ui.user.SelfInfoUiState
+import me.him188.ani.app.videoplayer.media.BoostLevel
+import me.him188.ani.app.videoplayer.media.VolumeBoost
 import me.him188.ani.app.videoplayer.player.applyMpvOptions
 import me.him188.ani.app.videoplayer.player.installMpvExtraSubtitles
 import me.him188.ani.app.videoplayer.player.isMpv
@@ -393,6 +395,8 @@ open class EpisodeViewModel(
      * 播放页使用的播放器: 平时就是 [localPlayer], 投屏时状态与命令都路由到电视. 见 [RoutedMediampPlayer].
      */
     val player: MediampPlayer = RoutedMediampPlayer(localPlayer)
+
+    val volumeBoost = localPlayer as? VolumeBoost
 
     val videoEnhancement = createVideoEnhancementController(
         localPlayer,
@@ -1611,6 +1615,7 @@ open class EpisodeViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        volumeBoost?.setBoostLevel(BoostLevel.OFF)
         videoEnhancement?.close()
         webSessionManager.cancelAutoSolves()
         backgroundScope.launch(NonCancellable + CoroutineName("EpisodeViewModel#onCleared")) {

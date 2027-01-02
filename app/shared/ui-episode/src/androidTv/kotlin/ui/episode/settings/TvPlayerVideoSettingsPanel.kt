@@ -44,13 +44,19 @@ import me.him188.ani.app.ui.lang.video_player_off
 import me.him188.ani.app.ui.lang.video_player_performance
 import me.him188.ani.app.ui.lang.video_player_quality
 import me.him188.ani.app.ui.lang.video_player_stats_title
+import me.him188.ani.app.ui.lang.video_player_volume_boost
+import me.him188.ani.app.videoplayer.media.BoostLevel
+import me.him188.ani.app.videoplayer.ui.label
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import me.him188.ani.tv.ui.episode.components.TvPlayerOptionPanelLayout
+import me.him188.ani.tv.ui.episode.components.tvStepKeys
 import me.him188.ani.tv.ui.episode.presentation.TvPlayerPanel
 import me.him188.ani.tv.ui.foundation.widgets.TvOptionDefaults
 import me.him188.ani.tv.ui.foundation.widgets.TvOptionRow
 import me.him188.ani.tv.ui.foundation.widgets.tvOptionSurfaceColors
 import org.jetbrains.compose.resources.stringResource
+
+internal const val TAG_TV_VOLUME_BOOST = "tv-volume-boost"
 
 @Composable
 internal fun TvEnhancementSelector(
@@ -115,6 +121,9 @@ internal fun TvEnhancementSelector(
 internal fun TvPlayerVideoSettingsPanel(
     enhancementMode: VideoEnhancementMode?,
     enhancementModes: List<VideoEnhancementMode>,
+    boostLevel: BoostLevel?,
+    boostAvailable: Boolean,
+    onSetBoost: (BoostLevel) -> Unit,
     statsVisible: Boolean,
     onSetEnhancement: (VideoEnhancementMode) -> Unit,
     onToggleStats: () -> Unit,
@@ -130,11 +139,34 @@ internal fun TvPlayerVideoSettingsPanel(
                 }
             }
         }
+        if (boostLevel != null) {
+            item {
+                TvOptionRow(
+                    stringResource(Lang.video_player_volume_boost),
+                    value = boostLevel.label(boostAvailable),
+                    adjustable = true,
+                    modifier = (if (enhancementMode == null) entryModifier else Modifier)
+                        .testTag(TAG_TV_VOLUME_BOOST)
+                        .tvStepKeys { step ->
+                            val index = (boostLevel.ordinal + step).coerceIn(BoostLevel.entries.indices)
+                            onSetBoost(BoostLevel.entries[index])
+                        },
+                ) {
+                    onSetBoost(
+                        when (boostLevel) {
+                            BoostLevel.OFF -> BoostLevel.LOW
+                            BoostLevel.LOW -> BoostLevel.HIGH
+                            BoostLevel.HIGH -> BoostLevel.OFF
+                        },
+                    )
+                }
+            }
+        }
         item {
             TvOptionRow(
                 stringResource(Lang.video_player_stats_title),
                 checked = statsVisible,
-                modifier = (if (enhancementMode == null) entryModifier else Modifier)
+                modifier = (if (enhancementMode == null && boostLevel == null) entryModifier else Modifier)
                     .testTag("tv-player-stats-toggle"),
             ) { onToggleStats() }
         }

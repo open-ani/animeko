@@ -10,7 +10,7 @@
 package me.him188.ani.tv.ui.episode.presentation
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.Groups
@@ -23,7 +23,7 @@ import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.cache_filter_collection_state
 import me.him188.ani.app.ui.lang.episode_comments
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_settings_title
-import me.him188.ani.app.ui.lang.video_player_video_enhancement
+import me.him188.ani.app.ui.lang.video_player_picture_and_sound
 import me.him188.ani.app.ui.lang.watch_together_title
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -46,6 +46,6 @@ enum class TvPlayerPanel(
     Collection(Lang.cache_filter_collection_state, Icons.Rounded.Bookmark, 248.dp),
     Comments(Lang.episode_comments, Icons.Rounded.Comment, 400.dp, TvPlayerPanelPresentation.Sidebar),
     DanmakuSettings(Lang.subject_episode_danmaku_settings_title, Icons.Rounded.Tune, 400.dp, TvPlayerPanelPresentation.Sidebar),
-    VideoSettings(Lang.video_player_video_enhancement, Icons.Rounded.AutoAwesome, 400.dp),
+    VideoSettings(Lang.video_player_picture_and_sound, Icons.Rounded.Settings, 400.dp),
     Together(Lang.watch_together_title, Icons.Rounded.Groups, 360.dp, TvPlayerPanelPresentation.Sidebar),
 }

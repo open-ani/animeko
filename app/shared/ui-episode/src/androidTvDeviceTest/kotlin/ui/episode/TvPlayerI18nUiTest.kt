@@ -84,7 +84,8 @@ import me.him188.ani.app.ui.lang.tv_player_scroll_reveal_hint
 import me.him188.ani.app.ui.lang.video_player_off
 import me.him188.ani.app.ui.lang.video_player_performance
 import me.him188.ani.app.ui.lang.video_player_quality
-import me.him188.ani.app.ui.lang.video_player_video_enhancement
+import me.him188.ani.app.ui.lang.video_player_picture_and_sound
+import me.him188.ani.app.ui.lang.video_player_volume_boost
 import me.him188.ani.app.ui.lang.watch_together_error_invalid_name
 import me.him188.ani.app.ui.lang.watch_together_error_temporary
 import me.him188.ani.app.ui.lang.watch_together_error_wrong_password
@@ -93,6 +94,7 @@ import me.him188.ani.app.ui.lang.watch_together_host_desc
 import me.him188.ani.app.ui.lang.watch_together_join
 import me.him188.ani.app.ui.lang.watch_together_join_failed
 import me.him188.ani.app.ui.lang.watch_together_title
+import me.him188.ani.app.videoplayer.media.BoostLevel
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.tv.ui.episode.danmaku.TvDanmakuProperty
@@ -100,6 +102,7 @@ import me.him188.ani.tv.ui.episode.playback.TvSkipPrompt
 import me.him188.ani.tv.ui.episode.presentation.TvPlaybackSnapshot
 import me.him188.ani.tv.ui.episode.presentation.TvPlayerAction
 import me.him188.ani.tv.ui.episode.presentation.TvPlayerPanel
+import me.him188.ani.tv.ui.episode.settings.TAG_TV_VOLUME_BOOST
 import me.him188.ani.tv.ui.episode.presentation.TvPlayerPresentationState
 import me.him188.ani.tv.ui.episode.source.TvSourceGroup
 import me.him188.ani.tv.ui.episode.source.TvSourceItem
@@ -323,7 +326,7 @@ class TvPlayerI18nUiTest {
             val chip = onNodeWithTag("tv-player-chip-VideoSettings")
             val nodeId = chip.assertIsFocused().fetchSemanticsNode().id
             runOnIdle { fixture.width = 720.dp; fixture.fontScale = 1.3f }
-            chip.assertIsFocused().assertContentDescriptionEquals(playerTestString(Lang.video_player_video_enhancement))
+            chip.assertIsFocused().assertContentDescriptionEquals(playerTestString(Lang.video_player_picture_and_sound))
                 .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
             assertEquals(nodeId, chip.fetchSemanticsNode().id)
             assertControlBounds()
@@ -371,6 +374,40 @@ class TvPlayerI18nUiTest {
                 playerTestString(Lang.danmaku_quality_scope) + "\n" + playerTestString(Lang.danmaku_quality_standard_description),
                 maxLines = 4,
             )
+        }
+    }
+
+    @Test
+    fun volumeBoostFitsAndKeepsFocusWhileSteppingWithTheRemote() = withPlayerTestLocale("en-US") {
+        runAniComposeUiTest {
+            val fixture = Fixture("en-US").apply {
+                width = 720.dp
+                fontScale = 1.3f
+                state = state.copy(options = state.options.copy(
+                    enhancementMode = null,
+                    boostLevel = BoostLevel.LOW,
+                    boostAvailable = true,
+                ))
+            }
+            showPlayer(fixture) { intent ->
+                if (intent is TvEpisodeIntent.SetVolumeBoost) {
+                    val state = fixture.state
+                    fixture.state = state.copy(options = state.options.copy(boostLevel = intent.level))
+                }
+                true
+            }
+            onNodeWithTag("tv-player-chip-VideoSettings").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            key(Key.DirectionCenter)
+            val row = onNodeWithTag(TAG_TV_VOLUME_BOOST)
+            row.assertIsFocused()
+            assertTextFits(playerTestString(Lang.video_player_volume_boost))
+            assertTextFits("+3 dB", maxLines = 1)
+            key(Key.DirectionRight)
+            row.assertIsFocused()
+            assertTextFits("+6 dB", maxLines = 1)
+            key(Key.DirectionLeft)
+            row.assertIsFocused()
+            assertTextFits("+3 dB", maxLines = 1)
         }
     }
 

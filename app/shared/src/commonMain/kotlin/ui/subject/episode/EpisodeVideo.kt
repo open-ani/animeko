@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -110,6 +111,7 @@ import me.him188.ani.app.ui.lang.video_player_cast
 import me.him188.ani.app.ui.lang.video_player_stats_title_hide
 import me.him188.ani.app.ui.lang.video_player_stats_title_show
 import me.him188.ani.app.ui.lang.video_player_video_enhancement
+import me.him188.ani.app.ui.lang.video_player_volume_boost
 import me.him188.ani.app.ui.lang.watch_together_title
 import me.him188.ani.app.ui.mediafetch.TestMediaSourceResultListPresentation
 import me.him188.ani.app.ui.mediaselect.MediaSelectorMode
@@ -121,6 +123,7 @@ import me.him188.ani.app.ui.subject.episode.cast.EpisodeCastState
 import me.him188.ani.app.ui.subject.episode.details.components.ShareEpisodeDropdown
 import me.him188.ani.app.ui.subject.episode.details.components.VideoAspectRatioDropdown
 import me.him188.ani.app.ui.subject.episode.details.components.VideoEnhancementDropdown
+import me.him188.ani.app.ui.subject.episode.details.components.VolumeBoostDropdown
 import me.him188.ani.app.ui.subject.episode.video.DEFAULT_OP_ED_SKIP_DURATION
 import me.him188.ani.app.ui.subject.episode.video.components.EpisodeVideoSideSheetPage
 import me.him188.ani.app.ui.subject.episode.video.components.EpisodeVideoSideSheets
@@ -133,6 +136,8 @@ import me.him188.ani.app.ui.subject.episode.video.sidesheet.MediaSelectorSheet
 import me.him188.ani.app.ui.subject.episode.video.sidesheet.rememberTestEpisodeSelectorState
 import me.him188.ani.app.ui.subject.episode.video.topbar.EpisodePlayerTitle
 import me.him188.ani.app.ui.watchtogether.LocalWatchTogetherPlayerController
+import me.him188.ani.app.videoplayer.media.VolumeBoost
+import me.him188.ani.app.videoplayer.ui.label
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.MutablePlayerFullscreenState
 import me.him188.ani.app.videoplayer.ui.NoOpVideoAspectRatio
@@ -201,6 +206,7 @@ internal const val TAG_EPISODE_VIDEO_TOP_BAR = "EpisodeVideoTopBar"
 internal const val TAG_DANMAKU_SETTINGS_SHEET = "DanmakuSettingsSheet"
 internal const val TAG_SHOW_MEDIA_SELECTOR = "ShowMediaSelector"
 internal const val TAG_SHOW_CAST = "ShowCast"
+internal const val TAG_VOLUME_BOOST = "volume-boost"
 internal const val TAG_VIDEO_ENHANCEMENT = "VideoEnhancement"
 internal const val TAG_SHOW_SETTINGS = "ShowSettings"
 internal const val TAG_COLLAPSE_SIDEBAR = "collapseSidebar"
@@ -252,6 +258,7 @@ internal fun EpisodeVideoImpl(
     playbackSpeedControllerState: PlaybackSpeedControllerState?,
     videoAspectRatioControllerState: VideoAspectRatioControllerState?,
     videoEnhancement: VideoEnhancementController? = null,
+    volumeBoost: VolumeBoost? = null,
     leftBottomTips: @Composable () -> Unit,
     fullscreenSwitchButton: @Composable () -> Unit,
     sideSheets: @Composable (controller: VideoSideSheetsController<EpisodeVideoSideSheetPage>) -> Unit,
@@ -327,6 +334,7 @@ internal fun EpisodeVideoImpl(
                 onClickWatchTogether = watchTogetherPlayerController::toggle,
                 playerControllerState = playerControllerState,
                 videoEnhancement = videoEnhancement.takeUnless { isCasting },
+                volumeBoost = volumeBoost.takeUnless { isCasting },
                 videoAspectRatioControllerState = videoAspectRatioControllerState.takeUnless { isCasting },
                 showCast = castState != null && (canCastMedia || isCasting),
                 isCasting = isCasting,
@@ -723,6 +731,7 @@ private fun EpisodeVideoTopBarActions(
     onClickWatchTogether: () -> Unit,
     playerControllerState: PlayerControllerState,
     videoEnhancement: VideoEnhancementController?,
+    volumeBoost: VolumeBoost?,
     videoAspectRatioControllerState: VideoAspectRatioControllerState?,
     showCast: Boolean,
     isCasting: Boolean,
@@ -735,12 +744,13 @@ private fun EpisodeVideoTopBarActions(
 ) {
     var showShareDropdown by rememberSaveable { mutableStateOf(false) }
     var showMoreDropdown by rememberSaveable { mutableStateOf(false) }
+    var showBoostDropdown by rememberSaveable(volumeBoost) { mutableStateOf(false) }
     var showVideoEnhancementDropdown by rememberSaveable { mutableStateOf(false) }
     var showAspectRatioDropdown by rememberSaveable { mutableStateOf(false) }
 
     val dropdownAlwaysOnRequester = rememberAlwaysOnRequester(playerControllerState, "topBarExternalActions")
     val isExternalDropdownVisible =
-        showShareDropdown || showMoreDropdown || showVideoEnhancementDropdown || showAspectRatioDropdown
+        showShareDropdown || showMoreDropdown || showBoostDropdown || showVideoEnhancementDropdown || showAspectRatioDropdown
     val skipDurationSeconds = opEdSkipDuration.inWholeSeconds
 
     val fastForwardSecondsText = stringResource(Lang.subject_episode_fast_forward_seconds, skipDurationSeconds)
@@ -867,6 +877,19 @@ private fun EpisodeVideoTopBarActions(
                 leadingIcon = { Icon(Icons.Rounded.Groups, null) },
                 modifier = Modifier.testTag(TAG_WATCH_TOGETHER_MENU_ITEM),
             )
+            if (volumeBoost != null) {
+                val boost by volumeBoost.boostState.collectAsState()
+                DropdownMenuItem(
+                    text = { Text(stringResource(Lang.video_player_volume_boost)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, null) },
+                    trailingIcon = { Text(boost.level.label(boost.available)) },
+                    onClick = {
+                        showMoreDropdown = false
+                        showBoostDropdown = true
+                    },
+                    modifier = Modifier.testTag(TAG_VOLUME_BOOST),
+                )
+            }
             if (!expanded && videoEnhancement != null) {
                 val mode by videoEnhancement.mode.collectAsState()
                 DropdownMenuItem(
@@ -941,6 +964,13 @@ private fun EpisodeVideoTopBarActions(
             showShareDropdown,
             onDismissRequest = { showShareDropdown = false },
         )
+        if (volumeBoost != null) {
+            VolumeBoostDropdown(
+                volumeBoost,
+                showBoostDropdown,
+                onDismissRequest = { showBoostDropdown = false },
+            )
+        }
         if (videoEnhancement != null && !expanded) {
             VideoEnhancementDropdown(
                 videoEnhancement,

@@ -15,6 +15,7 @@ import androidx.annotation.OptIn as AndroidxOptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException as Media3PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -23,6 +24,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ExoTimeoutException
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -91,7 +93,11 @@ class LibassExoPlayerMediampPlayer private constructor(
     parentCoroutineContext: CoroutineContext,
     private val pipeline: LibassMediaSourcePipeline,
     internal val exoMediampPlayer: ExoPlayerMediampPlayer,
-) : MediampPlayer by exoMediampPlayer {
+) : MediampPlayer by exoMediampPlayer, VolumeBoost {
+    private val boost = AndroidVolumeBoost()
+    override val boostState get() = boost.boostState
+    override fun setBoostLevel(level: BoostLevel) = boost.setBoostLevel(level)
+
     /**
      * @param configurePlayerBuilder 在 [ExoPlayer.Builder] 构建前调用, 用于自定义原生播放器 (如缓冲策略).
      *   见 [ExoPlayerMediampPlayer] 的同名参数.
@@ -169,7 +175,34 @@ class LibassExoPlayerMediampPlayer private constructor(
         }
     }
 
+    private val audioOutputListener = object : AnalyticsListener {
+        // AudioTrack release is asynchronous and may follow initialization of its replacement.
+        private var activeTracks = 0
+
+        override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
+            boost.onAudioSessionIdChanged(audioSessionId)
+        }
+
+        override fun onAudioTrackInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            audioTrackConfig: AudioSink.AudioTrackConfig,
+        ) {
+            activeTracks++
+            boost.onOutputChanged(!audioTrackConfig.offload && Util.isEncodingLinearPcm(audioTrackConfig.encoding))
+        }
+
+        override fun onAudioTrackReleased(
+            eventTime: AnalyticsListener.EventTime,
+            audioTrackConfig: AudioSink.AudioTrackConfig,
+        ) {
+            activeTracks--
+            if (activeTracks == 0) boost.onOutputChanged(false)
+        }
+    }
+
     init {
+        exoPlayer.addAnalyticsListener(audioOutputListener)
+        boost.onAudioSessionIdChanged(exoPlayer.audioSessionId)
         assHandler.init(exoPlayer)
         exoPlayer.addAnalyticsListener(videoOutputTimeoutListener)
         backgroundScope.launch(Dispatchers.Main.immediate) {
@@ -254,6 +287,8 @@ class LibassExoPlayerMediampPlayer private constructor(
         currentMediaData = null
         backgroundScope.cancel()
         exoPlayer.removeAnalyticsListener(videoOutputTimeoutListener)
+        exoPlayer.removeAnalyticsListener(audioOutputListener)
+        boost.close()
         exoPlayer.removeListener(assHandler)
         assHandler.release()
         exoMediampPlayer.close()

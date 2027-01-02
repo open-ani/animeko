@@ -33,6 +33,7 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
@@ -89,6 +90,12 @@ import me.him188.ani.app.ui.subject.episode.video.sidesheet.MediaSelectorSheet
 import me.him188.ani.app.ui.subject.episode.video.sidesheet.rememberTestEpisodeSelectorState
 import me.him188.ani.app.ui.watchtogether.LocalWatchTogetherPlayerController
 import me.him188.ani.app.ui.watchtogether.WatchTogetherPlayerController
+import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.subject_episode_more_options
+import me.him188.ani.app.ui.lang.video_player_volume_boost
+import me.him188.ani.app.videoplayer.media.BoostLevel
+import me.him188.ani.app.videoplayer.media.VolumeBoost
+import me.him188.ani.app.videoplayer.media.VolumeBoostState
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.NoOpPlaybackSpeedController
 import me.him188.ani.app.videoplayer.ui.NoOpVideoAspectRatio
@@ -128,6 +135,7 @@ import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.source.UriMediaData
 import org.openani.mediamp.test.TestMediampPlayer
 import kotlin.test.Test
+import org.jetbrains.compose.resources.stringResource
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -236,6 +244,7 @@ class EpisodeVideoControllerTest {
         playerControllerState: PlayerControllerState = controllerState,
         onToggleDanmaku: () -> Unit = {},
         audioController: LevelController = NoOpLevelController,
+        volumeBoost: VolumeBoost? = null,
         playbackSpeed: PlaybackSpeed = NoOpPlaybackSpeedController,
         onCommitPlaybackSpeed: (Float) -> Unit = {},
         opEdSkipDuration: Duration = 85.seconds,
@@ -321,6 +330,7 @@ class EpisodeVideoControllerTest {
                     cacheProgressInfoFlow = cacheProgressInfoFlow,
                     framePreview = framePreview,
                     audioController = audioController,
+                    volumeBoost = volumeBoost,
                     brightnessController = NoOpLevelController,
                     playbackSpeedControllerState = remember(playbackSpeed) {
                         PlaybackSpeedControllerState(
@@ -562,6 +572,38 @@ class EpisodeVideoControllerTest {
                 assertEquals((durationSeconds + 5) * 1_000L, playerState.currentPositionMillis.value)
             }
         }
+    }
+
+    @Test
+    fun `touch player menu applies local volume boost`() = runAniComposeUiTest {
+        val boost = object : VolumeBoost {
+            override val boostState = MutableStateFlow(VolumeBoostState(BoostLevel.LOW, true))
+            override fun setBoostLevel(level: BoostLevel) {
+                boostState.value = VolumeBoostState(level, true)
+            }
+        }
+        val visible = PlayerControllerState(NORMAL_VISIBLE)
+        lateinit var moreOptions: String
+        lateinit var title: String
+        setContent {
+            moreOptions = stringResource(Lang.subject_episode_more_options)
+            title = stringResource(Lang.video_player_volume_boost)
+            Player(GestureFamily.TOUCH, playerControllerState = visible, volumeBoost = boost)
+        }
+
+        onNodeWithContentDescription(moreOptions).performTouchInput { click() }
+        val menu = onNodeWithTag(TAG_VOLUME_BOOST)
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { menu.exists() }
+        menu.performTouchInput { click() }
+        val high = onNodeWithText("+6 dB")
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { high.exists() }
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { !menu.exists() }
+        onNodeWithText(title).assertIsDisplayed()
+        onNodeWithText("+3 dB").assertIsSelected()
+        high.performTouchInput { click() }
+        waitUntil(timeoutMillis = WAIT_TIMEOUT) { !high.exists() }
+        menu.assertDoesNotExist()
+        runOnIdle { assertEquals(BoostLevel.HIGH, boost.boostState.value.level) }
     }
 
     @Test

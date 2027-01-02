@@ -461,6 +461,7 @@ class TvEpisodeViewModel(
                 events.trySend(TvEpisodeEvent.SubtitleSelected(intent.requestId))
             }
 
+            is TvEpisodeIntent.SetVolumeBoost -> volumeBoost?.setBoostLevel(intent.level)
             is TvEpisodeIntent.SetEnhancement -> {
                 videoEnhancement?.setMode(intent.mode)
             }
@@ -753,6 +754,11 @@ class TvEpisodeViewModel(
                 controller.mode.collect { mode ->
                     playerOptions.update { it.copy(enhancementMode = mode, enhancementModes = controller.supportedModes) }
                 }
+            }
+        }
+        backgroundScope.launch {
+            volumeBoost?.boostState?.collect { boost ->
+                playerOptions.update { it.copy(boostLevel = boost.level, boostAvailable = boost.available) }
             }
         }
         backgroundScope.launch {

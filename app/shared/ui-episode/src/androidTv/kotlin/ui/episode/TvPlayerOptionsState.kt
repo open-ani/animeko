@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import me.him188.ani.app.data.models.danmaku.DanmakuFilterConfig
 import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
+import me.him188.ani.app.videoplayer.media.BoostLevel
 import me.him188.ani.app.videoplayer.ui.PlayerStatsSnapshot
 import me.him188.ani.app.videoplayer.videoenhancement.VideoEnhancementMode
 import me.him188.ani.danmaku.ui.DanmakuConfig
@@ -33,6 +34,8 @@ data class TvPlayerOptionsState(
     val subtitles: List<TvSubtitleOption> = emptyList(),
     val selectedSubtitleId: String? = null,
     val supportsSubtitles: Boolean = false,
+    val boostLevel: BoostLevel? = null,
+    val boostAvailable: Boolean = false,
     val enhancementMode: VideoEnhancementMode? = null,
     /** The modes the player's video enhancement offers, empty while the player has none. */
     val enhancementModes: List<VideoEnhancementMode> = emptyList(),
