@@ -234,18 +234,6 @@ interface MediaCache {
     suspend fun resumeByUser() = resume()
 
     /**
-     * 把本缓存在下载队列中的顺序设为 [order], 数值越小越先下载. 由 `MediaDownloadManager` 按队列设置.
-     * 不排队的引擎忽略.
-     */
-    suspend fun setQueueOrder(order: Long) {}
-
-    /**
-     * 正在排队时为排队的位置 (从 1 开始), 否则为 `null`. 排队是引擎的调度结果, 与暂停无关. 不排队的引擎始终为 `null`.
-     */
-    val queuePosition: Flow<Int?>
-        get() = flowOf(null)
-
-    /**
      * 该缓存的文件是否已经被删除. 删除后不可恢复.
      */
     val isDeleted: StateFlow<Boolean>

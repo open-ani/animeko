@@ -13,7 +13,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -69,7 +68,7 @@ class SubjectDownloadsPresenter(
     histories: EpisodePlayHistoryRepository,
     settings: SettingsRepository,
     private val sources: MediaSourceManager,
-    private val downloadManager: MediaDownloadManager,
+    downloadManager: MediaDownloadManager,
     private val sessionFactory: DownloadRequestSessionFactory,
     operations: DownloadOperations,
     private val webSessions: WebSessionManager,
@@ -199,13 +198,6 @@ class SubjectDownloadsPresenter(
     fun deleteDownloads(ids: Set<String>) = operationRunner.run(ids, DownloadOperation.Delete)
     fun pauseAll() = pauseDownloads(uiState.value.downloads.mapTo(hashSetOf()) { it.id })
     fun resumeAll() = resumeDownloads(uiState.value.downloads.mapTo(hashSetOf()) { it.id })
-
-    /**
-     * 把下载移到下载队列最前. 顺序的修改在应用作用域完成, 页面关闭不会中断.
-     */
-    fun moveToFront(ids: Set<String>) {
-        downloadManager.backgroundScope.launch { downloadManager.moveToFront(ids) }
-    }
 
     val isClosed: Boolean get() = !scope.isActive
 

@@ -26,7 +26,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import me.him188.ani.app.data.persistent.MemoryDataStore
 import me.him188.ani.app.domain.media.TestMediaList
 import me.him188.ani.app.domain.media.cache.EpisodeCacheStatus
 import me.him188.ani.app.domain.media.cache.MediaCache
@@ -90,62 +89,6 @@ class MediaDownloadManagerTest {
         runCurrent()
         assertNull(manager.findDownload(first.cacheId))
         assertNull(manager.downloadOf(first))
-    }
-
-    // queue
-
-    @Test
-    fun `caches receive their creation time as queue order`() = runTest {
-        val storage = DownloadTestStorage()
-        val first = testDownload(1, creationTime = 100)
-        val second = testDownload(2, creationTime = 200)
-        storage.listFlow.value = listOf(first, second)
-        manager(storage)
-        runCurrent()
-
-        assertEquals(100, first.queueOrder)
-        assertEquals(200, second.queueOrder)
-    }
-
-    @Test
-    fun `moveToFront puts downloads before all others and persists the order`() = runTest {
-        val storage = DownloadTestStorage()
-        val first = testDownload(1, creationTime = 100)
-        val second = testDownload(2, creationTime = 200)
-        val third = testDownload(3, creationTime = 300)
-        storage.listFlow.value = listOf(first, second, third)
-        val store = MemoryDataStore(DownloadQueueOrders.Empty)
-        val manager = MediaDownloadManager(listOf(storage), backgroundScope, store)
-        runCurrent()
-
-        manager.moveToFront(listOf(third.cacheId))
-        runCurrent()
-        assertEquals(99, third.queueOrder)
-        assertEquals(100, first.queueOrder)
-        assertEquals(mapOf(third.cacheId to 99L), store.data.value.orders)
-
-        // 重启后从持久化的顺序恢复.
-        val restarted = testDownload(3, creationTime = 300)
-        val restartedStorage = DownloadTestStorage().apply { listFlow.value = listOf(restarted) }
-        MediaDownloadManager(listOf(restartedStorage), backgroundScope, store)
-        runCurrent()
-        assertEquals(99, restarted.queueOrder)
-    }
-
-    @Test
-    fun `snapshots report the queue position`() = runTest {
-        val storage = DownloadTestStorage()
-        val cache = testDownload(1)
-        storage.listFlow.value = listOf(cache)
-        val download = manager(storage).also { runCurrent() }.downloads.value.single()
-        val snapshots = mutableListOf<DownloadSnapshot>()
-        backgroundScope.launch { download.snapshot.collect { snapshots += it } }
-        runCurrent()
-        assertNull(snapshots.last().queuePosition)
-
-        cache.queuePosition.value = 2
-        runCurrent()
-        assertEquals(2, snapshots.last().queuePosition)
     }
 
     @Test

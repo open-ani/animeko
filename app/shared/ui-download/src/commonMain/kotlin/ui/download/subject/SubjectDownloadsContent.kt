@@ -68,10 +68,6 @@ class SubjectDownloadActions(
     val pauseAll: () -> Unit,
     val resumeAll: () -> Unit,
     val reload: () -> Unit,
-    /**
-     * 把下载移到下载队列最前.
-     */
-    val moveToFront: (Set<String>) -> Unit = {},
 ) {
     companion object {
         /**
@@ -150,7 +146,6 @@ fun SubjectDownloadsContent(
                         onPause = { actions.pause(setOf(download.id)) },
                         onDelete = { actions.delete(setOf(download.id)) },
                         onViewDetail = onViewDetail?.let { { it(download) } },
-                        onMoveToFront = { actions.moveToFront(setOf(download.id)) },
                         shape = rowShape,
                     )
                 }
