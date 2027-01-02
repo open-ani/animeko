@@ -346,6 +346,58 @@ class PlaybackMemoryAutoSelectTest {
     }
 
     @Test
+    fun `failed exact route wins over an unverified fuzzy route on the next episode`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val webA by web { tier = 0 }
+                val webB by web { tier = 0 }
+            }
+        }
+        val ep1A = media(kind = MediaSourceKind.WEB, subjectName = initApi.subjectName, episodeRange = EpisodeRange.single(EpisodeSort(1))).withRoute()
+        val ep2A = media(kind = MediaSourceKind.WEB, subjectName = initApi.subjectName, episodeRange = EpisodeRange.single(EpisodeSort(2))).withRoute()
+        val ep1B = media(kind = MediaSourceKind.WEB, subjectName = "Example Series Special", episodeRange = EpisodeRange.single(EpisodeSort(1))).withRoute()
+        val ep2B = media(kind = MediaSourceKind.WEB, subjectName = "Example Series Special", episodeRange = EpisodeRange.single(EpisodeSort(2))).withRoute()
+        sources.webA.complete(ep1A, ep2A)
+        sources.webB.complete(ep1B, ep2B)
+
+        val memory = onlineMemory()
+        memory.fail(ep1A.copy(mediaSourceId = "webA"), episode = 1)
+
+        // 第一集精确匹配失败、模糊匹配未播满 5 秒验证时，第二集先尝试失败过的精确匹配而非未验证模糊匹配。
+        val ep2Selector = newSelector(session, 2)
+        val outcome = assertIs<MediaAutoSelectOutcome.Selected>(choose(session, ep2Selector, memory))
+        assertEquals("webA", outcome.media.mediaSourceId)
+    }
+
+    @Test
+    fun `recent successful fuzzy route wins over a failed exact route on the next episode`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val webA by web { tier = 0 }
+                val webB by web { tier = 2 }
+            }
+        }
+        val ep1A = media(kind = MediaSourceKind.WEB, subjectName = initApi.subjectName, episodeRange = EpisodeRange.single(EpisodeSort(1))).withRoute()
+        val ep2A = media(kind = MediaSourceKind.WEB, subjectName = initApi.subjectName, episodeRange = EpisodeRange.single(EpisodeSort(2))).withRoute()
+        val ep1B = media(kind = MediaSourceKind.WEB, subjectName = "Example Series Special", episodeRange = EpisodeRange.single(EpisodeSort(1))).withRoute()
+        val ep2B = media(kind = MediaSourceKind.WEB, subjectName = "Example Series Special", episodeRange = EpisodeRange.single(EpisodeSort(2))).withRoute()
+        sources.webA.complete(ep1A, ep2A)
+        sources.webB.complete(ep1B, ep2B)
+
+        val memory = onlineMemory()
+        memory.fail(ep1A.copy(mediaSourceId = "webA"), episode = 1)
+        memory.recordSuccess(memory.beginAttempt(1, ep1B.copy(mediaSourceId = "webB")))
+
+        // 第一集模糊匹配已验证播满 5 秒成为 recentSuccess 时，第二集优先该线路而非失败过的精确匹配。
+        val ep2Selector = newSelector(session, 2)
+        val outcome = assertIs<MediaAutoSelectOutcome.Selected>(choose(session, ep2Selector, memory))
+        assertEquals("webB", outcome.media.mediaSourceId)
+        assertEquals(MediaAutoSelectReason.RECENT_PLAYBACK, outcome.reason)
+    }
+
+    @Test
     fun `shared deadlines advance to fuzzy stage without stalling on multi threaded dispatcher`() = runBlocking(Dispatchers.Default) {
         val contextFlow = MutableStateFlow(
             MediaSelectorTestSuite.createMediaSelectorContextFromEmpty(

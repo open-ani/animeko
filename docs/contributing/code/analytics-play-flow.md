@@ -69,9 +69,9 @@ GA4 一条事件最多 25 个属性, 其中包括 analytics 实现附加在每�
 
 | step | 时机 | 属性 |
 |---|---|---|
-| `auto_select_done` | 每次自动选源有了结果 (每个查询 bundle 一条) | `outcome`: `selected` / `no_media` / `timeout` / `preempted_by_user` / `skipped`; `method` (selected): `local_cache` / `browse_memory` / `preferred_source` / `instant` / `exact` / `fuzzy` / `bt`; `reason`: 未选中时是具体原因 (`fuzzy_deadline`, `no_web_candidates`, `info_missing`, `cancelled` 等), 选中时是浏览记忆未命中、退回自动选择的原因 (`no_memory`, `browse_timeout`, `channel_not_found` 等); `source`; `kind`; `match`: `exact` / `fuzzy`; `tier`; `sel_no`; `duration_ms` 自开始 |
+| `auto_select_done` | 每次自动选源有了结果 (每个查询 bundle 一条) | `outcome`: `selected` / `no_media` / `timeout` / `preempted_by_user` / `skipped`; `method` (selected): `local_cache` / `browse_memory` / `preferred_source` / `recent_playback` / `instant` / `exact` / `fuzzy` / `bt`; `reason`: 未选中时是具体原因 (`fuzzy_deadline`, `no_web_candidates`, `info_missing`, `cancelled` 等), 选中时是浏览记忆未命中、退回自动选择的原因 (`no_memory`, `browse_timeout`, `channel_not_found` 等); `source`; `kind`; `match`: `exact` / `fuzzy`; `tier`; `sel_no`; `duration_ms` 自开始 |
 
-`method` 对应 `MediaAutoSelector` 的决策依据: 本地缓存、浏览记忆回放、记忆的 Web 源、Web 三阶段 (精确且高阶级 → 精确 → 模糊)、BT.
+`method` 对应 `MediaAutoSelector` 的决策依据: 本地缓存、浏览记忆回放、记忆的 Web 源、播放页内最近成功线路、Web 三阶段 (精确且高阶级 → 精确 → 模糊)、BT.
 `outcome=timeout` 表示到了模糊匹配阶段仍没有候选; `preempted_by_user` 表示等待期间用户自己选了; `skipped` 带 `reason=info_missing` (剧集信息未加载) 或 `cancelled`.
 
 ### 用户操作

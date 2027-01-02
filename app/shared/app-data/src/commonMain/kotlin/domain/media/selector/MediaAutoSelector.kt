@@ -344,17 +344,47 @@ internal class MediaAutoSelector(
 
         val healthyWebCandidates = webCandidates.filter { config.playbackMemory.allows(it.result) }
         val failedWebCandidates = webCandidates.filterNot { config.playbackMemory.allows(it.result) }
+        val (healthyExactCandidates, healthyFuzzyCandidates) = healthyWebCandidates.partition {
+            it.metadata.subjectMatchKind == SubjectMatchKind.EXACT
+        }
+        val (failedExactCandidates, failedFuzzyCandidates) = failedWebCandidates.partition {
+            it.metadata.subjectMatchKind == SubjectMatchKind.EXACT
+        }
 
-        selectFromWebCandidates(snapshot, config, web, effectiveStage, healthyWebCandidates, preferred, includeRecent = true)?.let {
+        // 未失败的精确匹配（含最近成功的精确匹配）优先级最高。
+        selectFromWebCandidates(snapshot, config, web, effectiveStage, healthyExactCandidates, preferred, includeRecent = true)?.let {
             return it
         }
 
-        // 跨集失败记录作为降级排序而非硬排除：没有未失败的在线候选可用时，回退到之前失败过的线路。
+        // 已验证的最近成功模糊匹配只在允许模糊匹配阶段参与，排在失败过的精确匹配和未验证模糊匹配之前。
+        if (effectiveStage == MediaAutoSelectStage.FUZZY) {
+            val recentFuzzyCandidates = healthyFuzzyCandidates.filter { config.playbackMemory.isRecentSuccess(it.result) }
+            if (recentFuzzyCandidates.isNotEmpty()) {
+                selectFromWebCandidates(snapshot, config, web, effectiveStage, recentFuzzyCandidates, preferred, includeRecent = true)?.let {
+                    return it
+                }
+            }
+        }
+
+        // 跨集失败记录作为降级排序而非硬排除：失败过的精确匹配排在未验证的模糊匹配之前，
+        // 避免单次失败导致后续剧集回退到其他作品的资源。
         val canFallbackToFailed = failedWebCandidates.isNotEmpty() &&
             effectiveStage == web.lastStage &&
             (allCompleted || !web.waitForPendingSources || effectiveStage == MediaAutoSelectStage.FUZZY)
-        if (canFallbackToFailed) {
-            selectFromWebCandidates(snapshot, config, web, effectiveStage, failedWebCandidates, preferred, includeRecent = false)?.let {
+        if (canFallbackToFailed && failedExactCandidates.isNotEmpty()) {
+            selectFromWebCandidates(snapshot, config, web, effectiveStage, failedExactCandidates, preferred, includeRecent = false)?.let {
+                return it
+            }
+        }
+
+        if (effectiveStage == MediaAutoSelectStage.FUZZY && healthyFuzzyCandidates.isNotEmpty()) {
+            selectFromWebCandidates(snapshot, config, web, effectiveStage, healthyFuzzyCandidates, preferred, includeRecent = false)?.let {
+                return it
+            }
+        }
+
+        if (canFallbackToFailed && effectiveStage == MediaAutoSelectStage.FUZZY && failedFuzzyCandidates.isNotEmpty()) {
+            selectFromWebCandidates(snapshot, config, web, effectiveStage, failedFuzzyCandidates, preferred, includeRecent = false)?.let {
                 return it
             }
         }
