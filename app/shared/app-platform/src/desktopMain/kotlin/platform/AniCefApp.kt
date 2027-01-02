@@ -50,6 +50,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.time.Duration
@@ -208,6 +209,9 @@ object AniCefApp {
                 // on Wayland sessions before the GPU process is usable, so JCEF never reaches
                 // the INITIALIZED state. Force the X11 (XWayland) backend, which is stable.
                 add("--ozone-platform=x11")
+
+                // 关闭浏览器前会先换成空白页 (见 closeBrowserAndDisposeClientNow), 不要为返回而保留原来的页面和它的进程.
+                add("--disable-back-forward-cache")
 
                 // will cause 139 (segfault)
                 // add("--disable-gpu")
@@ -474,7 +478,47 @@ object AniCefApp {
         }
     }
 
+    /**
+     * 在 EDT 上调用.
+     *
+     * Linux 上 JCEF 的 `close` 只销毁窗口, 浏览器不会关闭 (收不到 `onBeforeClose`), 页面仍在后台运行: 一直占用 CPU,
+     * 播放页还会继续下载视频. 所以先让它加载空白页, 过一会再关闭, 只剩一个空闲的渲染进程. 立即关闭会取消还没完成的加载.
+     * 重复加载是因为浏览器还没创建好时加载不生效, 页面自己也可能正在跳转.
+     */
     private fun closeBrowserAndDisposeClientNow(
+        browser: CefBrowser?,
+        client: CefClient?,
+    ) {
+        if (browser == null || !currentPlatform().isLinux() || !isCefRunning()) {
+            closeBrowserAndDisposeClientImmediately(browser, client)
+            return
+        }
+
+        fun loadBlankPage() {
+            runCatching { browser.loadURL("about:blank") }
+                .onFailure { logger.warn(it) { "Failed to load a blank page before closing CEF browser." } }
+        }
+
+        var remaining = 10
+        val timer = Timer(200, null)
+        timer.addActionListener {
+            when {
+                // 应用正在退出, CefApp 会释放所有 client
+                !isCefRunning() -> timer.stop()
+                --remaining > 0 -> loadBlankPage()
+                else -> {
+                    timer.stop()
+                    closeBrowserAndDisposeClientImmediately(browser, client)
+                }
+            }
+        }
+        loadBlankPage()
+        timer.start()
+    }
+
+    private fun isCefRunning() = CefApp.getState() == CefApp.CefAppState.INITIALIZED
+
+    private fun closeBrowserAndDisposeClientImmediately(
         browser: CefBrowser?,
         client: CefClient?,
     ) {
