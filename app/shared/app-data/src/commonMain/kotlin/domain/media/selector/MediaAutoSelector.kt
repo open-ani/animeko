@@ -40,6 +40,8 @@ internal class MediaAutoSelector(
 ) {
     data class Config(
         val preferredSourceId: String? = null,
+        /** Tried first among the media of [preferredSourceId]: the [me.him188.ani.datasources.api.MediaProperties.alliance] of a Web media names its line. */
+        val preferredAlliance: String? = null,
         /** [SelectEvent.trigger] of the selection this call makes. */
         val trigger: SelectTrigger = SelectTrigger.AUTO_STARTUP,
         /** Select available local caches first; otherwise wait for their lookups before considering network media. */
@@ -208,7 +210,9 @@ internal class MediaAutoSelector(
         if (stage == MediaAutoSelectStage.PREFERRED_SOURCE && preferredSource?.state?.isFinal == true &&
             snapshot.context.allFieldsLoaded()
         ) {
-            findWebCandidate(snapshot, preferred.filter { it.result.mediaSourceId == preferredSource.mediaSourceId })?.let {
+            val fromPreferredSource = preferred.filter { it.result.mediaSourceId == preferredSource.mediaSourceId }
+            val fromPreferredLine = fromPreferredSource.filter { it.result.properties.alliance == config.preferredAlliance }
+            (findWebCandidate(snapshot, fromPreferredLine) ?: findWebCandidate(snapshot, fromPreferredSource))?.let {
                 return Decision.Select(it, MediaAutoSelectReason.PREFERRED_SOURCE)
             }
         }

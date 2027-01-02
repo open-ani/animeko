@@ -23,10 +23,23 @@ import org.koin.core.component.inject
 
 interface MediaSelectorAutoSelectUseCase : UseCase {
     /**
+     * @param lastPlayed 之前稳定播放的在线资源来自哪里. 用户没有手动选过 Web 源时, 优先用它的源;
+     * 手动选的就是这个源时, 优先用它的线路.
      * @return 这次自动选择的结果.
      */
-    suspend operator fun invoke(session: MediaFetchSession, mediaSelector: MediaSelector): MediaAutoSelectOutcome
+    suspend operator fun invoke(
+        session: MediaFetchSession,
+        mediaSelector: MediaSelector,
+        lastPlayed: PlayedWebLine? = null,
+    ): MediaAutoSelectOutcome
 }
+
+/**
+ * 在线资源所属的数据源与线路.
+ *
+ * @param alliance 线路名, 即 [me.him188.ani.datasources.api.MediaProperties.alliance].
+ */
+data class PlayedWebLine(val mediaSourceId: String, val alliance: String)
 
 class MediaSelectorAutoSelectUseCaseImpl(
     private val koin: Koin = GlobalKoin,
@@ -35,7 +48,11 @@ class MediaSelectorAutoSelectUseCaseImpl(
     private val getMediaSelectorSourceTiers: GetMediaSelectorSourceTiersUseCase by inject()
     private val getPreferredWebMediaSource: GetPreferredWebMediaSourceUseCase by inject()
 
-    override suspend fun invoke(session: MediaFetchSession, mediaSelector: MediaSelector): MediaAutoSelectOutcome {
+    override suspend fun invoke(
+        session: MediaFetchSession,
+        mediaSelector: MediaSelector,
+        lastPlayed: PlayedWebLine?,
+    ): MediaAutoSelectOutcome {
         val settings = getMediaSelectorSettingsFlow().first()
         // #355 Restore a temporarily enabled source using the merged media preference.
         // Enable it before selecting: a disabled source counts as finished, and once every Web source has finished
@@ -46,10 +63,12 @@ class MediaSelectorAutoSelectUseCaseImpl(
         }
 
         val subjectId = session.request.first().subjectId.toIntOrNull()
+        val preferredSourceId = subjectId?.let { getPreferredWebMediaSource(it).first() } ?: lastPlayed?.mediaSourceId
         return MediaAutoSelector(mediaSelector).select(
             session,
             MediaAutoSelector.Config(
-                preferredSourceId = subjectId?.let { getPreferredWebMediaSource(it).first() },
+                preferredSourceId = preferredSourceId,
+                preferredAlliance = lastPlayed?.takeIf { it.mediaSourceId == preferredSourceId }?.alliance,
                 web = if (settings.preferKind == MediaSourceKind.WEB) MediaAutoSelector.Web(
                     sourceTiers = getMediaSelectorSourceTiers().first(),
                     fastSelect = settings.fastSelectWebKind,

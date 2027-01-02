@@ -545,6 +545,43 @@ class MediaAutoSelectorWebTest {
         assertEquals(sources.cached.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
     }
 
+    @Test
+    fun `preferred line wins within the preferred source`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val web1 by web()
+            }
+        }
+        sources.web1.complete(
+            media(kind = WEB, subjectName = "Example Series", alliance = "线路1"),
+            media(kind = WEB, subjectName = "Example Series", alliance = "线路2"),
+        )
+        launchSelection(
+            session, preferredSourceId = sources.web1.instance.mediaSourceId, preferredAlliance = "线路2",
+        )
+        testScope().runCurrent()
+        assertEquals("线路2", selector.selected.value?.properties?.alliance)
+    }
+
+    @Test
+    fun `preferred source is still used when it no longer has the preferred line`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val web1 by web { tier = 0 }
+                val web2 by web { tier = 3 }
+            }
+        }
+        sources.web1.complete(media(kind = WEB, subjectName = "Example Series"))
+        sources.web2.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+        launchSelection(
+            session, preferredSourceId = sources.web2.instance.mediaSourceId, preferredAlliance = "线路2",
+        )
+        testScope().runCurrent()
+        assertEquals(sources.web2.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
+    }
+
     private fun FetchMediaSelectorTestSuite.initWeb() {
         initSubject("Example Series")
         preferenceApi.savedUserPreference.value = MediaPreference.Any
@@ -557,12 +594,14 @@ class MediaAutoSelectorWebTest {
     private fun FetchMediaSelectorTestSuite.launchSelection(
         session: MediaFetchSession,
         preferredSourceId: String? = null,
+        preferredAlliance: String? = null,
         exactAfter: Duration = 5.seconds,
         fuzzyAfter: Duration = 15.seconds,
         fastSelect: Boolean = true,
     ): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         MediaAutoSelector(selector).select(session, MediaAutoSelector.Config(
             preferredSourceId = preferredSourceId,
+            preferredAlliance = preferredAlliance,
             web = MediaAutoSelector.Web(
                 sourceTiers = preferenceApi.sourceTiers!!,
                 fastSelect = fastSelect,
