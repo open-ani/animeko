@@ -659,6 +659,131 @@ class MediaAutoSelectorWebTest {
         assertEquals(sources.web1.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
     }
 
+    @Test
+    fun `unfailed exact line is tried before failed higher tier exact lines`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val webA by web { tier = 0 }
+                val webB by web { tier = 0 }
+                val webD by web { tier = 2 }
+            }
+        }
+        val mediaA = media(kind = WEB, subjectName = "Example Series", alliance = "线路1")
+        val mediaB = media(kind = WEB, subjectName = "Example Series", alliance = "线路1")
+        val mediaD = media(kind = WEB, subjectName = "Example Series", alliance = "线路1")
+        sources.webA.complete(mediaA)
+        sources.webB.complete(mediaB)
+        sources.webD.complete(mediaD)
+        val failedLines = setOf(
+            PlayedWebLine(sources.webA.instance.mediaSourceId, "Example Series", "线路1"),
+            PlayedWebLine(sources.webB.instance.mediaSourceId, "Example Series", "线路1"),
+        )
+        launchSelection(session, failedLines = failedLines)
+        testScope().runCurrent()
+        assertEquals(sources.webD.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
+    }
+
+    @Test
+    fun `failed line waits until last stage while pending sources exist then selects at 15 seconds`() =
+        runFetchMediaSelectorTestSuite {
+            initWeb()
+            val (_, session, sources) = configureFetchSession {
+                object {
+                    val webA by web { tier = 0 }
+                    val pending by web { tier = 1 }
+                }
+            }
+            sources.webA.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+            val failed = setOf(PlayedWebLine(sources.webA.instance.mediaSourceId, "Example Series", "线路1"))
+            val job = launchSelection(session, failedLines = failed)
+            testScope().runCurrent()
+            assertNull(selector.selected.value)
+
+            testScope().advanceTimeBy(14.seconds)
+            testScope().runCurrent()
+            assertNull(selector.selected.value)
+
+            testScope().advanceTimeBy(1.seconds)
+            testScope().runCurrent()
+            assertEquals(sources.webA.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
+            assertTrue(job.isCompleted)
+        }
+
+    @Test
+    fun `every line failed and all sources settled selects one immediately`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val webA by web { tier = 0 }
+                val webB by web { tier = 1 }
+            }
+        }
+        sources.webA.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+        sources.webB.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+        val failed = setOf(
+            PlayedWebLine(sources.webA.instance.mediaSourceId, "Example Series", "线路1"),
+            PlayedWebLine(sources.webB.instance.mediaSourceId, "Example Series", "线路1"),
+        )
+        val job = launchSelection(session, failedLines = failed)
+        testScope().runCurrent()
+        assertEquals(sources.webA.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
+        assertTrue(job.isCompleted)
+    }
+
+    @Test
+    fun `failed exact line is chosen ahead of unfailed fuzzy line`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val webExact by web { tier = 2 }
+                val webFuzzy by web { tier = 0 }
+            }
+        }
+        sources.webExact.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+        sources.webFuzzy.complete(media(kind = WEB, subjectName = "Example Series Special", alliance = "线路1"))
+        val failed = setOf(PlayedWebLine(sources.webExact.instance.mediaSourceId, "Example Series", "线路1"))
+        launchSelection(session, failedLines = failed)
+        testScope().runCurrent()
+        assertEquals(sources.webExact.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
+    }
+
+    @Test
+    fun `only failed line left is still used`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val webA by web { tier = 0 }
+            }
+        }
+        sources.webA.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+        val failed = setOf(PlayedWebLine(sources.webA.instance.mediaSourceId, "Example Series", "线路1"))
+        launchSelection(session, failedLines = failed)
+        testScope().runCurrent()
+        assertEquals(sources.webA.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
+    }
+
+    @Test
+    fun `failed preferred line is skipped in PREFERRED_SOURCE stage`() = runFetchMediaSelectorTestSuite {
+        initWeb()
+        val (_, session, sources) = configureFetchSession {
+            object {
+                val webA by web { tier = 0 }
+                val webD by web { tier = 2 }
+            }
+        }
+        sources.webA.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+        sources.webD.complete(media(kind = WEB, subjectName = "Example Series", alliance = "线路1"))
+        val failed = setOf(PlayedWebLine(sources.webA.instance.mediaSourceId, "Example Series", "线路1"))
+        launchSelection(
+            session,
+            preferredSourceId = sources.webA.instance.mediaSourceId,
+            failedLines = failed,
+        )
+        testScope().runCurrent()
+        assertEquals(sources.webD.instance.mediaSourceId, selector.selected.value?.mediaSourceId)
+    }
+
     private fun FetchMediaSelectorTestSuite.initWeb() {
         initSubject("Example Series")
         preferenceApi.savedUserPreference.value = MediaPreference.Any
@@ -672,6 +797,7 @@ class MediaAutoSelectorWebTest {
         session: MediaFetchSession,
         preferredSourceId: String? = null,
         lastPlayed: PlayedWebLine? = null,
+        failedLines: Set<PlayedWebLine> = emptySet(),
         exactAfter: Duration = 5.seconds,
         fuzzyAfter: Duration = 15.seconds,
         fastSelect: Boolean = true,
@@ -679,6 +805,7 @@ class MediaAutoSelectorWebTest {
         MediaAutoSelector(selector).select(session, MediaAutoSelector.Config(
             preferredSourceId = preferredSourceId,
             lastPlayed = lastPlayed,
+            failedLines = failedLines,
             web = MediaAutoSelector.Web(
                 sourceTiers = preferenceApi.sourceTiers!!,
                 fastSelect = fastSelect,

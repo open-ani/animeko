@@ -120,7 +120,7 @@
    桌面端 (mpv) 打开网络资源有期限 `PlayerOpenDeadline` (功能开关 `player_open_timeout`，默认 60 秒)。到期时先把
    `DecodingData.slowOpen` 置为 `true` (界面提示连接较慢)，再由 `EpisodeFetchSelectPlayState.shouldGiveUpOpening` 判断是否放弃：
    资源是自动选中的 (`MediaSelector.selectedOriginOf`)、本集上一次加载不是打开超时、`SwitchMediaOnPlayerErrorExtension.replacementFor`
-   能找到替代 (与换源用同样的黑名单和 `MediaAutoSelector` 配置，见 `MediaAutoSelector.peek`) 时，加载以
+   能找到未失败的替代 (与换源用同样的黑名单和 `MediaAutoSelector` 配置，见 `MediaAutoSelector.peek`，但不把本次访问已失败的在线线路算作替代) 时，加载以
    `VideoLoadingState.OpenTimedOut` 失败并由它换源；否则继续等待。不用于投屏、BT 与本地文件。
 
    桌面端在打开网络资源前还会由 `PlaybackProxyConfigurator` 把应用的代理设置传给 mpv（`http-proxy` 选项）。

@@ -12,12 +12,14 @@ package me.him188.ani.app.domain.player.extension
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import me.him188.ani.app.domain.episode.EpisodeFetchSelectPlayState
 import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.EpisodeSwitchTrigger
 import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
+import me.him188.ani.app.domain.media.selector.PlayedWebLine
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.player.analytics.PlayFlowRecorder
 import org.koin.core.Koin
@@ -87,6 +89,9 @@ interface PlayerExtensionContext {
     val videoLoadingStateFlow: Flow<VideoLoadingState>
 
     val sessionFlow: Flow<EpisodeSession>
+
+    /** 本次播放页访问内加载或播放失败过的在线线路, 跨集保留、不落盘. */
+    val failedWebLines: MutableStateFlow<Set<PlayedWebLine>>
 
     /**
      * A shared event channel for all extensions.

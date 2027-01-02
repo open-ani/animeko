@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.him188.ani.app.data.models.episode.EpisodeInfo
@@ -38,6 +39,7 @@ import me.him188.ani.app.domain.media.selector.ReplayResult
 import me.him188.ani.app.domain.media.selector.SelectOrigin
 import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.domain.media.selector.UnsafeOriginalMediaAccess
+import me.him188.ani.app.domain.media.selector.toWebLineOrNull
 import me.him188.ani.app.domain.player.analytics.PlayFlowEpisode
 import me.him188.ani.app.domain.player.analytics.PlayFlowProps
 import me.him188.ani.app.domain.player.analytics.PlayFlowStep
@@ -58,6 +60,7 @@ import me.him188.ani.utils.logging.warn
 import org.koin.core.Koin
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 
@@ -95,7 +98,7 @@ class AutoSelectExtension(
     private class PlayedLocalFile(val media: Media, val episode: EpisodeInfo)
 
     /**
-     * 本播放页里自动选中且连续播放了 [STABLE_PLAYBACK_DURATION] 的在线资源所属的源与线路, 取最近的一个.
+     * 本播放页里自动选中且累计播放了 [STABLE_PLAYBACK_DURATION] 的在线资源所属的源与线路, 取最近的一个.
      * 跨集保留, 不保存到偏好. 用户手动选择资源时清除.
      */
     @Volatile
@@ -122,12 +125,15 @@ class AutoSelectExtension(
                 fetchSelect.mediaSelector.selected.filterNotNull().collectLatest { media ->
                     when (fetchSelect.mediaSelector.selectedOriginOf(media)) {
                         // 用户不想用自动选的源. 手动选的源由偏好记住; 临时选择只对本集有效, 下一集照常自动匹配
-                        SelectOrigin.MANUAL -> lastPlayedWebLine = null
-                        SelectOrigin.AUTOMATIC -> if (media.kind == MediaSourceKind.WEB && !LocalFileMedia.isLocalFile(media)) {
+                        SelectOrigin.MANUAL -> {
+                            lastPlayedWebLine = null
+                            media.toWebLineOrNull()?.let { line -> context.failedWebLines.update { it - line } }
+                        }
+
+                        SelectOrigin.AUTOMATIC -> media.toWebLineOrNull()?.let { line ->
                             awaitStablePlayback()
-                            lastPlayedWebLine = PlayedWebLine(
-                                media.mediaSourceId, media.properties.subjectName, media.properties.alliance,
-                            )
+                            lastPlayedWebLine = line
+                            context.failedWebLines.update { it - line }
                         }
 
                         SelectOrigin.BROWSE_MEMORY, null -> {}
@@ -158,7 +164,10 @@ class AutoSelectExtension(
                     if (!replayed) {
                         report.onAutoSelected(
                             mediaSelectorAutoSelectUseCase(
-                                fetchSelect.mediaFetchSession, fetchSelect.mediaSelector, lastPlayedWebLine,
+                                fetchSelect.mediaFetchSession,
+                                fetchSelect.mediaSelector,
+                                lastPlayedWebLine,
+                                context.failedWebLines.value,
                             ),
                         )
                     }
@@ -170,11 +179,15 @@ class AutoSelectExtension(
     }
 
     private suspend fun awaitStablePlayback() {
+        var remaining = STABLE_PLAYBACK_DURATION
         context.player.state.map { it.isPlaying }.distinctUntilChanged().transformLatest { isPlaying ->
-            if (isPlaying) {
-                delay(STABLE_PLAYBACK_DURATION)
-                emit(Unit)
+            if (!isPlaying) return@transformLatest
+            while (remaining > Duration.ZERO) {
+                val step = minOf(remaining, STABLE_PLAYBACK_TICK)
+                delay(step)
+                remaining -= step
             }
+            emit(Unit)
         }.first()
     }
 
@@ -371,9 +384,10 @@ class AutoSelectExtension(
         private val CACHE_CHECK_TIMEOUT = 2.seconds
 
         /**
-         * 连续播放 (不暂停, 不缓冲) 这么久才算这个源能用.
+         * 累计播放 (不含暂停与缓冲) 这么久才算这个源能用.
          */
         private val STABLE_PLAYBACK_DURATION = 30.seconds
+        private val STABLE_PLAYBACK_TICK = 1.seconds
         private val logger = logger<AutoSelectExtension>()
 
         override fun create(context: PlayerExtensionContext, koin: Koin): AutoSelectExtension {
