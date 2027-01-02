@@ -89,6 +89,8 @@ abstract class AbstractRealHlsProxyTest internal constructor(
 
     private fun String.segmentUris(): List<String> = lineSequence().filter { it.isNotBlank() && !it.startsWith("#") }.toList()
 
+    private fun String.uriAttribute(): String = substringAfter("URI=\"").substringBefore('"')
+
     private fun String.parseMedia(base: String): M3u8Playlist.MediaPlaylist =
         DefaultM3u8Parser.parse(this, base) as M3u8Playlist.MediaPlaylist
 
@@ -238,23 +240,22 @@ abstract class AbstractRealHlsProxyTest internal constructor(
     }
 
     @Test
-    fun `aes encrypted playlist keeps absolute key uri and forwards ciphertext that decrypts to valid ts`() = withFixture {
+    fun `aes encrypted playlist forwards the key and ciphertext that decrypts to valid ts`() = withFixture {
         val result = prepare("/hls/aes/index.m3u8")
         val session = result.session()
         try {
             val local = text(httpGet(result.data.uri))
             val keyLine = local.lineSequence().first { it.startsWith("#EXT-X-KEY") }
-            assertEquals(
-                "#EXT-X-KEY:METHOD=AES-128,URI=\"${origin.url("/hls/aes/key.bin")}\",IV=0x000102030405060708090a0b0c0d0e0f",
-                keyLine,
-            )
+            val keyUri = keyLine.uriAttribute()
+            assertLocal(keyUri)
+            assertEquals("#EXT-X-KEY:METHOD=AES-128,URI=\"$keyUri\",IV=0x000102030405060708090a0b0c0d0e0f", keyLine)
             val uris = local.segmentUris()
             assertEquals(10, uris.size)
             val cipherBytes = httpGet(uris[4]).body
             assertContentEquals(origin.bytesOf("/hls/aes/seg004.ts"), cipherBytes)
 
             // 播放器会自己拿密钥解密; 这里模拟一遍, 证明转发的密文是完整的
-            val key = httpGet(origin.url("/hls/aes/key.bin")).body
+            val key = httpGet(keyUri).body
             assertEquals(16, key.size)
             val iv = ByteArray(16) { it.toByte() }
             val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
@@ -267,14 +268,17 @@ abstract class AbstractRealHlsProxyTest internal constructor(
     }
 
     @Test
-    fun `fmp4 playlist keeps absolute init segment uri and proxies media segments`() = withFixture {
+    fun `fmp4 playlist forwards the init segment and proxies media segments`() = withFixture {
         val result = prepare("/hls/fmp4/index.m3u8")
         val session = result.session()
         try {
             val local = text(httpGet(result.data.uri))
             val mapLine = local.lineSequence().first { it.startsWith("#EXT-X-MAP") }
-            assertEquals("#EXT-X-MAP:URI=\"${origin.url("/hls/fmp4/init.mp4")}\"", mapLine)
-            val init = httpGet(origin.url("/hls/fmp4/init.mp4")).body
+            val mapUri = mapLine.uriAttribute()
+            assertLocal(mapUri)
+            assertTrue(mapUri.endsWith(".mp4"), mapUri) // 与分片一样, 扩展名要留给 FFmpeg 校验
+            assertEquals("#EXT-X-MAP:URI=\"$mapUri\"", mapLine)
+            val init = httpGet(mapUri).body
             assertTrue(init.toString(StandardCharsets.ISO_8859_1).contains("ftyp"), "init segment should be an MP4")
 
             val uris = local.segmentUris()
@@ -305,6 +309,53 @@ abstract class AbstractRealHlsProxyTest internal constructor(
         val notHls = prepare("/hls/vod/seg000.ts")
         assertNull(notHls.session)
         assertEquals(0, origin.count("/hls/vod/seg000.ts"), "non-m3u8 uri must not be fetched")
+    }
+
+    @Test
+    fun `variants that are not proxied still load everything through the session`() = withFixture {
+        origin.extraBodies["/hls/mixed.m3u8"] = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=30000
+            single/index.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=50000
+            live/index.m3u8
+        """.trimIndent().encodeToByteArray()
+        val headers = mapOf("Referer" to "https://site.example/watch/1")
+        val result = prepare("/hls/mixed.m3u8", headers = headers)
+        val session = result.session()
+        try {
+            val (single, live) = text(httpGet(result.data.uri)).segmentUris()
+
+            val singleSegments = text(httpGet(single)).segmentUris()
+            singleSegments.forEach { assertLocal(it) }
+            assertEquals(1, singleSegments.distinct().size) // 都是同一个文件的不同范围
+            val response = httpGet(singleSegments[1], mapOf("Range" to "bytes=19740-40607"))
+            assertEquals(206, response.status)
+            assertContentEquals(origin.bytesOf("/hls/single/all.ts").copyOfRange(19740, 40608), response.body)
+            assertEquals("https://site.example/watch/1", origin.lastHeaders("/hls/single/all.ts")?.get("referer"))
+
+            val livePlaylist = text(httpGet(live))
+            livePlaylist.segmentUris().forEach { assertLocal(it) }
+            assertContentEquals(origin.bytesOf("/hls/vod/seg000.ts"), httpGet(livePlaylist.segmentUris().first()).body)
+            // 直播列表反复刷新, 同一个分片的地址不变
+            assertEquals(livePlaylist, text(httpGet(live)))
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `key uris handled by the player itself are kept`() = withFixture {
+        val body = origin.bytesOf("/hls/vod/index.m3u8").decodeToString()
+            .replaceFirst("#EXTINF", "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://key\"\n#EXTINF")
+        origin.extraBodies["/hls/vod/drm.m3u8"] = body.encodeToByteArray()
+        val result = prepare("/hls/vod/drm.m3u8")
+        val session = result.session()
+        try {
+            assertTrue("URI=\"skd://key\"" in text(httpGet(result.data.uri)))
+        } finally {
+            session.close()
+        }
     }
 
     @Test

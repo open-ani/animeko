@@ -74,7 +74,8 @@ import kotlin.time.TimeSource
  * - [HlsPlaybackOptions.proxySegments]: 把媒体分片的地址也改写到本地, 由本地转发. 这样才能在播放器之外
  *   提前下载指定时间范围的分片 ([HlsPlaybackProxySession.setPrefetchRange]), 供自动跳过 OP/ED 后立即续播.
  *
- * 分片代理只对点播 (含 `#EXT-X-ENDLIST`) 且不使用 `#EXT-X-BYTERANGE` 的播放列表启用.
+ * 分片代理只对点播 (含 `#EXT-X-ENDLIST`) 且不使用 `#EXT-X-BYTERANGE` 的播放列表启用. 本地播放列表引用的其他地址
+ * (不代理的分片, 密钥, 初始化段) 也指向本地并原样转发: 会话的 client 遵循应用的代理设置, 而播放器打开的是本机地址, 不使用代理.
  *
  * 逻辑与平台无关, 只有 socket 部分由各平台的 [HlsProxyServer] 提供.
  *
@@ -256,15 +257,18 @@ private class LocalHlsProxySession private constructor(
     private val client: HttpClient get() = sessionClient.client
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO_ + CoroutineName("HlsProxy-${server.port}"))
 
-    /** 保护 [nextRouteId], [playlistRoutes] 和 [segmentRoutes]: 播放器会并发请求多个播放列表. */
+    /** 保护 [nextRouteId], [playlistRoutes], [segmentRoutes] 和 [forwardRoutes]: 播放器会并发请求多个播放列表. */
     private val routesLock = SynchronizedObject()
     private var nextRouteId = 1
 
     /** `/playlist/N.m3u8` -> 远端播放列表 */
     private val playlistRoutes = HashMap<String, String>()
 
-    /** `/segment/N` -> 分片 */
-    private val segmentRoutes = HashMap<String, ProxiedSegment>()
+    /** `/segment/N` -> 分片, 或其他原样转发的地址 */
+    private val segmentRoutes = HashMap<String, ForwardedResource>()
+
+    /** 远端地址 -> [segmentRoutes] 里原样转发它的路由, 见 [forwardedUri]. */
+    private val forwardRoutes = HashMap<String, String>()
 
     /** 最近一次提供给播放器的、分片已代理的媒体播放列表. 预缓存以它的时间轴为准. */
     @Volatile
@@ -391,7 +395,7 @@ private class LocalHlsProxySession private constructor(
     /**
      * 把整片的时间戳平移 [shiftTicks], 返回新数组, 不改动 [bytes] (它可能是缓存里的). 改写严格等长, 所以之后按 `Range` 切片仍然正确.
      */
-    private suspend fun rewriteWhole(segment: ProxiedSegment, bytes: ByteArray, shiftTicks: Long?): ByteArray {
+    private suspend fun rewriteWhole(segment: ForwardedResource, bytes: ByteArray, shiftTicks: Long?): ByteArray {
         if (shiftTicks == null) return bytes
         val out = ByteArray(bytes.size)
         var written = 0
@@ -497,7 +501,7 @@ private class LocalHlsProxySession private constructor(
      * 缓存里是源站的原始字节, 时间戳在发出时按请求的这个分片改写. 同一个地址可能在播放列表里出现多次
      * (同一段广告插在几处), 各处的平移量不同, 缓存改写后的字节就会把一处的时间轴带到另一处.
      */
-    private suspend fun serveSegment(segment: ProxiedSegment, request: HlsProxyRequest, output: HlsProxyResponseSink) {
+    private suspend fun serveSegment(segment: ForwardedResource, request: HlsProxyRequest, output: HlsProxyResponseSink) {
         val shiftTicks = segment.alignment?.shiftTicks?.await()
         val cached = segmentCache.getCompleted(segment.remoteUri) ?: segmentCache.awaitInFlight(segment.remoteUri)
         if (cached != null) {
@@ -871,12 +875,15 @@ private class LocalHlsProxySession private constructor(
     )
 
     /**
-     * 媒体播放列表: 分片地址改到本地 ([proxySegments] 且可代理时) 或改为绝对地址.
+     * 媒体播放列表: 分片地址改到本地. [proxySegments] 且可代理时按 [ProxiedSegment] 代理, 否则原样转发.
      */
     private fun rewriteMediaPlaylist(content: String, baseUri: String, proxySegments: Boolean): RewrittenMediaPlaylist {
         val playlist = if (proxySegments) parseProxyableMediaPlaylist(content, baseUri) else null
         if (playlist == null) {
-            return RewrittenMediaPlaylist(content.rewriteMediaPlaylistUris(baseUri), emptyList())
+            val forwarded = content.mapLines { line ->
+                if (line.startsWith("#")) rewriteMediaTag(line, baseUri) else forwardedUri(resolveHlsUri(baseUri, line))
+            }
+            return RewrittenMediaPlaylist(forwarded, emptyList())
         }
 
         // 拼接流才需要对齐时间戳: 没有 discontinuity 时各分片本来就是一条时间轴.
@@ -912,45 +919,47 @@ private class LocalHlsProxySession private constructor(
             }
         }
         var segmentCursor = 0
-        val rewritten = content.lineSequence().joinToString("\n") { line ->
-            when {
-                line.isBlank() -> line
-                line.startsWith("#") -> {
-                    line.replace(URI_ATTRIBUTE_REGEX) { match ->
-                        match.groupValues[1] + resolveHlsUri(baseUri, match.groupValues[2]) + match.groupValues[3]
-                    }
-                }
-
-                else -> localBaseUrl + proxied[segmentCursor++].route
-            }
-        } + if (content.endsWith('\n')) "\n" else ""
+        val rewritten = content.mapLines { line ->
+            if (line.startsWith("#")) rewriteMediaTag(line, baseUri) else localBaseUrl + proxied[segmentCursor++].route
+        }
 
         activePlaylist = ProxiedPlaylist(proxied)
         onActivePlaylistChanged()
         return RewrittenMediaPlaylist(rewritten, proxied)
     }
 
-    private fun String.rewriteMasterPlaylistUris(baseUri: String): String {
-        return lineSequence().joinToString("\n") { line ->
-            when {
-                line.startsWith("#EXT-X-MEDIA") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF") -> {
-                    line.replace(URI_ATTRIBUTE_REGEX) { match ->
-                        val uri = resolveHlsUri(baseUri, match.groupValues[2])
-                        match.groupValues[1] + localPlaylistUri(uri) + match.groupValues[3]
-                    }
-                }
+    private fun String.rewriteMasterPlaylistUris(baseUri: String): String = mapLines { line ->
+        when {
+            line.startsWith("#EXT-X-MEDIA") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF") ->
+                line.mapUriAttribute(baseUri) { localPlaylistUri(it) }
 
-                line.startsWith("#") -> {
-                    line.replace(URI_ATTRIBUTE_REGEX) { match ->
-                        val uri = resolveHlsUri(baseUri, match.groupValues[2])
-                        match.groupValues[1] + uri + match.groupValues[3]
-                    }
-                }
+            // 播放器会预先取它, 之后在媒体播放列表里见到同一个地址就不再取, 所以与 EXT-X-KEY 用同样的地址
+            line.startsWith("#EXT-X-SESSION-KEY") -> line.mapUriAttribute(baseUri) { forwardedUri(it) }
+            line.startsWith("#") -> line.mapUriAttribute(baseUri) { it }
+            else -> localPlaylistUri(resolveHlsUri(baseUri, line))
+        }
+    }
 
-                line.isBlank() -> line
-                else -> localPlaylistUri(resolveHlsUri(baseUri, line))
+    private fun rewriteMediaTag(line: String, baseUri: String): String {
+        val isFetched = line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-MAP")
+        return line.mapUriAttribute(baseUri) { if (isFetched) forwardedUri(it) else it }
+    }
+
+    /**
+     * 原样转发 [remoteUri] 的本地地址. 同一个远端地址总是得到同一个本地地址, 播放器反复请求直播列表时路由不会重复增加.
+     *
+     * 不是 http(s) 的地址 (`data:`, FairPlay 的 `skd:`) 由播放器自己处理, 保持不变.
+     */
+    private fun forwardedUri(remoteUri: String): String {
+        if (!remoteUri.isHttpUri()) return remoteUri
+        val route = synchronized(routesLock) {
+            forwardRoutes.getOrPut(remoteUri) {
+                "/segment/${nextRouteId++}${segmentExtension(remoteUri)}".also {
+                    segmentRoutes[it] = ForwardedResource(remoteUri, alignment = null)
+                }
             }
-        } + if (endsWith('\n')) "\n" else ""
+        }
+        return localBaseUrl + route
     }
 
     private fun localPlaylistUri(remoteUri: String): String {
@@ -960,14 +969,19 @@ private class LocalHlsProxySession private constructor(
         return localBaseUrl + route
     }
 
+    private open class ForwardedResource(
+        val remoteUri: String,
+        /** 所在 discontinuity 组的时间戳对齐. 不改写时间戳 (首组, 不需要对齐, 或不是分片) 为 `null`. */
+        val alignment: GroupAlignment?,
+    )
+
     private class ProxiedSegment(
         val index: Int,
         val route: String,
-        val remoteUri: String,
+        remoteUri: String,
         val timeRange: MediaTimeRange,
-        /** 所在 discontinuity 组的时间戳对齐. 不改写时间戳 (首组, 或不需要对齐) 为 `null`. */
-        val alignment: GroupAlignment?,
-    )
+        alignment: GroupAlignment?,
+    ) : ForwardedResource(remoteUri, alignment)
 
     /**
      * 一个 discontinuity 组 (首组以外) 的时间戳平移量, 见 [TsTimestampRewriter.spliceShiftTicks]. 同组各分片共用这一个值,
@@ -1193,26 +1207,22 @@ private fun parseProxyableMediaPlaylist(content: String, baseUri: String): M3u8P
     return playlist
 }
 
-private fun String.isCandidateHlsUri(): Boolean {
-    val scheme = substringBefore("://", missingDelimiterValue = "").lowercase()
-    return (scheme == "http" || scheme == "https") && lowercase().contains(".m3u8")
-}
+private fun String.isCandidateHlsUri(): Boolean = isHttpUri() && lowercase().contains(".m3u8")
 
-private fun String.rewriteMediaPlaylistUris(baseUri: String): String {
-    return lineSequence().joinToString("\n") { line ->
-        when {
-            line.isBlank() -> line
-            line.startsWith("#") -> {
-                line.replace(URI_ATTRIBUTE_REGEX) { match ->
-                    val uri = match.groupValues[2]
-                    match.groupValues[1] + resolveHlsUri(baseUri, uri) + match.groupValues[3]
-                }
-            }
+private fun String.isHttpUri(): Boolean =
+    substringBefore("://", missingDelimiterValue = "").lowercase().let { it == "http" || it == "https" }
 
-            else -> resolveHlsUri(baseUri, line)
-        }
-    } + if (endsWith('\n')) "\n" else ""
-}
+/**
+ * 逐行改写播放列表, 保留空行与末尾的换行.
+ */
+private inline fun String.mapLines(crossinline transform: (String) -> String): String =
+    lineSequence().joinToString("\n") { if (it.isBlank()) it else transform(it) } + if (endsWith('\n')) "\n" else ""
+
+/**
+ * 改写标签的 `URI` 属性, [transform] 的参数是绝对地址.
+ */
+private inline fun String.mapUriAttribute(baseUri: String, crossinline transform: (String) -> String): String =
+    replace(URI_ATTRIBUTE_REGEX) { it.groupValues[1] + transform(resolveHlsUri(baseUri, it.groupValues[2])) + it.groupValues[3] }
 
 /**
  * 分片地址的扩展名 (含点), 取不到合理的扩展名时用 `.ts`.

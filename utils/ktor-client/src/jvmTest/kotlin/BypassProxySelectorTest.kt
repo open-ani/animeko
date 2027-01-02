@@ -41,4 +41,18 @@ class BypassProxySelectorTest {
             assertEquals(listOf(proxy), selector.select(URI("https://$host/video")), host)
         }
     }
+
+    @Test
+    fun `bypassesProxy matches the bypass rules`() {
+        val config = ClientProxyConfig("http://127.0.0.1:7890", bypassHosts = listOf("*.example.com"))
+        assertEquals(true, config.bypassesProxy("cdn.example.com", 443))
+        assertEquals(true, config.bypassesProxy("my_cdn.Example.com.", 443))
+        assertEquals(false, config.bypassesProxy("example.org", 443))
+        assertEquals(false, config.copy(bypassHosts = emptyList()).bypassesProxy("cdn.example.com", 443))
+        assertEquals(
+            true,
+            ClientProxyConfig("http://127.0.0.1:7890", bypassHosts = listOf("[fd00::1]:8096"))
+                .bypassesProxy("fd00::1", 8096),
+        )
+    }
 }

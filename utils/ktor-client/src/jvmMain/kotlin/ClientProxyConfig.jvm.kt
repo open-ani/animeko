@@ -54,19 +54,35 @@ actual fun HttpClientConfig<*>.proxy(config: ClientProxyConfig?) {
     }
 }
 
+/**
+ * 访问 [host] 的 [port] 是否命中 [ClientProxyConfig.bypassHosts], 即不使用代理.
+ *
+ * @param host 域名或 IP 地址, IPv6 地址不带方括号.
+ */
+fun ClientProxyConfig.bypassesProxy(host: String, port: Int): Boolean = BypassRules(bypassHosts).matches(host, port)
+
 internal class BypassProxySelector(
     private val proxy: Proxy,
     bypassHosts: List<String>,
 ) : ProxySelector() {
-    private val rules = bypassHosts.mapNotNull { parseBypassRule(it.trim().lowercase()) }
+    private val rules = BypassRules(bypassHosts)
 
     override fun select(uri: URI): List<Proxy> {
-        val host = uri.host?.removeSurrounding("[", "]")?.trimEnd('.')?.lowercase() ?: return listOf(proxy)
+        val host = uri.host?.removeSurrounding("[", "]") ?: return listOf(proxy)
         val port = if (uri.port != -1) uri.port else if (uri.scheme == "https") 443 else 80
-        return if (rules.any { it(host, port) }) listOf(Proxy.NO_PROXY) else listOf(proxy)
+        return if (rules.matches(host, port)) listOf(Proxy.NO_PROXY) else listOf(proxy)
     }
 
     override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) = Unit
+}
+
+private class BypassRules(bypassHosts: List<String>) {
+    private val rules = bypassHosts.mapNotNull { parseBypassRule(it.trim().lowercase()) }
+
+    fun matches(host: String, port: Int): Boolean {
+        val normalizedHost = host.trimEnd('.').lowercase()
+        return rules.any { it(normalizedHost, port) }
+    }
 }
 
 private typealias BypassRule = (host: String, port: Int) -> Boolean

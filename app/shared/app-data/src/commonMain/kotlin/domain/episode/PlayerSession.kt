@@ -49,6 +49,7 @@ import me.him188.ani.app.domain.media.resolver.UnsupportedMediaException
 import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.mediasource.MediaSourceTags
 import me.him188.ani.app.domain.mediasource.instance.GetMediaSourceInstancesUseCase
+import me.him188.ani.app.domain.player.PlaybackProxyConfigurator
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
 import me.him188.ani.app.videoplayer.RoutedMediampPlayer
@@ -89,6 +90,7 @@ class PlayerSession(
 ) {
     val mediaResolver: MediaResolver by koin.inject()
     private val hlsPlaybackPreparer: HlsPlaybackPreparer by koin.inject()
+    private val playbackProxyConfigurator: PlaybackProxyConfigurator? = koin.getOrNull()
     private val getVideoScaffoldConfigUseCase: GetVideoScaffoldConfigUseCase by koin.inject()
     private val getMediaSourceInstancesUseCase: GetMediaSourceInstancesUseCase by koin.inject()
 
@@ -214,7 +216,11 @@ class PlayerSession(
                     startPositionHintMillis = startPositionMillis.takeIf { it > 0L },
                 ).also {
                     preparedHlsPlaybackProxySession = it.session
-                }.data
+                }.data.also {
+                    if (it is UriMediaData) {
+                        playbackProxyConfigurator?.configure((player as? RoutedMediampPlayer)?.local ?: player, it)
+                    }
+                }
             }
 
             phase = MediaLoadPhase.SET_MEDIA_DATA
