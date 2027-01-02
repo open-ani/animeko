@@ -15,49 +15,47 @@ import androidx.compose.runtime.Stable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import me.him188.ani.app.data.models.preference.MediaSourceProxySettings
 import me.him188.ani.app.data.models.preference.ProxyAuthorization
-import me.him188.ani.app.data.models.preference.ProxyConfig
 import me.him188.ani.app.data.models.preference.ProxyMode
 import me.him188.ani.app.data.models.preference.ProxySettings
+import me.him188.ani.app.domain.settings.ProxyResolution
 import me.him188.ani.app.ui.foundation.icons.Animeko
 import me.him188.ani.app.ui.foundation.icons.AnimekoIconColor
 
 @Stable
 class ConfigureProxyState(
     val state: Flow<ConfigureProxyUIState>,
+    systemProxy: Flow<ProxyResolution>,
     private val onUpdateConfig: (ProxyUIConfig) -> Unit,
     val onRequestReTest: () -> Unit,
 ) {
-    fun updateConfig(
-        currentConfig: ProxyUIConfig,
-        newConfig: ProxyUIConfig,
-        currentSystemProxy: SystemProxyPresentation
-    ) {
-        if (shouldRerunProxyTestManually(currentConfig, newConfig, currentSystemProxy)) {
-            onRequestReTest()
+    /** 系统检测结果可用于预览，实际网络请求使用已保存的代理模式。 */
+    val systemProxy: Flow<SystemProxyPresentation> = systemProxy.map { result ->
+        when (result) {
+            is ProxyResolution.Ready -> result.config?.let { SystemProxyPresentation.Detected(it.url) }
+                ?: SystemProxyPresentation.NotDetected
+            ProxyResolution.Unavailable -> SystemProxyPresentation.Unavailable
         }
-        onUpdateConfig(newConfig)
     }
 
-    private fun shouldRerunProxyTestManually(
-        prev: ProxyUIConfig,
-        curr: ProxyUIConfig,
-        systemProxy: SystemProxyPresentation
-    ): Boolean {
+    suspend fun updateConfig(currentConfig: ProxyUIConfig, newConfig: ProxyUIConfig) {
+        onUpdateConfig(newConfig)
+        if (shouldRerunProxyTestManually(currentConfig, newConfig)) {
+            onRequestReTest()
+        }
+    }
+
+    private suspend fun shouldRerunProxyTestManually(prev: ProxyUIConfig, curr: ProxyUIConfig): Boolean {
         if (prev == curr) return true
 
-        val prevMode = prev.mode
-        val currMode = curr.mode
-        val noSystemProxy = systemProxy is SystemProxyPresentation.NotDetected
-
-        if (prevMode == ProxyUIMode.SYSTEM && currMode == ProxyUIMode.DISABLED && noSystemProxy) {
-            return true
-        }
-        if (prevMode == ProxyUIMode.DISABLED && currMode == ProxyUIMode.SYSTEM && noSystemProxy) {
-            return true
-        }
-        return false
+        // 生效的代理发生变化时客户端会自动触发测试。两种模式都直连时需要手动触发。
+        val switchingBetweenSystemAndDisabled =
+            (prev.mode == ProxyUIMode.SYSTEM && curr.mode == ProxyUIMode.DISABLED) ||
+                    (prev.mode == ProxyUIMode.DISABLED && curr.mode == ProxyUIMode.SYSTEM)
+        return switchingBetweenSystemAndDisabled && systemProxy.first() is SystemProxyPresentation.NotDetected
     }
 }
 
@@ -67,7 +65,10 @@ sealed class SystemProxyPresentation {
     data object Detecting : SystemProxyPresentation()
 
     @Immutable
-    data class Detected(val proxyConfig: ProxyConfig) : SystemProxyPresentation()
+    data class Detected(val url: String) : SystemProxyPresentation()
+
+    @Immutable
+    data object Unavailable : SystemProxyPresentation()
 
     @Immutable
     data object NotDetected : SystemProxyPresentation()

@@ -10,6 +10,8 @@
 package me.him188.ani.app.domain.foundation
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpSend
+import io.ktor.client.plugins.plugin
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -27,11 +29,13 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.io.IOException
 import me.him188.ani.app.data.models.preference.ProxyConfig
 import me.him188.ani.app.domain.media.fetch.toClientProxyConfig
 import me.him188.ani.app.domain.mediasource.web.captcha.WebSourceCookieJar
 import me.him188.ani.app.domain.mediasource.web.captcha.WebSourceIdentityRegistry
 import me.him188.ani.app.domain.settings.ProxyProvider
+import me.him188.ani.app.domain.settings.ProxyResolution
 import me.him188.ani.app.platform.currentAniBuildConfig
 import me.him188.ani.utils.coroutines.childScope
 import me.him188.ani.utils.ktor.ScopedHttpClient
@@ -39,7 +43,6 @@ import me.him188.ani.utils.ktor.UnsafeScopedHttpClientApi
 import me.him188.ani.utils.ktor.createDefaultHttpClient
 import me.him188.ani.utils.ktor.proxy
 import me.him188.ani.utils.ktor.registerLogging
-import me.him188.ani.utils.ktor.setProxy
 import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.platform.annotations.TestOnly
 
@@ -142,7 +145,7 @@ class DefaultHttpClientProvider(
     // must have stable `equals`
     private data class Matrix(
         val features: Set<ScopedHttpClientFeatureKeyValue<*>>, // map value type is union of the feature's value type and NOT_REQUESTED 
-        val proxyConfig: ProxyConfig?,
+        val resolution: ProxyResolution,
     )
 
     data class HoldingInstanceMatrix(
@@ -156,7 +159,7 @@ class DefaultHttpClientProvider(
     private val clientLogger = logger<HttpClientProvider>()
 
     private val pool = ReuseObjectPool<Matrix, HttpClient>(
-        newInstance = { createClient(it.features, it.proxyConfig) },
+        newInstance = { createClient(it.features, it.resolution) },
         onRelease = { it.close() },
     )
 
@@ -166,18 +169,18 @@ class DefaultHttpClientProvider(
     /**
      * 当前的代理配置, 只会在 [startProxyListening] 里赋值.
      */
-    private val currentProxyConfig = MutableStateFlow<ProxyConfig?>(null)
+    private val currentProxyConfig = MutableStateFlow<ProxyResolution>(ProxyResolution.Ready(null))
     override val configurationFlow: Flow<*> get() = currentProxyConfig
 
     @TestOnly
     fun getProxyListeningStarted(): Boolean = proxyListeningStarted.value
 
     @TestOnly
-    fun getCurrentProxyConfig(): ProxyConfig? = currentProxyConfig.value
+    fun getCurrentProxyConfig(): ProxyConfig? = (currentProxyConfig.value as? ProxyResolution.Ready)?.config
 
     private fun createClient(
         features: Set<ScopedHttpClientFeatureKeyValue<*>>,
-        proxyConfig: ProxyConfig?,
+        resolution: ProxyResolution,
     ): HttpClient {
         val requestedUserAgent = features.firstOrNull { it.key == UserAgentFeature }?.value
         // NONE 是给自带协议处理的 SDK 用的一档: 它自己设 User-Agent、自己解析 JSON、自己重试.
@@ -191,8 +194,11 @@ class DefaultHttpClientProvider(
                     handler.applyToConfig(this, value)
                 }
             }
-            proxy(proxyConfig?.toClientProxyConfig())
+            if (resolution is ProxyResolution.Ready) proxy(resolution.config?.toClientProxyConfig())
         }.apply {
+            if (resolution == ProxyResolution.Unavailable) {
+                plugin(HttpSend).intercept { throw IOException("System proxy settings unavailable") }
+            }
             registerLogging(clientLogger)
 
             for (feature in features) {
@@ -228,7 +234,7 @@ class DefaultHttpClientProvider(
             backgroundScope.coroutineContext.childScope(CoroutineName("HttpClientProvider.ProxyListening"))
         try {
             val proxyConfigFlow =
-                proxyProvider.proxy.stateIn(flowScope) // suspends until the first proxy is ready
+                proxyProvider.resolution.stateIn(flowScope)
             val firstValueReady = CompletableDeferred<Unit>()
 
             flowScope.launch {
@@ -241,11 +247,8 @@ class DefaultHttpClientProvider(
                         // We hold references to all permutations of matrix params.
                         for ((features) in holdReferences) {
                             launch {
-                                // `get` here always create a new instance with the latest proxy config, because 
-                                get(features).use {
-                                    this.engineConfig.setProxy(it?.toClientProxyConfig())
-                                    awaitCancellation() // hold the instance until the scope is cancelled (i.e. until next proxy)
-                                }
+                                // 每个配置对应独立的客户端，保留引用直到代理变化。
+                                get(features).use { awaitCancellation() }
                             }
                         }
                     }

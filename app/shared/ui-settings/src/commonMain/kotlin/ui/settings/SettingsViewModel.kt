@@ -37,7 +37,6 @@ import me.him188.ani.app.data.models.preference.OneshotActionConfig
 import me.him188.ani.app.data.models.preference.PikPakConfig
 import me.him188.ani.app.data.models.preference.PlayerKernelConfig
 import me.him188.ani.app.data.models.preference.ProfileSettings
-import me.him188.ani.app.data.models.preference.ProxyMode
 import me.him188.ani.app.data.models.preference.ProxySettings
 import me.him188.ani.app.data.models.preference.ThemeSettings
 import me.him188.ani.app.data.models.preference.TorrentPeerConfig
@@ -59,10 +58,10 @@ import me.him188.ani.app.domain.media.fetch.MediaSourceManager
 import me.him188.ani.app.domain.mediasource.codec.MediaSourceCodecManager
 import me.him188.ani.app.domain.mediasource.codec.serializeSubscriptionToString
 import me.him188.ani.app.domain.mediasource.subscription.MediaSourceSubscriptionUpdater
-import me.him188.ani.app.domain.settings.ProxySettingsFlowProxyProvider
 import me.him188.ani.app.domain.settings.ProxyTester
 import me.him188.ani.app.domain.settings.ServiceConnectionTester
 import me.him188.ani.app.domain.settings.ServiceConnectionTesters
+import me.him188.ani.app.domain.settings.SystemProxyProvider
 import me.him188.ani.app.domain.torrent.engines.PikPakEngine
 import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.platform.currentAniBuildConfig
@@ -90,7 +89,6 @@ import me.him188.ani.app.ui.settings.tabs.network.ProxyTestCase
 import me.him188.ani.app.ui.settings.tabs.network.ProxyTestCaseState
 import me.him188.ani.app.ui.settings.tabs.network.ProxyTestItem
 import me.him188.ani.app.ui.settings.tabs.network.ProxyTestState
-import me.him188.ani.app.ui.settings.tabs.network.SystemProxyPresentation
 import me.him188.ani.app.ui.settings.tabs.network.toDataSettings
 import me.him188.ani.app.ui.settings.tabs.network.toUIConfig
 import me.him188.ani.app.ui.user.SelfInfoStateProducer
@@ -114,7 +112,7 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
     private val tokenRepository: TokenRepository by inject()
     private val pikpakEngine: PikPakEngine by inject()
 
-    private val proxyProvider = ProxySettingsFlowProxyProvider(settingsRepository.proxySettings.flow, backgroundScope)
+    private val systemProxyProvider: SystemProxyProvider by inject()
 
     private val loopTasker = SingleTaskExecutor(backgroundScope.coroutineContext)
 
@@ -200,17 +198,11 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
 
     private val configureProxyUiState = combine(
         settingsRepository.proxySettings.flow,
-        proxyProvider.proxy,
         proxyTester.testRunning,
         proxyTester.testResult,
-    ) { settings, proxy, running, result ->
+    ) { settings, running, result ->
         ConfigureProxyUIState(
             config = settings.toUIConfig(),
-            systemProxy = if (settings.default.mode == ProxyMode.SYSTEM && proxy != null) {
-                SystemProxyPresentation.Detected(proxy)
-            } else {
-                SystemProxyPresentation.NotDetected
-            },
             testState = ProxyTestState(
                 testRunning = running,
                 items = result.idToStateMap.toUIState(),
@@ -222,15 +214,18 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
             SharingStarted.WhileSubscribed(),
         )
 
-    val configureProxyState = ConfigureProxyState(
-        state = configureProxyUiState,
-        onUpdateConfig = { newConfig ->
-            launchInBackground {
-                settingsRepository.proxySettings.update { newConfig.toDataSettings() }
-            }
-        },
-        onRequestReTest = { proxyTester.restartTest() },
-    )
+    val configureProxyState by lazy {
+        ConfigureProxyState(
+            state = configureProxyUiState,
+            systemProxy = systemProxyProvider.resolution,
+            onUpdateConfig = { newConfig ->
+                launchInBackground {
+                    settingsRepository.proxySettings.update { newConfig.toDataSettings() }
+                }
+            },
+            onRequestReTest = { proxyTester.restartTest() },
+        )
+    }
     // endregion
 
     val danmakuSettingsState =
