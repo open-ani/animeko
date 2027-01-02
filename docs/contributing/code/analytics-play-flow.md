@@ -69,16 +69,16 @@ GA4 一条事件最多 25 个属性, 其中包括 analytics 实现附加在每�
 
 | step | 时机 | 属性 |
 |---|---|---|
-| `auto_select_done` | 每次自动选源有了结果 (每个查询 bundle 一条) | `outcome`: `selected` / `no_media` / `timeout` / `preempted_by_user` / `skipped`; `method` (selected): `local_cache` / `browse_memory` / `preferred_source` / `instant` / `exact` / `fuzzy` / `bt`; `reason`: 未选中时是具体原因 (`fuzzy_deadline`, `no_web_candidates`, `info_missing`, `cancelled` 等), 选中时是浏览记忆未命中、退回自动选择的原因 (`no_memory`, `browse_timeout`, `channel_not_found` 等); `source`; `kind`; `match`: `exact` / `fuzzy`; `tier`; `sel_no`; `duration_ms` 自开始 |
+| `auto_select_done` | 每次自动选源有了结果 (每个查询 bundle 一条) | `outcome`: `selected` / `no_media` / `timeout` / `preempted_by_user` / `skipped`; `method` (selected): `local_file` / `local_cache` / `browse_memory` / `preferred_source` / `instant` / `exact` / `fuzzy` / `bt`; `reason`: 未选中时是具体原因 (`fuzzy_deadline`, `no_web_candidates`, `info_missing`, `cancelled` 等), 选中时是浏览记忆未命中、退回自动选择的原因 (`no_memory`, `browse_timeout`, `channel_not_found` 等); `source`; `kind`; `match`: `exact` / `fuzzy`; `tier`; `sel_no`; `duration_ms` 自开始 |
 
-`method` 对应 `MediaAutoSelector` 的决策依据: 本地缓存、浏览记忆回放、记忆的 Web 源、Web 三阶段 (精确且高阶级 → 精确 → 模糊)、BT.
+`method` 对应 `MediaAutoSelector` 的决策依据: 接着播同一文件夹里新一集的本地文件、本地缓存、浏览记忆回放、记忆的 Web 源、Web 三阶段 (精确且高阶级 → 精确 → 模糊)、BT.
 `outcome=timeout` 表示到了模糊匹配阶段仍没有候选; `preempted_by_user` 表示等待期间用户自己选了; `skipped` 带 `reason=info_missing` (剧集信息未加载) 或 `cancelled`.
 
 ### 用户操作
 
 | step | 时机 | 属性 |
 |---|---|---|
-| `user_select` | 用户手动选了一个资源 | `sel_no`; `entry`: `auto_page` / `bt_page` / `manual_search` / `dropped_file` / `tv` / `other`; `source`; `kind`: `web` / `bt` / `local_cache` / `dropped_file`; `match`; `tier`; `count`: 1 = 换掉了已选中的资源 |
+| `user_select` | 用户手动选了一个资源 | `sel_no`; `entry`: `auto_page` / `bt_page` / `manual_search` / `dropped_file` / `picked_file` / `tv` / `other`; `source`; `kind`: `web` / `bt` / `local_cache` / `dropped_file`; `match`; `tier`; `count`: 1 = 换掉了已选中的资源 |
 | `manual_search` | 手动查找的一步完成 | `stage`: `search` / `open_subject` / `open_channel` / `play`; `outcome`: `ok` / `empty` / `failed` / `captcha_solved` / `captcha_solved_failed` / `captcha_failed` / `captcha_unsupported` / `invalid_state` / `create_media_failed`; `source`; `count` 结果数 (条目 / 线路 / 剧集); `remember` (play) 是否记住选择; `duration_ms` |
 | `user_action` | 用户为推进播放做的其他操作 | `action`: `refresh_source` / `refresh_all` / `edit_query` / `retry_info` / `retry_playback` / `solve_captcha`; `source`; `outcome` (solve_captcha): `solved` / `failed` / `cancelled` / `unsupported` |
 

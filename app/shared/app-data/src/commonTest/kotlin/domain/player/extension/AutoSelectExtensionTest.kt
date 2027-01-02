@@ -13,8 +13,12 @@ package me.him188.ani.app.domain.player.extension
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -25,41 +29,57 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemTemporaryDirectory
 import me.him188.ani.app.data.models.episode.EpisodeInfo
 import me.him188.ani.app.data.models.preference.MediaPreference
 import me.him188.ani.app.data.models.preference.MediaSelectorSettings
 import me.him188.ani.app.domain.episode.CreateMediaFetchSelectBundleFlowUseCase
 import me.him188.ani.app.domain.episode.EpisodeFetchSelectPlayState
 import me.him188.ani.app.domain.episode.EpisodePlayerTestSuite
+import me.him188.ani.app.domain.episode.GetSubjectEpisodeInfoBundleFlowUseCase
 import me.him188.ani.app.domain.episode.MediaFetchSelectBundle
 import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
 import me.him188.ani.app.domain.episode.mediaFetchSessionFlow
 import me.him188.ani.app.domain.episode.mediaSelectorFlow
+import me.him188.ani.app.domain.media.LocalFileMedia
 import me.him188.ani.app.domain.media.fetch.MediaFetchSession
 import me.him188.ani.app.domain.media.resolver.MediaResolver
-import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.resolver.TestUniversalMediaResolver
 import me.him188.ani.app.domain.media.selector.MediaAutoSelectOutcome
+import me.him188.ani.app.domain.media.selector.MediaSelector
 import me.him188.ani.app.domain.media.selector.MediaSelectorAutoSelectUseCase
 import me.him188.ani.app.domain.media.selector.MediaSelectorAutoSelectUseCaseImpl
 import me.him188.ani.app.domain.media.selector.MediaSelectorSourceTiers
 import me.him188.ani.app.domain.media.selector.ReplayBrowseMemoryUseCase
 import me.him188.ani.app.domain.media.selector.ReplayMissReason
 import me.him188.ani.app.domain.media.selector.ReplayResult
+import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.domain.mediasource.GetMediaSelectorSourceTiersUseCase
 import me.him188.ani.app.domain.mediasource.GetPreferredWebMediaSourceUseCase
 import me.him188.ani.app.domain.settings.GetMediaSelectorSettingsFlowUseCase
 import me.him188.ani.datasources.api.CachedMedia
+import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.utils.coroutines.childScope
+import me.him188.ani.utils.io.createDirectories
+import me.him188.ani.utils.io.deleteRecursively
+import me.him188.ani.utils.io.inSystem
+import me.him188.ani.utils.io.resolve
+import me.him188.ani.utils.io.writeBytes
 import org.openani.mediamp.source.UriMediaData
 import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
 
 class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
     private val defaultSettings = MediaSelectorSettings.AllVisible.copy(
@@ -445,6 +465,125 @@ class AutoSelectExtensionTest : AbstractPlayerExtensionTest() {
         } else {
             assertIs<UriMediaData>(suite.player.mediaData.filterNotNull().first()) // Player is playing
             assertEquals(0, suite.player.currentPositionMillis.value) // State is reset
+        }
+    }
+
+    /**
+     * 在临时文件夹里创建 [names], 播放第 1 集的 `Title - 01.mkv`, 然后执行 [block].
+     */
+    private suspend fun TestScope.withLocalFiles(
+        vararg names: String,
+        episodeName: Flow<String> = flowOf(""),
+        block: suspend (context: Context, web1: CompletableDeferred<List<Media>>) -> Unit,
+    ) {
+        val directory = Path(SystemTemporaryDirectory, "ani-auto-select-${Random.nextLong()}").inSystem
+        directory.createDirectories()
+        names.forEach { directory.resolve(it).writeBytes(byteArrayOf(0)) }
+        val web1: CompletableDeferred<List<Media>>
+        val context = createCase { _, suite ->
+            web1 = suite.mediaSelectorTestBuilder.delayedMediaSource("web1")
+            suite.mediaSelectorTestBuilder.savedUserPreference.value = MediaPreference.Any
+            // 每集有自己的集号和 MediaSelector, 与生产一致
+            val originalInfo = suite.koin.get<GetSubjectEpisodeInfoBundleFlowUseCase>()
+            suite.registerComponent<GetSubjectEpisodeInfoBundleFlowUseCase> {
+                GetSubjectEpisodeInfoBundleFlowUseCase { ids ->
+                    originalInfo(ids).combine(episodeName) { info, name ->
+                        val number = EpisodeSort(info.episodeId - initialEpisodeId + 1)
+                        info.copy(
+                            episodeCollectionInfo = info.episodeCollectionInfo.copy(
+                                episodeInfo = info.episodeInfo.copy(sort = number, ep = number, name = name),
+                            ),
+                        )
+                    }
+                }
+            }
+            suite.registerComponent<CreateMediaFetchSelectBundleFlowUseCase> {
+                CreateMediaFetchSelectBundleFlowUseCase { infoBundleFlow ->
+                    val builder = suite.mediaSelectorTestBuilder
+                    val fetchSession = builder.createMediaFetchSession(builder.createMediaFetcher())
+                    infoBundleFlow.distinctUntilChanged().map { info ->
+                        info?.let { MediaFetchSelectBundle(fetchSession, builder.createMediaSelector(fetchSession)) }
+                    }
+                }
+            }
+        }
+        try {
+            context.state.mediaSelectorFlow.filterNotNull().first()
+                .selectTemporarily(LocalFileMedia.create(directory.resolve("Title - 01.mkv")), SelectTrigger.PICKED_FILE)
+            advanceUntilIdle()
+            block(context, web1)
+        } finally {
+            context.scope.cancel()
+            directory.deleteRecursively()
+        }
+    }
+
+    private suspend fun EpisodeFetchSelectPlayState.selectedTitle(): String? =
+        mediaSelectorFlow.filterNotNull().first().selected.value?.originalTitle
+
+    /**
+     * 查找文件在 IO 线程上进行, 虚拟时间不会等它.
+     */
+    private suspend fun TestScope.awaitSelectedTitle(state: EpisodeFetchSelectPlayState, title: String?) {
+        withContext(Dispatchers.Default) {
+            withTimeoutOrNull(5.seconds) {
+                while (state.selectedTitle() != title) delay(10)
+            }
+        }
+        advanceUntilIdle()
+        assertEquals(title, state.selectedTitle())
+    }
+
+    @Test
+    fun `continues with the local file of the new episode in the same folder`() = runTest {
+        withLocalFiles("Title - 01.mkv", "Title - 02.mkv", "Title - 03.mkv", "Title - 02.ass") { (_, _, state), _ ->
+            val callsBefore = autoSelectCalls
+            state.switchEpisode(initialEpisodeId + 1)
+            advanceUntilIdle()
+            awaitSelectedTitle(state, "Title - 02.mkv")
+
+            state.switchEpisode(initialEpisodeId + 2)
+            advanceUntilIdle()
+            awaitSelectedTitle(state, "Title - 03.mkv")
+            assertEquals(callsBefore, autoSelectCalls, "接着播本地文件时不启动自动选择")
+        }
+    }
+
+    @Test
+    fun `keeps playing the local file when the episode info changes`() = runTest {
+        val episodeName = MutableStateFlow("")
+        withLocalFiles("Title - 01.mkv", "Title - 02.mkv", episodeName = episodeName) { (_, _, state), _ ->
+            val selector = state.mediaSelectorFlow.filterNotNull().first()
+            episodeName.value = "new name"
+            advanceUntilIdle()
+            assertNotSame(selector, state.mediaSelectorFlow.filterNotNull().first())
+            awaitSelectedTitle(state, "Title - 01.mkv")
+        }
+    }
+
+    @Test
+    fun `falls back to auto select when the folder has no file for the new episode`() = runTest {
+        withLocalFiles("Title - 01.mkv", "Title - 03.mkv") { (testScope, suite, state), web1 ->
+            val online = suite.mediaSelectorTestBuilder.createMedia("web1")
+            state.switchEpisode(initialEpisodeId + 1)
+            advanceUntilIdle()
+            startMediaFetcher(state, testScope)
+            web1.complete(listOf(online))
+            awaitSelectedTitle(state, online.originalTitle)
+        }
+    }
+
+    @Test
+    fun `does not return to local files after the user picks another media`() = runTest {
+        withLocalFiles("Title - 01.mkv", "Title - 02.mkv") { (testScope, suite, state), web1 ->
+            val online = suite.mediaSelectorTestBuilder.createMedia("web1")
+            state.mediaSelectorFlow.filterNotNull().first().select(online)
+            advanceUntilIdle()
+            state.switchEpisode(initialEpisodeId + 1)
+            advanceUntilIdle()
+            startMediaFetcher(state, testScope)
+            web1.complete(listOf(online))
+            awaitSelectedTitle(state, online.originalTitle)
         }
     }
 

@@ -216,6 +216,7 @@ internal const val TAG_EPISODE_SELECTOR_SHEET = "EpisodeSelectorSheet"
  * @param onClickScreenshot 点击截图按钮. 为 null 时不显示截图按钮, 即当前平台或播放器不支持截图
  * @param castState 投屏状态. 为 null 时不显示投屏入口, 即当前平台不支持投屏.
  * 投屏期间 [playerState] 的状态与命令都落在电视上, 画面处显示投屏状态, 弹幕以及只对本机画面有意义的控件 (截图, 画质增强, 倍速, 轨道, 小窗) 隐藏
+ * @param canCastMedia 当前资源能否投屏. 为 `false` 时不显示投屏入口; 已经在投屏时仍显示, 用来断开
  * @param screenshotOverlay 截图反馈层, 见 [VideoScaffold] 的同名槽
  */
 @Composable
@@ -268,6 +269,7 @@ internal fun EpisodeVideoImpl(
     pictureInPictureController: PictureInPictureController = NoOpPictureInPictureController,
     isInPictureInPicture: Boolean = false,
     castState: EpisodeCastState? = null,
+    canCastMedia: Boolean = true,
 ) {
     val castingDevice = castState?.device?.collectAsStateWithLifecycle()?.value
     val isCasting = castingDevice != null
@@ -326,7 +328,7 @@ internal fun EpisodeVideoImpl(
                 playerControllerState = playerControllerState,
                 videoEnhancement = videoEnhancement.takeUnless { isCasting },
                 videoAspectRatioControllerState = videoAspectRatioControllerState.takeUnless { isCasting },
-                showCast = castState != null,
+                showCast = castState != null && (canCastMedia || isCasting),
                 isCasting = isCasting,
                 sidebarVisible = sidebarVisible,
                 onToggleSidebar = onToggleSidebar,

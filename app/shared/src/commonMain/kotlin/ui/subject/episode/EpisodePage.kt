@@ -87,6 +87,7 @@ import me.him188.ani.app.data.models.preference.DarkMode
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.domain.comment.CommentContext
 import me.him188.ani.app.domain.media.player.data.suppliedFramePreview
+import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.navigation.CommentThreadTarget
 import me.him188.ani.app.navigation.LocalNavigator
 import me.him188.ani.app.pip.LocalPictureInPictureController
@@ -312,7 +313,7 @@ private fun EpisodeScreenContent(
     VideoNotifEffect(vm)
 
     // 将本地视频文件拖入窗口, 即在当前剧集播放该文件
-    WindowDropHandlerEffect(rememberEpisodeVideoDropHandler { vm.playDroppedFile(it) })
+    WindowDropHandlerEffect(rememberEpisodeVideoDropHandler { vm.playLocalVideoFile(LocalVideoFile.File(it), SelectTrigger.DROPPED_FILE) })
 
     DarkStatusBarAppearance()
 
@@ -719,6 +720,7 @@ private fun EpisodeScreenSidebar(
                             },
                             danmakuListState = vm.danmakuListState.collectAsStateWithLifecycle().value,
                             onSetDanmakuQuality = vm::setDanmakuQualityFilter,
+                            onLocalFilePicked = { vm.playLocalVideoFile(it) },
                             onBeforeOpenMediaSelector = {
                                 if (vm.mediaSelectorMode == null && !page.isLoading) {
                                     vm.mediaSelectorMode = page.initialMediaSelectorMode
@@ -882,6 +884,7 @@ private fun EpisodeScreenPhoneDetails(
                     modifier = Modifier.fillMaxSize(),
                     danmakuListState = vm.danmakuListState.collectAsStateWithLifecycle().value,
                     onSetDanmakuQuality = vm::setDanmakuQualityFilter,
+                    onLocalFilePicked = { vm.playLocalVideoFile(it) },
                     onBeforeOpenMediaSelector = {
                         if (vm.mediaSelectorMode == null && !page.isLoading) {
                             vm.mediaSelectorMode = page.initialMediaSelectorMode
@@ -1168,6 +1171,7 @@ private fun EpisodeVideo(
     EpisodeVideoImpl(
         vm.player,
         castState = vm.castState,
+        canCastMedia = vm.canCastMedia.collectAsStateWithLifecycle(true).value,
         expanded = expanded,
         hasNextEpisode = vm.episodeSelectorState.hasNextEpisode,
         onClickNextEpisode = { vm.episodeSelectorState.selectNext() },
@@ -1343,6 +1347,10 @@ private fun EpisodeVideo(
                                     vm.fullscreenSelectorVisible = true
                                 }
                             }
+                            val pickLocalFile = rememberLocalVideoFilePicker { file ->
+                                vm.playLocalVideoFile(file)
+                                goBack()
+                            }
                             EpisodeVideoSideSheets.MediaSelectorSheet(
                                 page.mediaSelectorState,
                                 page.mediaSourceResultListPresentation,
@@ -1350,6 +1358,7 @@ private fun EpisodeVideo(
                                 onModeChange = { vm.mediaSelectorMode = it },
                                 onDismissRequest = { goBack() },
                                 onRestartSource = { vm.restartSource(it) },
+                                onRequestLocalFile = pickLocalFile,
                                 watching = page.watchingEpisode,
                                 fetchRequest = page.fetchRequest,
                                 onFetchRequestChange = { vm.updateFetchRequest(it) },

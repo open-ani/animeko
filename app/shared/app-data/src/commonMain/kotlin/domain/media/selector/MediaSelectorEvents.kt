@@ -104,6 +104,9 @@ enum class SelectTrigger(val origin: SelectOrigin) {
     /** 用户拖入播放页的本地文件. */
     DROPPED_FILE(SelectOrigin.MANUAL),
 
+    /** 用户在播放页用文件选择器选中的本地文件. */
+    PICKED_FILE(SelectOrigin.MANUAL),
+
     /** 其他手动选择, 例如下载时选择资源. */
     MANUAL_OTHER(SelectOrigin.MANUAL),
 
