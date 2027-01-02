@@ -234,6 +234,7 @@ internal fun EpisodeVideoImpl(
     danmakuHost: @Composable () -> Unit,
     danmakuEnabled: Boolean,
     onToggleDanmaku: () -> Unit,
+    controlsAlpha: Float = 1f,
     videoLoadingStateFlow: Flow<VideoLoadingState>,
     fullscreenState: PlayerFullscreenState,
     autoSelectEnded: Boolean = false,
@@ -353,6 +354,7 @@ internal fun EpisodeVideoImpl(
             videoOnly = videoOnly,
             controllerState = playerControllerState,
             gestureLocked = isLocked,
+            controlsAlpha = controlsAlpha,
             topBar = {
                 WindowDragArea {
                     PlayerTopBar(

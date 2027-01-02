@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -115,6 +116,7 @@ fun VideoScaffold(
     videoOnly: Boolean = false,
     controllerState: PlayerControllerState,
     gestureLocked: Boolean = false,
+    controlsAlpha: Float = 1f,
     topBar: @Composable RowScope.() -> Unit = {},
     /**
      * @see VideoPlayer
@@ -221,7 +223,7 @@ fun VideoScaffold(
                     playerStatsOverlay()
                 }
 
-                Box(Modifier) {
+                Box(Modifier.graphicsLayer { alpha = controlsAlpha }) {
                     Column(Modifier.fillMaxSize().background(Color.Transparent)) {
                         // 顶部控制栏: 返回键, 标题, 设置
                         AniAnimatedVisibility(
@@ -393,7 +395,8 @@ fun VideoScaffold(
                 }
                 Column(
                     controllerPaneModifier.background(Color.Transparent)
-                        .windowInsetsPadding(contentWindowInsets.only(WindowInsetsSides.End)),
+                        .windowInsetsPadding(contentWindowInsets.only(WindowInsetsSides.End))
+                        .graphicsLayer { alpha = controlsAlpha },
                 ) {
                     Box(Modifier.weight(1f, fill = true).fillMaxWidth()) {
                         Column(
@@ -423,7 +426,7 @@ fun VideoScaffold(
                 }
 
                 // 左下提示: 贴着左下角, 抬到底部控制栏之上, 控制栏显隐时平滑跟随
-                Box(Modifier.matchParentSize()) {
+                Box(Modifier.matchParentSize().graphicsLayer { alpha = controlsAlpha }) {
                     val lift by animateDpAsState(bottomControllerHeight, label = "leftBottomTipsLift")
                     Box(
                         Modifier.align(Alignment.BottomStart)
@@ -435,7 +438,7 @@ fun VideoScaffold(
                     }
                 }
                 // 截图反馈层: 盖在控制器之上, 面板避开底部控制栏
-                Box(Modifier.matchParentSize()) {
+                Box(Modifier.matchParentSize().graphicsLayer { alpha = controlsAlpha }) {
                     screenshotOverlay(bottomControllerHeight)
                 }
                 // 悬浮消息, 例如正在缓冲

@@ -60,6 +60,8 @@ fun DanmakuSourceSettings(
     onSetTextConversionGlobal: (DanmakuTextConversion) -> Unit = {},
     onSetTextConversion: (DanmakuServiceId, DanmakuTextConversion?) -> Unit = { _, _ -> },
     onResetTextConversionOverrides: () -> Unit = {},
+    onPreviewDanmakuSourceShift: (DanmakuServiceId, Long?) -> Unit = { _, _ -> },
+    onDanmakuShiftPreviewActiveChange: (Boolean) -> Unit = {},
 ) {
     var editingServiceId by rememberSaveable { mutableStateOf<String?>(null) }
     var showConversionDialog by rememberSaveable { mutableStateOf(false) }
@@ -125,6 +127,8 @@ fun DanmakuSourceSettings(
                     onAdjustShift(source.serviceId, it)
                     editingServiceId = null
                 },
+                onPreviewShift = { onPreviewDanmakuSourceShift(source.serviceId, it) },
+                onPreviewingChange = onDanmakuShiftPreviewActiveChange,
             )
         }
     }
