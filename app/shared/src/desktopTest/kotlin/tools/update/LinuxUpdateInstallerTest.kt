@@ -141,6 +141,11 @@ class LinuxUpdateInstallerTest {
             writeText(
                 """
                     #!/usr/bin/env bash
+                    set -euo pipefail
+                    if [[ "${'$'}3" == "zsync|https://fallback.example/update.zsync" ]]; then
+                      printf 'updated' > "${'$'}4"
+                      exit 0
+                    fi
                     mv "${'$'}4" "${'$'}4.zs-old"
                     touch "${updateStarted.absolutePath}"
                     sleep 30
@@ -159,6 +164,7 @@ class LinuxUpdateInstallerTest {
             appImage.absolutePath,
             updater.absolutePath,
             "zsync|https://example.com/update.zsync",
+            "zsync|https://fallback.example/update.zsync",
         ).start()
         val startDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (!updateStarted.exists() && System.nanoTime() < startDeadline) {
@@ -166,8 +172,9 @@ class LinuxUpdateInstallerTest {
         }
         assertTrue(updateStarted.exists())
 
-        process.descendants().use { descendants -> descendants.forEach { it.destroy() } }
+        val descendants = process.descendants().use { it.toList() }
         process.destroy()
+        descendants.forEach { it.destroy() }
 
         assertTrue(process.waitFor(10, TimeUnit.SECONDS))
         assertEquals("original", appImage.readText())

@@ -430,16 +430,16 @@ object LinuxUpdateInstaller : DesktopUpdateInstaller {
         try {
             return runInterruptible { process.waitFor() }
         } catch (e: CancellationException) {
-            process.descendants().use { descendants ->
-                descendants.forEach { it.destroy() }
-            }
+            // 先向父脚本发 TERM 再停子进程, 使子进程退出时父脚本已有待处理的 TERM trap, 不会继续尝试下一个镜像源或写 stderr.
+            val descendants = process.descendants().use { it.toList() }
             process.destroy()
+            descendants.forEach { it.destroy() }
             runInterruptible {
                 if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                    process.descendants().use { descendants ->
-                        descendants.forEach { it.destroyForcibly() }
-                    }
-                    process.destroyForcibly().waitFor()
+                    val remaining = process.descendants().use { it.toList() }
+                    process.destroyForcibly()
+                    remaining.forEach { it.destroyForcibly() }
+                    process.waitFor()
                 }
             }
             throw e
@@ -485,6 +485,7 @@ internal val LINUX_APPIMAGE_UPDATE_SCRIPT = $$"""
     }
     trap cleanup EXIT
     trap 'exit 130' INT TERM
+    trap 'exit 141' PIPE
 
     # Keep the original path untouched while zsync downloads and rebuilds the new image.
     # A hard link avoids copying the full AppImage; copy-on-write is used as a fallback.
