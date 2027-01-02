@@ -12,6 +12,7 @@ package me.him188.ani.app.ui.download.components
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import me.him188.ani.app.domain.media.cache.engine.MediaCacheEngineKey
+import me.him188.ani.app.ui.adaptive.navigation.LocalDuoDockActive
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.cache_filter_cache_type
 import me.him188.ani.app.ui.lang.cache_filter_collection_doing
@@ -202,15 +204,22 @@ private fun DownloadFilterRow(
     onStatusChange: (DownloadStatusFilter?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val filters: @Composable () -> Unit = {
         CollectionFilterChip(selectedCollectionType, onCollectionTypeChange)
         EngineFilterChip(selectedEngine, engineOptions, onEngineChange)
         StatusFilterChip(selectedStatus, onStatusChange)
+    }
+    if (LocalDuoDockActive.current) {
+        FlowRow(
+            modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) { filters() }
+    } else {
+        Row(
+            modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) { filters() }
     }
 }
 

@@ -23,13 +23,24 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import me.him188.ani.app.ui.foundation.interaction.WindowDragArea
+import me.him188.ani.app.platform.DuoSystemBarLayout
+import me.him188.ani.app.platform.DuoSystemBarGeometry
 import me.him188.ani.app.ui.foundation.layout.AniWindowInsets
 import me.him188.ani.app.ui.foundation.layout.Zero
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
@@ -46,6 +57,20 @@ import me.him188.ani.app.ui.foundation.theme.isAppChromeFrostedGlassActive
  * @see NavigationSuiteScaffoldLayout
  * @see NavigationSuiteScaffold
  */
+val LocalDuoNativeBarGeometry = staticCompositionLocalOf<DuoSystemBarGeometry?> { null }
+
+/** True for content sharing its viewport with the Duo-specific vertical navigation rail. */
+val LocalDuoDockActive = staticCompositionLocalOf { false }
+
+@Composable
+fun currentDuoNativeBarGeometry(): DuoSystemBarGeometry? {
+    val geometry by DuoSystemBarLayout.geometry.collectAsState()
+    val size = LocalWindowInfo.current.containerSize
+    return with(LocalDensity.current) {
+        geometry?.takeIf { it.matches(size.width.toDp().value.toDouble(), size.height.toDp().value.toDouble()) }
+    }
+}
+
 @Composable
 fun AniNavigationSuiteLayout(
     navigationSuite: @Composable () -> Unit, // Ani modified
@@ -55,19 +80,22 @@ fun AniNavigationSuiteLayout(
 //    navigationSuiteColors: NavigationSuiteColors = NavigationSuiteDefaults.colors(), // Ani modified
     navigationContainerColor: Color = AniThemeDefaults.navigationContainerColor,
     navigationContentColor: Color = contentColorFor(AniThemeDefaults.navigationContainerColor),
+    navigationRailAtEnd: Boolean = false,
     content: @Composable () -> Unit = {},
 ) {
     // 毛玻璃导航栏需要内容延伸到导航栏下方, 才有内容可以模糊.
     val overlayNavigationBar = isAppChromeFrostedGlassActive() &&
             layoutType == NavigationSuiteType.NavigationBar
 
+    val nativeBar = if (navigationRailAtEnd && layoutType == NavigationSuiteType.NavigationRail) currentDuoNativeBarGeometry() else null
     Surface(modifier = modifier, color = navigationContainerColor, contentColor = navigationContentColor) {
         val consumedInsets = when (layoutType) {
             NavigationSuiteType.NavigationBar ->
                 AniWindowInsets.forNavigationBar().only(WindowInsetsSides.Bottom)
 
             NavigationSuiteType.NavigationRail ->
-                AniWindowInsets.forNavigationRail().only(WindowInsetsSides.Start)
+                if (navigationRailAtEnd) AniWindowInsets.safeDrawing.only(if (nativeBar?.onLeft == true) WindowInsetsSides.Start else WindowInsetsSides.End)
+                else AniWindowInsets.forNavigationRail().only(WindowInsetsSides.Start)
 
             NavigationSuiteType.NavigationDrawer ->
                 AniWindowInsets.forNavigationDrawer().only(WindowInsetsSides.Start)
@@ -75,7 +103,21 @@ fun AniNavigationSuiteLayout(
             else -> WindowInsets.Zero
         }
 
-        if (overlayNavigationBar) {
+        if (navigationRailAtEnd) {
+            // This layout retains the same content slot when the dock collapses into a bottom bar.
+            CompositionLocalProvider(LocalDuoNativeBarGeometry provides nativeBar) {
+                AniEndDockLayout(
+                    rail = layoutType == NavigationSuiteType.NavigationRail,
+                    nativeBar = nativeBar,
+                    navigationSuite = { navigationSuite() },
+                    content = {
+                        CompositionLocalProvider(LocalDuoDockActive provides (layoutType == NavigationSuiteType.NavigationRail)) {
+                            Box(Modifier.consumeWindowInsets(consumedInsets)) { content() }
+                        }
+                    },
+                )
+            }
+        } else if (overlayNavigationBar) {
             AniNavigationBarOverlayLayout(
                 navigationSuite = {
                     WindowDragArea { // Ani modified: add WindowDragArea
@@ -102,6 +144,61 @@ fun AniNavigationSuiteLayout(
                     }
                 },
             )
+        }
+    }
+}
+
+/** Measure the dock before content so cards and pages receive the remaining width. */
+@Composable
+private fun AniEndDockLayout(
+    rail: Boolean,
+    nativeBar: DuoSystemBarGeometry?,
+    navigationSuite: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val safeEnd = AniWindowInsets.safeDrawing.only(WindowInsetsSides.End)
+    Layout(
+        content = {
+            Box(Modifier.layoutId("dock")) { navigationSuite() }
+            Box(Modifier.layoutId("page").then(if (nativeBar != null) Modifier.testTag("DuoDockContent") else Modifier)) { content() }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        if (rail && nativeBar != null && nativeBar.matches(width.toDp().value.toDouble(), height.toDp().value.toDouble())) {
+            val left = nativeBar.x.toFloat().dp.roundToPx().coerceIn(0, width)
+            val top = nativeBar.y.toFloat().dp.roundToPx().coerceIn(0, height)
+            val barWidth = nativeBar.width.toFloat().dp.roundToPx().coerceIn(0, width - left)
+            val barHeight = nativeBar.height.toFloat().dp.roundToPx().coerceIn(0, height - top)
+            // Keep the native button axis fixed, with equal clearance toward the screen edge and page.
+            val center = left + barWidth / 2
+            val occupied = if (nativeBar.onLeft) {
+                maxOf(left + barWidth, center * 2)
+            } else {
+                maxOf(width - left, (width - center) * 2)
+            }.coerceAtMost(width)
+            val dock = measurables.first { it.layoutId == "dock" }.measure(Constraints.fixed(barWidth, barHeight))
+            val page = measurables.first { it.layoutId == "page" }.measure(Constraints.fixed((width - occupied).coerceAtLeast(0), height))
+            return@Layout layout(width, height) {
+                page.place(if (nativeBar.onLeft) occupied else 0, 0)
+                dock.place(left, top)
+            }
+        }
+        val endInset = if (layoutDirection == LayoutDirection.Ltr) safeEnd.getRight(this, layoutDirection)
+            else safeEnd.getLeft(this, layoutDirection)
+        // The system status strip is separate from the app dock. Avoid spending another 80dp
+        // on the outer display or landscape; only wide inner portrait keeps the roomy rail.
+        val compactDock = width > height || minOf(width, height) < 540.dp.roundToPx()
+        val railWidth = if (compactDock) 48.dp else 80.dp
+        val dockMaxWidth = if (rail) (railWidth.roundToPx() + endInset).coerceAtMost(width) else width
+        val dock = measurables.first { it.layoutId == "dock" }
+            .measure(constraints.copy(minWidth = 0, minHeight = 0, maxWidth = dockMaxWidth))
+        val pageWidth = if (rail) (width - dock.width).coerceAtLeast(0) else width
+        val pageHeight = if (rail) height else (height - dock.height).coerceAtLeast(0)
+        val page = measurables.first { it.layoutId == "page" }.measure(Constraints.fixed(pageWidth, pageHeight))
+        layout(width, height) {
+            page.placeRelative(0, 0)
+            dock.placeRelative(if (rail) pageWidth else 0, if (rail) 0 else pageHeight)
         }
     }
 }

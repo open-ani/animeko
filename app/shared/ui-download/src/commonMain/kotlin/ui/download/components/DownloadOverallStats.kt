@@ -11,6 +11,9 @@ package me.him188.ani.app.ui.download.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -32,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import me.him188.ani.app.domain.media.cache.engine.MediaStats
+import me.him188.ani.app.ui.adaptive.navigation.LocalDuoDockActive
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.cache_total_download
 import me.him188.ani.app.ui.lang.cache_total_upload
@@ -81,6 +85,45 @@ private fun Stat(
     speedText: @Composable () -> Unit,
     totalText: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+) {
+    if (LocalDuoDockActive.current) {
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            if (maxWidth < 350.dp) {
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        title()
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProvideTextStyle(MaterialTheme.typography.labelMedium) {
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp))
+                                speedText()
+                            }
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.DownloadDone, null, Modifier.size(18.dp))
+                                totalText()
+                            }
+                        }
+                    }
+                }
+            } else {
+                StandardStat(title, speedText, totalText, Modifier)
+            }
+        }
+    } else {
+        StandardStat(title, speedText, totalText, modifier)
+    }
+}
+
+@Composable
+private fun StandardStat(
+    title: @Composable () -> Unit,
+    speedText: @Composable () -> Unit,
+    totalText: @Composable () -> Unit,
+    modifier: Modifier,
 ) {
     Row(modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(

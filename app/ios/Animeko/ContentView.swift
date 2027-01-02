@@ -54,6 +54,67 @@ struct ComposeView: UIViewControllerRepresentable {
 }
 
 class MyUIViewController : UIViewController {
+// The iOS 27.2/UIKit APIs require Xcode 27.2 (Swift 6.4.2) or later.
+#if compiler(>=6.4.2)
+    private var duoBarGuide: UILayoutGuide?
+    private var lastDuoBarFrame: CGRect = .null
+    private var lastDuoBarViewport: CGSize = .zero
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        if #available(iOS 27.2, *), UIDevice.current.userInterfaceIdiom == .phone {
+            configureDuoBarGuide()
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (self: MyUIViewController, _) in
+                self.configureDuoBarGuide()
+            }
+        }
+    }
+
+    @available(iOS 27.2, *)
+    private func configureDuoBarGuide() {
+        let edge: NSDirectionalRectEdge
+        switch traitCollection.verticalBarEdge {
+        case .leading: edge = .leading
+        case .trailing: edge = .trailing
+        default:
+            duoBarGuide = nil
+            lastDuoBarFrame = .null
+            DuoSystemBarLayout.shared.clear()
+            return
+        }
+        duoBarGuide = view.layoutGuide(for: .bar(onEdge: edge))
+        view.setNeedsLayout()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard #available(iOS 27.2, *), UIDevice.current.userInterfaceIdiom == .phone else { return }
+        // Inner portrait has a horizontal status bar, hence no vertical bar guide.
+        // Use the actual fold region when available; the phone-only size fallback
+        // covers a fully flattened display whose division region is inactive.
+        let bounds = view.bounds
+        let short = min(bounds.width, bounds.height)
+        let long = max(bounds.width, bounds.height)
+        let foldRegion = !view.reservedRegions(kind: .division, options: .includeInactive).isEmpty
+        let innerPhone = short >= 600 && long >= 840 && long < short * 1.65
+        DuoSystemBarLayout.shared.updateInnerViewport(active: foldRegion || innerPhone)
+        guard let guide = duoBarGuide else { return }
+        let rect = guide.layoutFrame
+        guard rect.width >= 44, rect.height >= 120 else {
+            lastDuoBarFrame = .null
+            DuoSystemBarLayout.shared.clear()
+            return
+        }
+        if rect == lastDuoBarFrame && view.bounds.size == lastDuoBarViewport { return }
+        lastDuoBarFrame = rect
+        lastDuoBarViewport = view.bounds.size
+        DuoSystemBarLayout.shared.update(
+            x: Double(rect.minX), y: Double(rect.minY),
+            width: Double(rect.width), height: Double(rect.height),
+            viewportWidth: Double(view.bounds.width), viewportHeight: Double(view.bounds.height)
+        )
+    }
+#endif
 	override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation {
 		return .slide
 	}
