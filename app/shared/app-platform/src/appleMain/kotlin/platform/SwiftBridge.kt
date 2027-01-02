@@ -23,6 +23,9 @@ interface ISwiftBridge {
 
     val UIViewController.navigationController: UINavigationController?
 
+    /** The SwiftUI root owns the status bar appearance on iOS. */
+    fun setStatusBarHidden(hidden: Boolean)
+
     fun setDeviceOrientation(
         uiViewController: AniHostingUIViewController,
         fullscreen: Boolean

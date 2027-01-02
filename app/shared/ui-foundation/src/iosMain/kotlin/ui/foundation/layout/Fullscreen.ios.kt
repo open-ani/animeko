@@ -38,6 +38,9 @@ actual suspend fun Context.setRequestFullScreen(
 actual fun Context.setSystemBarVisible(window: PlatformWindowMP, visible: Boolean) {
     ensureMainThread {
         window.uiViewController.statusBarHidden = !visible
+        // The Compose host is a child of the SwiftUI root. Updating its preference alone
+        // does not hide the system status bar (notably in iPad fullscreen playback).
+        SwiftBridge.setStatusBarHidden(!visible)
 
         MainViewControllerPropertyProvider.prefersHomeIndicatorAutoHidden = !visible
         window.uiViewController.setNeedsUpdateOfHomeIndicatorAutoHidden()
