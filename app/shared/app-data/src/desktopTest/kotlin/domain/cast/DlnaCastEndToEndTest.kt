@@ -331,7 +331,8 @@ class DlnaCastEndToEndTest {
             assertContentEquals(bytes, renderer.fetched.single().body)
         } finally {
             onMain { player.close() }
-            Files.deleteIfExists(file)
+            // Windows 上文件还被占用时删不掉, 稍等再试
+            awaitUntil("the file to be released") { runCatching { Files.deleteIfExists(file) }.isSuccess }
         }
     }
 }
