@@ -133,7 +133,7 @@
 - 将本地视频文件拖入窗口（仅桌面端）：`EpisodeVideoDropHandler`（`app/shared/src/commonMain/.../ui/subject/episode/`）
   是播放页的 `WindowDropHandler`，由 `EpisodeScreenContent` 通过 `WindowDropHandlerEffect` 注册到主窗口的
   `WindowDropHost`，只在播放页处于组合中时生效。
-- 自动匹配页的「使用本地视频文件」按钮：宿主用 `rememberLocalVideoFilePicker(...)` 打开系统文件选择器，
+- 「使用本地视频文件」，在顶栏的模式菜单里与自动匹配页的源列表之后：宿主用 `rememberLocalVideoFilePicker(...)` 打开系统文件选择器，
   选中文件后立即播放并关闭所在容器。按钮出现在播放页的数据源选择器里：播放器的选源侧边栏，
   以及详情标签的数据源卡片面板。批量下载弹窗不显示该按钮。
 

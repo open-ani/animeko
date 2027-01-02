@@ -27,6 +27,7 @@ class MediaSelectorModeChipTest {
         showBt: Boolean = true,
         showManual: Boolean = true,
         enabled: Boolean = true,
+        onRequestLocalFile: (() -> Unit)? = null,
         onModeChange: (MediaSelectorMode) -> Unit = {},
     ) {
         setContent {
@@ -37,6 +38,7 @@ class MediaSelectorModeChipTest {
                     showBt = showBt,
                     showManual = showManual,
                     enabled = enabled,
+                    onRequestLocalFile = onRequestLocalFile,
                 )
             }
         }
@@ -109,6 +111,29 @@ class MediaSelectorModeChipTest {
         waitForIdle()
 
         assertEquals(MediaSelectorMode.BT, selected)
+    }
+
+    @Test
+    fun `menu has no local file item without a host picker`() = runAniComposeUiTest {
+        render()
+        openMenu()
+
+        onNodeWithTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM).assertDoesNotExist()
+    }
+
+    @Test
+    fun `clicking the local file item requests the picker and keeps the mode`() = runAniComposeUiTest {
+        var selected: MediaSelectorMode? = null
+        var requested = 0
+        render(mode = MediaSelectorMode.BT, onRequestLocalFile = { requested++ }, onModeChange = { selected = it })
+        openMenu()
+
+        onNodeWithTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM).assertIsDisplayed().performClick()
+        waitForIdle()
+
+        assertEquals(1, requested)
+        assertNull(selected)
+        onNodeWithTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM).assertDoesNotExist()
     }
 
     @Test

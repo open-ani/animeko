@@ -584,6 +584,7 @@ fun EpisodeDetails(
                     onFetchRequestChange = onFetchRequestChange,
                     onRestartSource = onRestartSource,
                     manualBrowseState = manualBrowseState,
+                    onRequestLocalFile = localFilePicker,
                 )
             }
         } else if (atLeastMedium) {
@@ -610,7 +611,12 @@ fun EpisodeDetails(
                             )
                         },
                         actions = {
-                            MediaSelectorModeChip(mediaSelectorMode, onMediaSelectorModeChange, showBt = showBt)
+                            MediaSelectorModeChip(
+                                mediaSelectorMode,
+                                onMediaSelectorModeChange,
+                                showBt = showBt,
+                                onRequestLocalFile = localFilePicker,
+                            )
                             closeButton()
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -696,7 +702,12 @@ fun EpisodeDetails(
                             Modifier.weight(1f),
                             style = MaterialTheme.typography.titleLarge,
                         )
-                        MediaSelectorModeChip(mediaSelectorMode, onMediaSelectorModeChange, showBt = showBt)
+                        MediaSelectorModeChip(
+                            mediaSelectorMode,
+                            onMediaSelectorModeChange,
+                            showBt = showBt,
+                            onRequestLocalFile = localFilePicker,
+                        )
                     }
                 }
                 when (mediaSelectorMode) {

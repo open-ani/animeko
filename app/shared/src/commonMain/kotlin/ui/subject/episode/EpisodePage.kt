@@ -1440,6 +1440,10 @@ private fun FullscreenMediaSelectorContainer(
         sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR)
     }
     val closeAll = { vm.fullscreenSelectorVisible = false }
+    val pickLocalFile = rememberLocalVideoFilePicker { file ->
+        vm.playLocalVideoFile(file)
+        closeAll()
+    }
     val content: @Composable (compact: Boolean) -> Unit = { compact ->
         MediaSelectorDialogContent(
             mode, compact,
@@ -1455,6 +1459,7 @@ private fun FullscreenMediaSelectorContainer(
             onFetchRequestChange = { vm.updateFetchRequest(it) },
             onRestartSource = { vm.restartSource(it) },
             manualBrowseState = vm.manualBrowseState,
+            onRequestLocalFile = pickLocalFile,
         )
     }
     // 容器打开期间侧边栏变得够高 (窗口变大): 回到侧边栏.
