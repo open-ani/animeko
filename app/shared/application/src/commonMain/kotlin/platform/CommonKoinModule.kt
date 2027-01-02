@@ -15,14 +15,12 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
@@ -63,6 +61,8 @@ import me.him188.ani.app.data.repository.torrent.peer.PeerFilterSubscriptionRepo
 import me.him188.ani.app.data.repository.user.AccessTokenSession
 import me.him188.ani.app.data.repository.user.SettingsRepository
 import me.him188.ani.app.data.repository.user.UserRepository
+import me.him188.ani.app.domain.bilibili.BilibiliImporter
+import me.him188.ani.app.domain.cast.CastDanmakuSupport
 import me.him188.ani.app.domain.cast.CastDeviceDiscovery
 import me.him188.ani.app.domain.cast.CastPlayerFactory
 import me.him188.ani.app.domain.cast.DlnaCastService
@@ -80,6 +80,7 @@ import me.him188.ani.app.domain.foundation.WebSourceIdentityFeatureHandler
 import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider
 import me.him188.ani.app.domain.foundation.DefaultHttpClientProvider.HoldingInstanceMatrix
 import me.him188.ani.app.domain.foundation.DefaultVersionExpiryService
+import me.him188.ani.app.domain.foundation.EngineDispatcherFeatureHandler
 import me.him188.ani.app.domain.foundation.DistributionChannelFeatureHandler
 import me.him188.ani.app.domain.foundation.GlobalHttpEventBus
 import me.him188.ani.app.domain.foundation.GlobalHttpEvents
@@ -116,6 +117,7 @@ import me.him188.ani.app.domain.media.cache.DeleteSubjectCachesWhenDoneUseCase
 import me.him188.ani.app.domain.media.cache.DeleteSubjectCachesWhenDoneUseCaseImpl
 import me.him188.ani.app.domain.media.cache.engine.HttpMediaCacheEngine
 import me.him188.ani.app.domain.media.cache.engine.KtorPersistentHttpDownloader
+import me.him188.ani.app.domain.media.cache.engine.getMediaDownloadClient
 import me.him188.ani.app.domain.media.cache.engine.AlwaysUseTorrentEngineAccess
 import me.him188.ani.app.domain.media.cache.engine.MediaCacheEngineKey
 import me.him188.ani.app.domain.media.cache.engine.TorrentMediaCacheEngine
@@ -132,6 +134,7 @@ import me.him188.ani.app.domain.session.SessionManager
 import me.him188.ani.app.domain.session.SessionStateProvider
 import me.him188.ani.app.domain.settings.ProxyProvider
 import me.him188.ani.app.domain.settings.SettingsBasedProxyProvider
+import me.him188.ani.app.domain.settings.SystemProxyProvider
 import me.him188.ani.app.domain.torrent.TorrentManager
 import me.him188.ani.app.domain.update.UpdateManager
 import me.him188.ani.app.domain.watchtogether.LocalPlaybackBridge
@@ -152,7 +155,6 @@ import me.him188.ani.utils.logging.warn
 import org.koin.core.KoinApplication
 import org.koin.core.scope.Scope
 import org.koin.dsl.module
-import kotlin.time.Duration.Companion.minutes
 
 private val Scope.database get() = get<AniDatabase>()
 private val Scope.settingsRepository get() = get<SettingsRepository>()
@@ -179,7 +181,8 @@ private fun KoinApplication.otherModules(
     enableMediaCache: Boolean,
 ) = module {
     // Application services
-    single<ProxyProvider> { SettingsBasedProxyProvider(get(), coroutineScope) }
+    single { SystemProxyProvider(coroutineScope) }
+    single<ProxyProvider> { SettingsBasedProxyProvider(get(), coroutineScope, get()) }
     single<SessionManager> {
         SessionManager(
             tokenRepository = get(),
@@ -225,6 +228,7 @@ private fun KoinApplication.otherModules(
                 CookieJarFeatureHandler, // web 数据源统一 cookie jar (构造时注入)
                 WebSourceIdentityFeatureHandler, // web 数据源 per-host UA 对齐
                 MaxRequestsPerHostFeatureHandler,
+                EngineDispatcherFeatureHandler,
             ),
         )
     }
@@ -295,6 +299,7 @@ private fun KoinApplication.otherModules(
     single { DlnaCastService(get(), get(), coroutineScope) }
     single<CastDeviceDiscovery> { get<DlnaCastService>().discovery }
     single<CastPlayerFactory> { get<DlnaCastService>().playerFactory }
+    single<CastDanmakuSupport> { get<DlnaCastService>().danmakuSupport }
     single(createdAtStart = true) {
         WatchTogetherManager(
             scope = coroutineScope,
@@ -390,6 +395,14 @@ private fun KoinApplication.otherModules(
     }
 
     single<AnimeScheduleService> { AnimeScheduleService(get<AniApiProvider>().scheduleApi) }
+    single<BilibiliImporter> {
+        BilibiliImporter(
+            animeScheduleService = get(),
+            subjectCollectionRepository = get(),
+            episodeCollectionRepository = get(),
+            applicationScope = coroutineScope.childScope(),
+        )
+    }
 
     single<UpdateManager> {
         UpdateManager(
@@ -458,14 +471,26 @@ private fun KoinApplication.otherModules(
 
     if (enableMediaCache) {
         single<HttpDownloader> {
+            val queueModeFlow = settingsRepository.mediaCacheSettings.flow
+                .map { it.downloadQueueMode }
+                .distinctUntilChanged()
+            // 恢复持久化下载前就需要生效, 避免恢复时以默认模式起跑一批任务.
+            val initialQueueMode = runBlocking { queueModeFlow.first() }
             KtorPersistentHttpDownloader(
                 dao = database.httpCacheDownloadStateDao(),
-                get<HttpClientProvider>().get(),
+                client = get<HttpClientProvider>().getMediaDownloadClient(),
                 fileSystem = SystemFileSystem,
                 baseSaveDir = get<MediaSaveDirProvider>().saveDir
                     .let { Path(it).resolve(HttpMediaCacheEngine.MEDIA_CACHE_DIR) },
                 scope = coroutineScope,
-            )
+                initialQueueMode = initialQueueMode,
+            ).also { downloader ->
+                coroutineScope.launch {
+                    queueModeFlow.collect { mode ->
+                        downloader.setQueueMode(mode)
+                    }
+                }
+            }
         }
 
         single<MediaDownloadManager> {
@@ -525,6 +550,7 @@ private fun KoinApplication.otherModules(
                     )
                 },
                 backgroundScope = coroutineScope.childScope(),
+                queueOrderStore = getContext().dataStores.downloadQueueOrderStore,
             )
         }
     } else {
@@ -626,11 +652,7 @@ fun KoinApplication.startCommonKoinModule(
     }
 
     coroutineScope.launch {
-        val subscriptionUpdater = koin.get<MediaSourceSubscriptionUpdater>()
-        while (currentCoroutineContext().isActive) {
-            val nextDelay = subscriptionUpdater.updateAllOutdated()
-            delay(nextDelay.coerceAtLeast(10.minutes))
-        }
+        koin.get<MediaSourceSubscriptionUpdater>().updatePeriodically()
     }
 
     coroutineScope.launch {

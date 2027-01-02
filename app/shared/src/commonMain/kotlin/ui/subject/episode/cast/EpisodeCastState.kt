@@ -27,6 +27,8 @@ import me.him188.ani.app.platform.PermissionManager
  * @param castPlayer 正在投屏的播放器, 用来读取与调节设备音量, 以及得知媒体是否由本机转发.
  * 选择设备后要等资源开始加载才有值.
  * @param alwaysRelay 设置项 "一律由本机转发".
+ * @param danmaku 设置项 "把弹幕画进画面".
+ * @param danmakuSupported 本机能否把弹幕画进画面, 不能时不显示这个设置项. 第一次收集时要试一次转码, 所以只在选择设备的界面里收集.
  */
 @Stable
 class EpisodeCastState(
@@ -34,14 +36,22 @@ class EpisodeCastState(
     val discoveredDevices: Flow<List<CastDevice>>,
     val castPlayer: StateFlow<CastMediampPlayer?>,
     val alwaysRelay: Flow<Boolean>,
+    val danmaku: Flow<Boolean>,
+    val danmakuSupported: Flow<Boolean>,
     private val onCast: (CastDevice?) -> Unit,
     private val onSetAlwaysRelay: (Boolean) -> Unit,
+    private val onSetDanmaku: (Boolean) -> Unit,
     private val permissionManager: PermissionManager,
 ) {
     /**
      * 正在投屏的视频是否由本机转发给设备. 转发期间本应用必须保持运行, 设备才能继续取到视频.
      */
     val isRelaying: Flow<Boolean> = castPlayer.flatMapLatest { it?.isRelaying ?: flowOf(false) }
+
+    /**
+     * 正在投屏的视频里是否画进了弹幕. 此时视频由本机转码, [isRelaying] 也为 `true`.
+     */
+    val hasDanmaku: Flow<Boolean> = castPlayer.flatMapLatest { it?.hasDanmaku ?: flowOf(false) }
 
     /**
      * 投屏到 [device]. 对正在投屏的设备调用会重新连接它.
@@ -56,6 +66,11 @@ class EpisodeCastState(
     fun setAlwaysRelay(value: Boolean) = onSetAlwaysRelay(value)
 
     /**
+     * 正在投屏时改变它会让设备重新加载视频, 从原位置继续.
+     */
+    fun setDanmaku(value: Boolean) = onSetDanmaku(value)
+
+    /**
      * 请求访问局域网的权限, 搜索设备之前调用. 不需要授权的系统上直接返回 `true`.
      */
     suspend fun requestLocalNetworkPermission(context: ContextMP): Boolean =
@@ -63,6 +78,11 @@ class EpisodeCastState(
 
     fun hasLocalNetworkPermission(context: ContextMP): Boolean =
         permissionManager.checkLocalNetworkPermission(context)
+
+    /**
+     * 用户可能已经拒绝了访问局域网, 而 [hasLocalNetworkPermission] 反映不出来. 此时搜不到设备要提示用户去系统设置里检查.
+     */
+    val mayLackLocalNetworkPermission: Boolean get() = permissionManager.isLocalNetworkPermissionOpaque
 
     /**
      * 打开系统设置让用户手动授权. 用户拒绝过之后系统不一定再弹出询问, 这是始终可用的途径.

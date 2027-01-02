@@ -9,12 +9,21 @@
 
 package me.him188.ani.utils.httpdownloader
 
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.HttpStatement
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CancellationException
@@ -43,7 +52,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlinx.io.buffered
 import kotlinx.io.files.FileSystem
 import kotlinx.io.files.Path
@@ -82,11 +93,13 @@ import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.logging.trace
 import me.him188.ani.utils.logging.warn
 import me.him188.ani.utils.platform.Uuid
-import org.openani.mediamp.ffmpeg.FFmpegKit
 import org.openani.mediamp.ffmpeg.FFmpegResult
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import kotlin.time.Clock
 
 /**
@@ -101,9 +114,39 @@ open class KtorHttpDownloader(
     private val m3u8Parser: M3u8Parser = DefaultM3u8Parser,
     parentScope: CoroutineScope,
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
+    maxConcurrentRequests: Int = 64,
+    /**
+     * 分片按任务的优先级排队的参数. 见 [SegmentRequestScheduler].
+     */
+    segmentSchedulerOptions: SegmentSchedulerOptions = SegmentSchedulerOptions(),
+    /**
+     * 多任务调度方式的初始值, 之后可通过 [setQueueMode] 在运行时切换.
+     */
+    initialQueueMode: DownloadQueueMode = DownloadQueueMode.SMART,
+    private val mediaFileVerifier: MediaFileVerifier = FfmpegMediaFileVerifier(fileSystem, ioDispatcher),
+    /**
+     * 正在下载的分片两次上报已收到字节数的最小间隔.
+     */
+    private val receivedBytesReportInterval: Duration = 200.milliseconds,
 ) : HttpDownloader {
 
     protected val scope = parentScope.childScope()
+
+    // 同一下载器的所有任务共用额度. 单文件的分片并发限制无法约束批量恢复时的连接数和阻塞读取数.
+    private val requestSlots = Semaphore(maxConcurrentRequests)
+
+    // 分片按任务的优先级和调度方式排队. 播放列表、密钥和 Range 探测很小, 不参与排队.
+    private val segmentScheduler = SegmentRequestScheduler(scope, segmentSchedulerOptions, initialQueueMode)
+
+    override val queuePositions: Flow<Map<DownloadId, Int>> get() = segmentScheduler.queuePositions
+
+    override suspend fun setPriority(downloadId: DownloadId, priority: Long) {
+        segmentScheduler.setPriority(downloadId, priority)
+    }
+
+    override suspend fun setQueueMode(mode: DownloadQueueMode) {
+        segmentScheduler.setMode(mode)
+    }
 
     private val _progressFlow = MutableSharedFlow<DownloadProgress>(
         replay = 1,
@@ -117,13 +160,25 @@ open class KtorHttpDownloader(
      */
     private val segmentFailures = MutableStateFlow(persistentMapOf<DownloadId, SegmentFailure>())
 
+    /**
+     * 各任务正在下载的分片已收到的字节数, 按分片序号索引. 只在内存中保留, 分片结束 (成功、失败或取消) 时移除.
+     */
+    private val segmentTransfers =
+        MutableStateFlow(persistentMapOf<DownloadId, PersistentMap<Int, SegmentTransfer>>())
+
     override fun getProgressFlow(downloadId: DownloadId): Flow<DownloadProgress> {
-        return combine(downloadStatesFlow, segmentFailures) { states, failures ->
-            states.firstOrNull { it.downloadId == downloadId }?.let { createProgress(it, failures[downloadId]) }
+        return combine(downloadStatesFlow, segmentFailures, segmentTransfers) { states, failures, transfers ->
+            states.firstOrNull { it.downloadId == downloadId }
+                ?.let { createProgress(it, failures[downloadId], transfers[downloadId]) }
         }
             .filterNotNull()
             .distinctUntilChanged()
     }
+
+    override val receivedBytesFlow: Flow<Long>
+        get() = combine(_downloadStatesFlow, segmentTransfers) { entries, transfers ->
+            entries.values.sumOf { entry -> entry.state.receivedBytes(transfers[entry.state.downloadId]) }
+        }.distinctUntilChanged()
 
     /**
      * Our map of download states.
@@ -132,10 +187,6 @@ open class KtorHttpDownloader(
 
     override val downloadStatesFlow: Flow<List<DownloadState>> =
         _downloadStatesFlow.map { it.values.map { entry -> entry.state } }
-
-    private val ffmpegKit by lazy { FFmpegKit() }
-    private var ffmpegLogHandlerSet = false
-    private val ffmpegLogHandlerLock = Mutex()
 
     override suspend fun init() {
         // No initialization needed, but place for potential future logic
@@ -247,13 +298,11 @@ open class KtorHttpDownloader(
                 updateState(downloadId) {
                     it.copy(
                         status = FAILED,
-                        error = DownloadError(
-                            code = if (e is M3u8Exception) e.errorCode else DownloadErrorCode.UNEXPECTED_ERROR,
-                            technicalMessage = e.toString(),
-                        ),
+                        error = downloadErrorOf(e, technicalMessage = e.toString()),
                         timestamp = clock.now().toEpochMilliseconds(),
                     )
                 }
+                if (e is UnplayableOutputException) deleteArtifactsOf(downloadId)
                 clearSegmentFailure(downloadId)
                 emitProgress(downloadId)
             }
@@ -282,6 +331,10 @@ open class KtorHttpDownloader(
             }
             return false
         }
+        if (st.status == FAILED && st.error?.code == DownloadErrorCode.UNPLAYABLE_OUTPUT) {
+            logger.info { "Cannot resume $downloadId because its output cannot be played" }
+            return false
+        }
 
         // Check if there's already an active job
         val alreadyActive = stateMutex.withLock {
@@ -303,9 +356,9 @@ open class KtorHttpDownloader(
             }
         }
 
-        // Mark status = DOWNLOADING
+        clearSegmentFailure(downloadId)
         updateState(downloadId) {
-            it.copy(status = DOWNLOADING)
+            it.copy(status = DOWNLOADING, error = null)
         }
         emitProgress(downloadId)
 
@@ -314,6 +367,7 @@ open class KtorHttpDownloader(
                 logger.info { "Resumed: downloading segments for $downloadId" }
                 downloadSegments(downloadId, DownloadOptions(headers = st.requestHeaders))
 
+                clearSegmentFailure(downloadId)
                 updateState(downloadId) {
                     it.copy(status = MERGING)
                 }
@@ -331,12 +385,14 @@ open class KtorHttpDownloader(
                 throw e
             } catch (t: Throwable) {
                 logger.info { "Resumed download failed for $downloadId: ${t.message}" }
+                clearSegmentFailure(downloadId)
                 updateState(downloadId) {
                     it.copy(
                         status = FAILED,
-                        error = DownloadError(DownloadErrorCode.UNEXPECTED_ERROR, technicalMessage = t.message),
+                        error = downloadErrorOf(t, technicalMessage = t.message),
                     )
                 }
+                if (t is UnplayableOutputException) deleteArtifactsOf(downloadId)
                 emitProgress(downloadId)
             }
         }
@@ -347,6 +403,113 @@ open class KtorHttpDownloader(
             _downloadStatesFlow.update { put(downloadId, entry.copy(job = job)) }
         }
         return true
+    }
+
+    override suspend fun replaceUrl(downloadId: DownloadId, url: String, headers: Map<String, String>): Boolean {
+        val st = getState(downloadId) ?: return false
+        if (!st.canReplaceUrl() || isJobActive(downloadId)) {
+            logger.info { "Cannot replace the URL of $downloadId because status=${st.status}" }
+            return false
+        }
+
+        val mediaType = getMediaTypeFromUrl(url) ?: MediaType.MP4
+        val options = DownloadOptions(headers = headers)
+        // 新地址指向同一个文件时已下载的分片换上新地址; 为 null 时从头下载.
+        val kept = if (mediaType == st.mediaType && st.segments.any { it.isDownloaded }) {
+            try {
+                when (mediaType) {
+                    MediaType.M3U8 -> sameHlsSegments(st, url, options)
+                    MediaType.MP4, MediaType.MKV -> sameRangeSegments(st, url, options)?.let { KeptSegments(it, null) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(e) { "Failed to compare the new URL of $downloadId with the downloaded segments" }
+                return false
+            }
+        } else {
+            null
+        }
+
+        var replaced = false
+        updateState(downloadId) { old ->
+            if (!old.canReplaceUrl()) return@updateState old
+            replaced = true
+            if (kept != null) {
+                old.copy(url = url, requestHeaders = headers, segments = kept.segments)
+            } else {
+                // 分片在 resume 时按新地址重新创建.
+                old.copy(
+                    url = url,
+                    requestHeaders = headers,
+                    mediaType = mediaType,
+                    relativeOutputPath = downloadId.value + mediaType.outputFileExtension,
+                    segments = emptyList(),
+                    totalSegments = 0,
+                    downloadedBytes = 0L,
+                )
+            }
+        }
+        if (!replaced) return false
+        when {
+            kept != null -> {
+                // 导出本地播放列表时按分片的位置对应, 要与分片一起换成新的播放列表.
+                kept.playlist?.let { persistResolvedMediaPlaylist(baseSaveDir.resolve(st.relativeSegmentCacheDir), it) }
+                logger.info { "Replaced the URL of $downloadId, keeping the downloaded segments" }
+            }
+
+            st.segments.any { it.isDownloaded } -> {
+                logger.info { "The new URL of $downloadId points to a different file, discarding the downloaded segments" }
+                deleteDownloadArtifacts(st)
+            }
+
+            else -> logger.info { "Replaced the URL of $downloadId" }
+        }
+        emitProgress(downloadId)
+        return true
+    }
+
+    private fun DownloadState.canReplaceUrl(): Boolean =
+        (status == PAUSED || status == FAILED) && error?.code != DownloadErrorCode.UNPLAYABLE_OUTPUT
+
+    private suspend fun isJobActive(downloadId: DownloadId): Boolean = stateMutex.withLock {
+        _downloadStatesFlow.value[downloadId]?.job?.isActive == true
+    }
+
+    /**
+     * 换上新地址的分片, 以及 HLS 要一起保存的新播放列表.
+     */
+    private class KeptSegments(val segments: List<SegmentInfo>, val playlist: ResolvedMediaPlaylist?)
+
+    /**
+     * [url] 与 [st] 的文件长度相同时, 把 [st] 的分片换上 [url]; 否则返回 `null`.
+     */
+    private suspend fun sameRangeSegments(st: DownloadState, url: String, options: DownloadOptions): List<SegmentInfo>? {
+        val ranges = st.segments.map { seg -> (seg.rangeStart ?: return null)..(seg.rangeEnd ?: return null) }
+        val (contentLength, rangeSupported) = probeRangeSupport(url, options) ?: return null
+        if (!rangeSupported || contentLength != ranges.maxOf { it.last } + 1) return null
+        return st.segments.map { it.copy(url = url) }
+    }
+
+    /**
+     * [url] 的分片数与各分片时长都与 [st] 相同时, 把 [st] 的分片换上新的分片地址与密钥地址; 否则返回 `null`.
+     */
+    private suspend fun sameHlsSegments(st: DownloadState, url: String, options: DownloadOptions): KeptSegments? {
+        val resolvedPlaylist = resolveM3u8MediaPlaylist(url, options)
+        val newSegments = resolvedPlaylist.playlist.toSegments { it }
+        val oldSegments = st.segments.sortedBy { it.index }
+        if (newSegments.size != oldSegments.size) return null
+        val same = oldSegments.zip(newSegments).all { (old, new) ->
+            old.durationSeconds == new.durationSeconds &&
+                    old.isDiscontinuity == new.isDiscontinuity &&
+                    old.encryption?.method == new.encryption?.method &&
+                    old.encryption?.iv == new.encryption?.iv
+        }
+        if (!same) return null
+        return KeptSegments(
+            oldSegments.zip(newSegments) { old, new -> old.copy(url = new.url, encryption = new.encryption) },
+            resolvedPlaylist,
+        )
     }
 
     override suspend fun getActiveDownloadIds(): List<DownloadId> {
@@ -504,6 +667,7 @@ open class KtorHttpDownloader(
         }
 
         clearSegmentFailure(downloadId)
+        segmentScheduler.removePriority(downloadId)
         deleteDownloadArtifacts(removedState)
         onRemoveDownload(downloadId)
         return true
@@ -602,10 +766,7 @@ open class KtorHttpDownloader(
         updateState(downloadId) {
             it.copy(
                 status = FAILED,
-                error = DownloadError(
-                    code = if (e is M3u8Exception) e.errorCode else DownloadErrorCode.UNEXPECTED_ERROR,
-                    technicalMessage = e.message,
-                ),
+                error = downloadErrorOf(e, technicalMessage = e.message),
                 timestamp = clock.now().toEpochMilliseconds(),
             )
         }
@@ -728,6 +889,12 @@ open class KtorHttpDownloader(
         }
     }
 
+    /**
+     * [state] 的输出文件的长度, 文件不存在时为 `null`.
+     */
+    protected fun outputFileSize(state: DownloadState): Long? =
+        fileSystem.metadataOrNull(baseSaveDir.resolve(state.relativeOutputPath))?.takeIf { it.isRegularFile }?.size
+
     protected suspend fun updateState(downloadId: DownloadId, transform: (DownloadState) -> DownloadState) {
         var updatedState: DownloadState? = null
         stateMutex.withLock {
@@ -840,10 +1007,8 @@ open class KtorHttpDownloader(
             headers = options.headers + ("Range" to "bytes=0-0"),
         )
         return try {
-            client.use {
-                prepareGet(url) {
-                    rangeOptions.headers.forEach { (k, v) -> header(k, v) }
-                }.execute { response ->
+            httpGet(url, rangeOptions) { statement ->
+                statement.execute { response ->
                     when (response.status.value) {
                         206 -> {
                             val contentRange =
@@ -861,6 +1026,8 @@ open class KtorHttpDownloader(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Throwable) {
             null
         }
@@ -870,6 +1037,7 @@ open class KtorHttpDownloader(
     protected suspend fun downloadSingleSegment(
         segmentInfo: SegmentInfo,
         options: DownloadOptions,
+        onBytesReceived: ((receivedBytes: Long, expectedBytes: Long?) -> Unit)? = null,
     ): Long {
         // If we have a range, add it to the request headers.
         val finalOptions = if (segmentInfo.rangeStart != null && segmentInfo.rangeEnd != null) {
@@ -881,7 +1049,9 @@ open class KtorHttpDownloader(
         }
         logger.info { "Downloading segment index=${segmentInfo.index}, range=(${segmentInfo.rangeStart}-${segmentInfo.rangeEnd})" }
 
-        return httpGet(segmentInfo.url, finalOptions) { statement ->
+        // 服务器不支持 range 请求时分片是整个视频文件, 慢速网络下 5MB 的分片也可能下载很久:
+        // 总耗时超限会丢掉已收到的数据从头重试, 而每次重试都同样超限.
+        return httpGet(segmentInfo.url, finalOptions, unlimitedDuration = true) { statement ->
             // 必须使用流式的 execute { }: 无参数的 execute() 会把整个 response body 读进一个
             // ByteArray. 当服务器不支持 range 请求时 segment 没有大小上限, 一个几百 MB 的视频
             // 会直接撑爆堆内存.
@@ -893,8 +1063,22 @@ open class KtorHttpDownloader(
                     )
                 }
 
+                val expectedSize = expectedBodySize(segmentInfo, response)
                 val channel = response.bodyAsChannel()
-                val byteSize = copyChannelToFile(channel, segmentPath)
+                onBytesReceived?.invoke(0L, expectedSize)
+                var lastReport = TimeSource.Monotonic.markNow()
+                val byteSize = copyChannelToFile(channel, segmentPath) { received ->
+                    if (onBytesReceived != null && lastReport.elapsedNow() >= receivedBytesReportInterval) {
+                        lastReport = TimeSource.Monotonic.markNow()
+                        onBytesReceived(received, expectedSize)
+                    }
+                }
+                if (expectedSize != null && byteSize != expectedSize) {
+                    throw IncompleteSegmentException(
+                        "Segment index=${segmentInfo.index} is incomplete: " +
+                                "expected $expectedSize bytes, received $byteSize",
+                    )
+                }
                 byteSize.also {
                     logger.info { "Segment index=${segmentInfo.index} downloaded, size=$it" }
                 }
@@ -903,12 +1087,64 @@ open class KtorHttpDownloader(
     }
 
     /**
+     * [response] 的响应体应有的字节数, 服务器没有给出时为 `null`. 响应与 [segment] 请求的范围不符时抛出 [IncompleteSegmentException].
+     *
+     * 读到 EOF 不代表响应体完整: 服务器提前结束 HTTP/2 流时, 读取端只会看到正常的 EOF.
+     * 分片是否完整只能靠这里得到的长度判断.
+     */
+    private fun expectedBodySize(segment: SegmentInfo, response: HttpResponse): Long? {
+        // 响应体经过内容编码时, Content-Length 是编码后的长度, 读到的可能是解码后的字节.
+        val declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            ?.takeIf { response.headers[HttpHeaders.ContentEncoding].isNullOrEmpty() }
+
+        val rangeStart = segment.rangeStart
+        val rangeEnd = segment.rangeEnd
+        if (rangeStart == null || rangeEnd == null) return declaredSize
+
+        val rangeSize = rangeEnd - rangeStart + 1
+        if (response.status == HttpStatusCode.PartialContent) {
+            val servedRange = response.headers[HttpHeaders.ContentRange]?.let { parseContentRange(it) }
+            if (servedRange != null && servedRange != rangeStart..rangeEnd) {
+                throw IncompleteSegmentException(
+                    "Segment index=${segment.index} requested bytes $rangeStart-$rangeEnd, " +
+                            "but the server sent ${servedRange.first}-${servedRange.last}",
+                )
+            }
+        } else if (rangeStart != 0L) {
+            // 服务器忽略了 Range, 响应体从文件开头算起.
+            throw IncompleteSegmentException(
+                "Segment index=${segment.index} requested bytes $rangeStart-$rangeEnd, " +
+                        "but the server responded ${response.status.value} instead of 206",
+            )
+        }
+        if (declaredSize != null && declaredSize != rangeSize) {
+            throw IncompleteSegmentException(
+                "Segment index=${segment.index} requested $rangeSize bytes, " +
+                        "but the server declared $declaredSize",
+            )
+        }
+        return rangeSize
+    }
+
+    /**
+     * 解析 `Content-Range: bytes 0-99/1234` 中的字节范围, 格式不符时为 `null`.
+     */
+    private fun parseContentRange(value: String): LongRange? {
+        val range = value.trim().removePrefix("bytes").trim().substringBefore('/')
+        val start = range.substringBefore('-').trim().toLongOrNull() ?: return null
+        val end = range.substringAfter('-', "").trim().toLongOrNull() ?: return null
+        return start..end
+    }
+
+    /**
      * Reads from [channel] and writes to [filePath], returning the total bytes downloaded.
+     * [onBytesWritten] receives the running total after each write.
      */
     @OptIn(ExperimentalAtomicApi::class)
     private suspend fun copyChannelToFile(
         channel: ByteReadChannel,
         filePath: Path,
+        onBytesWritten: (totalBytes: Long) -> Unit = {},
     ): Long {
         val totalBytes = AtomicLong(0L)
         fileSystem.sink(filePath).buffered().use { sink ->
@@ -918,7 +1154,7 @@ open class KtorHttpDownloader(
                     val bytesRead = channel.readAvailable(buffer, 0, buffer.size)
                     if (bytesRead == -1) break
                     sink.write(buffer, startIndex = 0, endIndex = bytesRead)
-                    totalBytes.fetchAndAdd(bytesRead.toLong())
+                    onBytesWritten(totalBytes.addAndFetch(bytesRead.toLong()))
                 }
             }
         }
@@ -962,13 +1198,24 @@ open class KtorHttpDownloader(
                             maxRetries = options.maxRetriesPerSegment,
                             baseDelayMillis = options.baseRetryDelayMillis,
                             onFailure = { attempt, error ->
+                                setSegmentTransfer(downloadId, seg.index, null)
                                 recordSegmentFailure(downloadId, seg.index, attempt, options.maxRetriesPerSegment, error)
                             },
                         ) {
-                            downloadSingleSegment(seg, requestOptions)
+                            // 名额只在请求期间占用, 重试的退避等待不占用.
+                            segmentScheduler.withSlot(seg.url.hostOrEmpty(), downloadId) {
+                                var reported = 0L
+                                downloadSingleSegment(seg, requestOptions) { received, expected ->
+                                    segmentScheduler.addReceivedBytes(downloadId, received - reported)
+                                    reported = received
+                                    setSegmentTransfer(downloadId, seg.index, SegmentTransfer(received, expected))
+                                }.also { size -> segmentScheduler.addReceivedBytes(downloadId, size - reported) }
+                            }
                         }
                         markSegmentDownloaded(downloadId, seg.index, newSize)
                     } finally {
+                        // 已完成的分片先在状态中记为已下载, 再移除进行中的字节, 避免进度短暂回落.
+                        setSegmentTransfer(downloadId, seg.index, null)
                         semaphore.release()
                     }
                 }
@@ -996,9 +1243,13 @@ open class KtorHttpDownloader(
         val finalOutput = baseSaveDir.resolve(finalOutputRelativePath)
 
         when (st.mediaType) {
+            // 输出是 FFmpeg 读取各分片后重新封装的, 合并时已经读过一遍.
             MediaType.M3U8 -> mergeM3u8Segments(st, cacheDir, finalOutput)
             MediaType.MP4,
-            MediaType.MKV -> concatenateSegments(st, finalOutput)
+            MediaType.MKV -> {
+                concatenateSegments(st, finalOutput)
+                requirePlayable(finalOutput)
+            }
         }
 
         if (finalOutputRelativePath != st.relativeOutputPath) {
@@ -1019,6 +1270,18 @@ open class KtorHttpDownloader(
         logger.info { "Segments merged into $finalOutput, removed cache dir=$cacheDir for $downloadId" }
     }
 
+    /**
+     * 状态为完成的下载必须能播放. 分片各自完整不代表拼出的是一个视频:
+     * 服务器可能以成功状态返回错误页面, 或在没有给出长度时提前结束响应.
+     *
+     * @throws UnplayableOutputException [output] 无法播放
+     */
+    private suspend fun requirePlayable(output: Path) {
+        logger.info { "Verifying that $output can be played" }
+        val verdict = mediaFileVerifier.verify(output)
+        if (verdict is MediaFileVerdict.Unplayable) throw UnplayableOutputException(verdict.reason)
+    }
+
     protected fun concatenateSegments(st: DownloadState, finalOutput: Path) {
         fileSystem.sink(finalOutput).buffered().use { out ->
             st.segments.sortedBy { it.index }.forEach { seg ->
@@ -1031,7 +1294,6 @@ open class KtorHttpDownloader(
 
     // mark open for tests, don't override
     open suspend fun mergeM3u8Segments(st: DownloadState, cacheDir: Path, finalOutput: Path) {
-        setFFmpegKitLogHandler()
         val localPlaylistFile = createLocalHlsPlaylist(st, cacheDir).inSystem
         val ffmpegArgs = listOf(
             "-y", "-nostdin",
@@ -1073,7 +1335,7 @@ open class KtorHttpDownloader(
     }
 
     protected open suspend fun executeFfmpeg(args: List<String>): FFmpegResult {
-        return ffmpegKit.execute(args)
+        return FfmpegRunner.execute(args)
     }
 
     private fun String.quoteForLog(): String =
@@ -1088,33 +1350,27 @@ open class KtorHttpDownloader(
         return relativeOutputPath.replaceAfterLast('.', "mp4", missingDelimiterValue = "$relativeOutputPath.mp4")
     }
 
-    private suspend fun setFFmpegKitLogHandler() {
-        if (ffmpegLogHandlerSet) return
-        ffmpegLogHandlerLock.withLock {
-            if (ffmpegLogHandlerSet) return
-            FFmpegKit.setLogHandler { msg ->
-                // See -loglevel argument in https://ffmpeg.org/ffmpeg.html
-                if (msg.isError) {
-                    logger.error { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else if (msg.level >= 48) {
-                    logger.trace { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else if (msg.level >= 40) {
-                    logger.debug { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else if (msg.level >= 32) {
-                    logger.info { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else if (msg.level >= 24) {
-                    logger.warn { "[FFmpeg:${msg.level}] ${msg.line}" }
-                } else {
-                    logger.error { "[FFmpeg:${msg.level}] ${msg.line}" }
-                }
-            }
-        }
-    }
-
     protected suspend fun emitProgress(downloadId: DownloadId) {
         val st = getState(downloadId) ?: return
         val progress = createProgress(st)
         _progressFlow.emit(progress)
+    }
+
+    /**
+     * 删除无法播放的输出与它的分片. 任务已经记为失败之后才调用:
+     * 在这之前被取消的任务还留着分片, 恢复时能重新合并并得到同样的结论.
+     */
+    private suspend fun deleteArtifactsOf(downloadId: DownloadId) {
+        val state = getState(downloadId) ?: return
+        logger.info { "Deleting the unplayable output of $downloadId" }
+        try {
+            deleteDownloadArtifacts(state)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 留下的文件在用户删除这个下载时再清理.
+            logger.warn(e) { "Failed to delete the unplayable output of $downloadId" }
+        }
     }
 
     private suspend fun deleteDownloadArtifacts(state: DownloadState) = withContext(ioDispatcher) {
@@ -1129,11 +1385,27 @@ open class KtorHttpDownloader(
         }
     }
 
+    private fun setSegmentTransfer(downloadId: DownloadId, segmentIndex: Int, transfer: SegmentTransfer?) {
+        segmentTransfers.update {
+            val current = get(downloadId) ?: persistentMapOf()
+            val updated = if (transfer == null) current.remove(segmentIndex) else current.put(segmentIndex, transfer)
+            if (updated.isEmpty()) remove(downloadId) else put(downloadId, updated)
+        }
+    }
+
     private fun createProgress(
         st: DownloadState,
         lastSegmentFailure: SegmentFailure? = segmentFailures.value[st.downloadId],
+        transfers: Map<Int, SegmentTransfer>? = segmentTransfers.value[st.downloadId],
     ): DownloadProgress {
         val downloadedSegments = st.segments.count { it.isDownloaded }
+        var receivedSegments = downloadedSegments.toFloat()
+        st.forEachSegmentInTransfer(transfers) { transfer ->
+            val expected = transfer.expectedBytes
+            if (expected != null && expected > 0) {
+                receivedSegments += (transfer.receivedBytes.toFloat() / expected).coerceIn(0f, 1f)
+            }
+        }
         return DownloadProgress(
             downloadId = st.downloadId,
             url = st.url,
@@ -1146,6 +1418,8 @@ open class KtorHttpDownloader(
             status = st.status,
             error = st.error,
             lastSegmentFailure = lastSegmentFailure,
+            receivedBytes = st.receivedBytes(transfers),
+            receivedSegments = receivedSegments,
         )
     }
 
@@ -1171,11 +1445,27 @@ open class KtorHttpDownloader(
         segmentFailures.update { remove(downloadId) }
     }
 
-    protected suspend inline fun <R> httpGet(url: String, options: DownloadOptions, block: (HttpStatement) -> R): R {
-        return client.use {
-            prepareGet(url) {
-                options.headers.forEach { (k, v) -> header(k, v) }
-            }.let { statement -> block(statement) }
+    /**
+     * 持有许可直到响应体消费完或请求取消. 分片重试的退避等待在许可之外.
+     *
+     * @param unlimitedDuration 请求不受 [HttpTimeout] 的总耗时限制. 连接与读取超时仍然生效, 停止收到数据的请求照常失败.
+     */
+    protected suspend fun <R> httpGet(
+        url: String,
+        options: DownloadOptions,
+        unlimitedDuration: Boolean = false,
+        block: suspend (HttpStatement) -> R,
+    ): R {
+        return requestSlots.withPermit {
+            client.use {
+                val statement = prepareGet(url) {
+                    options.headers.forEach { (k, v) -> header(k, v) }
+                    if (unlimitedDuration) {
+                        timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
+                    }
+                }
+                block(statement)
+            }
         }
     }
 
@@ -1193,6 +1483,10 @@ open class KtorHttpDownloader(
     /**
      * Helper to retry the [block] up to [maxRetries] times with exponential backoff.
      * The backoff delay starts at [baseDelayMillis] and doubles each time.
+     *
+     * 401 与 403 直接抛出, 不进入重试: 这两个状态表示当前 URL 已无权访问 (例如带时效的
+     * 签名已经过期), 用同一个 URL 重试只会得到同样的响应, 任务会长时间停在 0 速度.
+     * 抛出后任务记为 [FAILED], 已完成的分片保留.
      */
     private suspend fun <T> withRetry(
         maxRetries: Int,
@@ -1209,6 +1503,13 @@ open class KtorHttpDownloader(
                 // Always rethrow cancellation
                 throw ce
             } catch (ex: Throwable) {
+                if (ex.isUrlRejected()) {
+                    logger.info {
+                        "Segment download was rejected; the URL is not accepted anymore, not retrying. " +
+                                "Error: ${ex.message}"
+                    }
+                    throw ex
+                }
                 onFailure(attempt, ex)
                 if (attempt >= maxRetries) {
                     logger.info {
@@ -1256,7 +1557,55 @@ open class KtorHttpDownloader(
     }
 }
 
+/**
+ * 正在下载的分片已收到 [receivedBytes] 字节, 分片应有 [expectedBytes] 字节, 未知时为 `null`.
+ */
+private data class SegmentTransfer(val receivedBytes: Long, val expectedBytes: Long?)
+
+/**
+ * 对 [transfers] 中仍未记为已下载的分片调用 [action]. 分片记为已下载后, 它的字节已计入 [DownloadState.downloadedBytes].
+ */
+private inline fun DownloadState.forEachSegmentInTransfer(
+    transfers: Map<Int, SegmentTransfer>?,
+    action: (SegmentTransfer) -> Unit,
+) {
+    if (transfers.isNullOrEmpty()) return
+    for ((index, transfer) in transfers) {
+        val segment = segments.getOrNull(index)?.takeIf { it.index == index }
+            ?: segments.firstOrNull { it.index == index }
+        if (segment != null && !segment.isDownloaded) action(transfer)
+    }
+}
+
+private fun DownloadState.receivedBytes(transfers: Map<Int, SegmentTransfer>?): Long {
+    var received = downloadedBytes
+    forEachSegmentInTransfer(transfers) { received += it.receivedBytes }
+    return received
+}
+
 private class M3u8Exception(val errorCode: DownloadErrorCode) : Exception()
+
+private class UnplayableOutputException(val reason: String) : Exception("The downloaded file cannot be played: $reason")
+
+private fun downloadErrorOf(e: Throwable, technicalMessage: String?): DownloadError = when {
+    e is UnplayableOutputException -> DownloadError(DownloadErrorCode.UNPLAYABLE_OUTPUT, e.reason)
+    e is M3u8Exception -> DownloadError(e.errorCode, technicalMessage)
+    e.isUrlRejected() -> DownloadError(DownloadErrorCode.URL_REJECTED, technicalMessage)
+    else -> DownloadError(DownloadErrorCode.UNEXPECTED_ERROR, technicalMessage)
+}
+
+/**
+ * 服务器以 401 或 403 拒绝了这个地址, 例如带时效的签名已经过期. 用同一个地址重试只会得到同样的响应.
+ */
+private fun Throwable.isUrlRejected(): Boolean {
+    val status = (this as? ClientRequestException)?.response?.status
+    return status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden
+}
+
+/**
+ * 分片的响应与请求的内容不符, 或响应体在传输完之前结束.
+ */
+private class IncompleteSegmentException(message: String) : IOException(message)
 
 private fun M3u8Playlist.MediaPlaylist.toSegments(resolveSegmentPath: (String) -> String): List<SegmentInfo> {
     return segments.mapIndexed { i, seg ->
@@ -1299,3 +1648,12 @@ private fun SegmentInfo.localPlaylistPath(): String =
 
 private fun String.stablePathId(): String =
     hashCode().toUInt().toString(16)
+
+/**
+ * 分片按 host 排队. 地址无法解析时归入同一组.
+ */
+private fun String.hostOrEmpty(): String = try {
+    Url(this).host
+} catch (_: Exception) {
+    ""
+}

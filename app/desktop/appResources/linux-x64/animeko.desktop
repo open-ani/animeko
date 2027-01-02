@@ -6,3 +6,4 @@ Icon=icon
 Terminal=false
 Type=Application
 Categories=AudioVideo;Player;Video;
+StartupWMClass=me-him188-ani-app-desktop-AniDesktop

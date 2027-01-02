@@ -18,7 +18,9 @@ package me.him188.ani.client.apis
 
 import me.him188.ani.client.models.AniAnimeSchedule
 import me.him188.ani.client.models.AniAnimeSeasonIdList
+import me.him188.ani.client.models.AniBatchGetBilibiliSubjectsResponse
 import me.him188.ani.client.models.AniBatchGetSubjectRecurrenceResponse
+import me.him188.ani.client.models.AniGetBilibiliSubjectsRequest
 import me.him188.ani.client.models.AniLatestAiringSchedule
 import me.him188.ani.client.models.AniLatestAnimeSchedules
 
@@ -110,6 +112,39 @@ open class ScheduleAniApi : ApiClient {
             localVariableAuthNames
         ).wrap()
     }
+
+
+    /**
+     * 按哔哩哔哩番剧的 media_id 查询 Bangumi 条目
+     * 数据来自 bangumi-data. 一个 media 可能对应多个条目, 没有收录的 media 对应空列表. 最多 1000 个.
+     * @param aniGetBilibiliSubjectsRequest
+     * @return AniBatchGetBilibiliSubjectsResponse
+     */
+    @Suppress("UNCHECKED_CAST")
+    open suspend fun getBilibiliSubjects(aniGetBilibiliSubjectsRequest: AniGetBilibiliSubjectsRequest): HttpResponse<AniBatchGetBilibiliSubjectsResponse> {
+
+        val localVariableAuthNames = listOf<String>()
+
+        val localVariableBody = aniGetBilibiliSubjectsRequest
+
+        val localVariableQuery = mutableMapOf<String, List<String>>()
+        val localVariableHeaders = mutableMapOf<String, String>()
+
+        val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.POST,
+            "/v1/schedule/bilibili-subjects",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = false,
+        )
+
+        return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+        ).wrap()
+    }
+
 
 
     /**

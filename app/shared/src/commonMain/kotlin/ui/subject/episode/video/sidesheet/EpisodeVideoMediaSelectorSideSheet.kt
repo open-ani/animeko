@@ -61,6 +61,7 @@ import org.jetbrains.compose.resources.stringResource
  * @param watching 手动查找与 BT 页的「正在观看」, BT 页的「第 N 话」chip.
  * @param fetchRequest BT 页搜索框的初值; null 时搜索框禁用.
  * @param manualBrowseState null (预览) 时 MANUAL 也画自动匹配页.
+ * @param onRequestLocalFile 点了「使用本地视频文件」, 入口在模式菜单与自动页; null 时不显示 (宿主没有文件选择器).
  */
 @Suppress("UnusedReceiverParameter")
 @Composable
@@ -71,6 +72,7 @@ fun EpisodeVideoSideSheets.MediaSelectorSheet(
     onModeChange: (MediaSelectorMode) -> Unit,
     onDismissRequest: () -> Unit,
     onRestartSource: (instanceId: String) -> Unit,
+    onRequestLocalFile: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     watching: WatchingEpisode? = null,
     fetchRequest: MediaFetchRequest? = null,
@@ -98,6 +100,7 @@ fun EpisodeVideoSideSheets.MediaSelectorSheet(
                 mode,
                 onModeChange,
                 showBt = mediaSourceResultListPresentation.btSources.isNotEmpty(),
+                onRequestLocalFile = onRequestLocalFile,
             )
         }
     }
@@ -150,6 +153,7 @@ fun EpisodeVideoSideSheets.MediaSelectorSheet(
                 },
                 onRestartSource = onRestartSource,
                 onRequestManualSearch = { onModeChange(MediaSelectorMode.MANUAL) },
+                onRequestLocalFile = onRequestLocalFile,
                 modifier.padding(horizontal = 16.dp)
                     .fillMaxWidth()
                     .navigationBarsPadding(),

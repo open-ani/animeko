@@ -124,6 +124,7 @@ import me.him188.ani.app.ui.subject.details.SubjectDetailsViewModel
 import me.him188.ani.app.ui.subject.episode.EpisodeScreen
 import me.him188.ani.app.ui.subject.episode.analytics.PlayFlowDebugFloatingWindow
 import me.him188.ani.app.ui.subject.episode.EpisodeViewModel
+import me.him188.ani.app.ui.subject.episode.PlayerRuntimeGate
 import me.him188.ani.app.ui.subject.person.CharacterDetailsScreen
 import me.him188.ani.app.ui.subject.person.CharacterDetailsViewModel
 import me.him188.ani.app.ui.subject.person.PersonDetailsScreen
@@ -403,18 +404,30 @@ private fun AniAppContentImpl(
                 )
             }
             entry<NavRoutes.EpisodeDetail> { route ->
-                val context = LocalContext.current
-                val vm = viewModel<EpisodeViewModel>(
-                    key = route.toString(),
+                // 播放器组件 (桌面端的 mpv) 加载失败时显示原因, 不创建 EpisodeViewModel 和播放器
+                PlayerRuntimeGate(
+                    Modifier.fillMaxSize(),
+                    navigationIcon = {
+                        BackNavigationIconButton(
+                            {
+                                aniNavigator.popBackStack(route, inclusive = true)
+                            },
+                        )
+                    },
                 ) {
-                    EpisodeViewModel(
-                        subjectId = route.subjectId,
-                        initialEpisodeId = route.episodeId,
-                        initialIsFullscreen = false,
-                        context,
-                    )
+                    val context = LocalContext.current
+                    val vm = viewModel<EpisodeViewModel>(
+                        key = route.toString(),
+                    ) {
+                        EpisodeViewModel(
+                            subjectId = route.subjectId,
+                            initialEpisodeId = route.episodeId,
+                            initialIsFullscreen = false,
+                            context,
+                        )
+                    }
+                    EpisodeScreen(vm, Modifier.fillMaxSize(), windowInsets)
                 }
-                EpisodeScreen(vm, Modifier.fillMaxSize(), windowInsets)
             }
             entry<NavRoutes.Settings> { route ->
                 SettingsScreen(

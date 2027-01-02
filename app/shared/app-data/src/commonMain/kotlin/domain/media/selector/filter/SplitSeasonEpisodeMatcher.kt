@@ -70,7 +70,10 @@ internal class SplitSeasonEpisodeMatcher private constructor(
         fun create(context: MediaSelectorContext, list: List<Media>): SplitSeasonEpisodeMatcher? {
             val season = context.subjectSeriesInfo?.splitSeason ?: return null
             val episodeInfo = context.episodeInfo ?: return null
-            val ownNames = context.subjectInfo?.allNames ?: return null
+            val subjectInfo = context.subjectInfo ?: return null
+            // 服务端下发的专属页面是当前条目自己的页面, 不论它的名字看起来像哪一季
+            val ownNames = subjectInfo.allNames +
+                    subjectInfo.sourceNames?.names.orEmpty().filter { it.episodes == null }.map { it.name }
             val pageMatcher = SplitSeasonPageMatcher.create(season, ownNames, episodeInfo.sort, episodeInfo.ep) ?: return null
 
             val pages = HashMap<PageKey, MutableSet<Int>>()

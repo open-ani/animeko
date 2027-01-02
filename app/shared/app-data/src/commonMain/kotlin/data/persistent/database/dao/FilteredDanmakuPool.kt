@@ -65,6 +65,7 @@ class FilteredDanmakuItemEntity(
     val serviceId: DanmakuServiceId,
     val senderId: String,
     @Embedded(prefix = "content_") val content: DanmakuContent,
+    val quality: Int?,
 )
 
 class FilteredDanmakuPool(
@@ -80,7 +81,7 @@ class FilteredDanmakuPool(
                 matchInfo = DanmakuMatchInfo(
                     origin, items.size, DanmakuMatchMethod.ExactId(pool.subjectId, pool.episodeId),
                 ),
-                list = items.map { DanmakuInfo(it.id, it.serviceId, it.senderId, it.content) },
+                list = items.map { DanmakuInfo(it.id, it.serviceId, it.senderId, it.content, it.quality) },
                 filteredDandanplayEpisodeId = pool.dandanplayEpisodeId,
             )
         }

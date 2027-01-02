@@ -195,6 +195,23 @@
     <string name="episode_drop_video_unknown_name">视频文件</string>
     <string name="episode_drop_video_description">立即在当前剧集播放此文件，仅本次播放有效</string>
     <string name="episode_drop_video_supported_hint">视频文件</string>
+    <string name="episode_player_unavailable_title">播放器组件加载失败</string>
+    <string name="episode_player_unavailable_description">视频播放组件 (mpv) 没有加载成功，暂时无法播放视频。浏览、搜索和设置等其他功能不受影响。</string>
+    <string name="episode_player_unavailable_cause">原因</string>
+    <string name="episode_player_unavailable_failed_file">无法加载 %1$s</string>
+    <string name="episode_player_unavailable_failed_file_or_dependency">%1$s 或它依赖的文件</string>
+    <string name="episode_player_unavailable_error_code">错误代码 %1$d：%2$s</string>
+    <string name="episode_player_unavailable_missing_files">缺少 %1$d 个文件：%2$s</string>
+    <string name="episode_player_unavailable_exception">错误信息：%1$s</string>
+    <string name="episode_player_unavailable_directory">安装目录：%1$s</string>
+    <string name="episode_player_unavailable_solutions">解决办法</string>
+    <string name="episode_player_unavailable_solution_reinstall">从官网 %1$s 下载最新的安装包，完整地重新安装 Ani。</string>
+    <string name="episode_player_unavailable_solution_antivirus">检查杀毒软件 (例如 Windows 安全中心的“保护历史记录”) 是否隔离或拦截了安装目录中的文件。如果有，恢复文件并把安装目录加入排除项，然后重新安装。</string>
+    <string name="episode_player_unavailable_solution_path">如果安装目录的路径含有空格、中文或其他特殊字符，换到只含英文字母和数字的目录重新安装。</string>
+    <string name="episode_player_unavailable_solution_feedback">仍然无法解决时，复制错误信息，并在设置中反馈（附加日志）。</string>
+    <string name="episode_player_unavailable_copy">复制错误信息</string>
+    <string name="episode_player_unavailable_copied">已复制错误信息</string>
+    <string name="episode_player_unavailable_open_website">打开官网</string>
     <string name="settings_help_telegram">Telegram</string>
     <string name="settings_help_github">GitHub</string>
     <string name="settings_help_feedback">反馈问题</string>
@@ -489,6 +506,13 @@
     <string name="settings_storage_danmaku_cache_strategy_description_do_not_cache">不缓存弹幕，每次播放都从网络获取。</string>
     <string name="settings_storage_danmaku_cache_strategy_description_cache_on_collection_doing_media_play">在播放收藏状态为“在看”的条目剧集时缓存弹幕。如果该条目的收藏状态更改为其他状态，则删除对应的弹幕缓存。</string>
     <string name="settings_storage_danmaku_cache_strategy_description_cache_on_media_cache">在将对应的媒体缓存到本地时缓存弹幕。如果媒体缓存被删除，则删除对应的弹幕缓存。</string>
+    <string name="settings_storage_download_queue_mode_title">缓存多集时的下载方式</string>
+    <string name="settings_storage_download_queue_mode_smart">智能</string>
+    <string name="settings_storage_download_queue_mode_sequential">严格按顺序</string>
+    <string name="settings_storage_download_queue_mode_unlimited">不限制</string>
+    <string name="settings_storage_download_queue_mode_description_smart">先下载前面的集数，网速有余时同时下载后面的。仅对在线源生效，不影响 BT 下载。</string>
+    <string name="settings_storage_download_queue_mode_description_sequential">一次只下载一集，下完再下载下一集。仅对在线源生效，不影响 BT 下载。</string>
+    <string name="settings_storage_download_queue_mode_description_unlimited">同时下载所有集数。仅对在线源生效，不影响 BT 下载。</string>
     
 
     <!-- MediaSourceGroup -->
@@ -775,6 +799,8 @@
     <string name="settings_network_proxy_overall_detecting">正在检测连接，请稍后</string>
     <string name="settings_network_proxy_overall_failed_not_proxied">部分服务连接失败，请考虑启用代理</string>
     <string name="settings_network_proxy_overall_failed_proxied">部分服务连接失败，请更换代理模式或代理地址</string>
+    <string name="settings_network_proxy_overall_failed_system">部分服务连接失败，请检查网络和系统代理是否正常运行，或切换代理模式。</string>
+    <string name="settings_network_proxy_system_unavailable">无法读取系统代理设置，正在自动重试。你也可以切换代理模式。</string>
     <string name="settings_network_proxy_overall_success">所有服务连接正常</string>
     <string name="settings_network_proxy_not_detected">未检测到系统代理</string>
     <string name="settings_network_proxy_address">代理地址</string>
@@ -882,6 +908,7 @@
     <string name="video_player_off">关闭</string>
     <string name="video_player_on">开启</string>
     <string name="video_player_performance">性能优先</string>
+    <string name="video_player_balanced">均衡</string>
     <string name="video_player_quality">最高质量</string>
     <string name="video_player_video_enhancement">画质增强</string>
     <string name="video_player_subtitle">字幕</string>
@@ -901,7 +928,12 @@
     <string name="video_player_cast_always_relay">由本机转发视频</string>
     <string name="video_player_cast_always_relay_description">电视无法自行播放时开启. 开启后投屏期间需保持应用运行</string>
     <string name="video_player_cast_limitations">投屏时电视上不显示弹幕和外挂字幕</string>
+    <string name="video_player_cast_limitations_subtitles">投屏时电视上不显示外挂字幕</string>
+    <string name="video_player_cast_danmaku">在电视上显示弹幕</string>
+    <string name="video_player_cast_danmaku_description">由本机把弹幕实时画进视频. 较耗电, 投屏期间需保持应用运行</string>
+    <string name="video_player_cast_danmaku_hint">弹幕由本机画进视频, 投屏期间请保持应用运行</string>
     <string name="video_player_cast_permission_required">需要允许访问本地网络中的设备, 才能找到电视</string>
+    <string name="video_player_cast_check_permission">如果一直找不到设备, 请在系统设置中允许 Animeko 访问本地网络</string>
     <string name="video_player_cast_open_settings">去设置</string>
     <string name="video_player_pip_action_play">播放</string>
     <string name="video_player_pip_action_pause">暂停</string>
@@ -1051,6 +1083,8 @@
     <string name="cache_management_select_all_action">全选</string>
     <string name="cache_management_deselect_all">取消全选</string>
     <string name="cache_episode_status_paused">已暂停</string>
+    <string name="cache_episode_status_queued">排队中 · 第 %1$d 位</string>
+    <string name="cache_episode_move_to_front">优先下载</string>
     <string name="cache_episode_watched_progress">已观看 %1$s</string>
     <string name="cache_management_episode_label">第%1$d话 · %2$s</string>
     <string name="cache_management_more_actions">更多操作</string>
@@ -1103,6 +1137,8 @@
     <string name="cache_details_peers_none">没有已连接的节点，找到节点前无法下载</string>
     <string name="cache_details_segments">已下载 %1$d / %2$d 个分片</string>
     <string name="cache_details_error">错误</string>
+    <string name="cache_details_error_unplayable">下载到的文件无法播放</string>
+    <string name="cache_details_error_url_rejected">下载地址已失效</string>
     <string name="cache_details_external_subtitle">外挂字幕 %1$d</string>
     <string name="settings_account_not_logged_in">未登录</string>
     <string name="settings_account_edit_profile">编辑个人资料</string>
@@ -1361,6 +1397,8 @@
     <string name="media_selector_retry">重试</string>
     <string name="media_selector_load_failed">加载失败</string>
     <string name="media_selector_auto_rescue">找不到想看的？手动查找</string>
+    <string name="media_selector_use_local_file">使用本地视频文件</string>
+    <string name="media_selector_local_file_picker_unavailable">这台设备上没有可用的文件选择器</string>
     <string name="media_selector_manual_no_sources">没有支持浏览的数据源</string>
     <string name="media_selector_manual_captcha_unsupported">需要网页验证，当前平台不支持</string>
     <string name="media_selector_manual_result_count">共 %1$d 条结果</string>
@@ -1634,6 +1672,7 @@
     <string name="subject_episode_video_loading_auto_selecting">正在自动选择数据源，请稍候</string>
     <string name="subject_episode_video_loading_resolving_source">正在解析资源链接\n通常几秒内完成，否则请切换数据源</string>
     <string name="subject_episode_video_loading_decoding_data">资源解析成功, 正在准备视频</string>
+    <string name="subject_episode_video_loading_decoding_data_slow">视频服务器响应较慢, 仍在等待, 也可尝试切换数据源</string>
     <string name="subject_episode_video_loading_decoding_bt">正在解析磁力链或查询元数据\n通常几秒内完成, 否则请尝试切换数据源或先缓存再看</string>
     <string name="subject_episode_video_loading_decoding_cloud">正在准备云盘文件\n通常几秒内完成</string>
     <string name="subject_episode_video_loading_buffering">正在缓冲</string>
@@ -1642,6 +1681,7 @@
     <string name="subject_episode_video_loading_buffering_too_long">缓冲耗时过长, 可尝试切换数据源</string>
     <string name="subject_episode_video_loading_failed_prefix">加载失败: </string>
     <string name="subject_episode_video_loading_cause_resolution_timed_out">解析超时</string>
+    <string name="subject_episode_video_loading_cause_open_timed_out">连接视频超时</string>
     <string name="subject_episode_video_loading_cause_unknown_error">未知错误</string>
     <string name="subject_episode_video_loading_cause_unsupported_media">不支持该文件类型</string>
     <string name="subject_episode_video_loading_cause_no_matching_file">未找到可播放的文件</string>
@@ -1913,6 +1953,11 @@
     <string name="subject_episode_danmaku_text_conversion_reset_overrides">重置单独设置</string>
     <string name="subject_episode_danmaku_sources_empty">暂无可用弹幕源</string>
     <string name="video_player_screenshot">截图</string>
+    <string name="video_player_back">返回</string>
+    <string name="video_player_enter_fullscreen">全屏</string>
+    <string name="video_player_exit_fullscreen">退出全屏</string>
+    <string name="video_player_lock_screen">锁定屏幕</string>
+    <string name="video_player_unlock_screen">解锁屏幕</string>
     <string name="video_player_screenshot_share">分享</string>
     <string name="video_player_screenshot_copy">复制</string>
     <string name="video_player_screenshot_copy_failed">复制截图失败</string>
@@ -2001,6 +2046,37 @@
     <string name="settings_mediasource_jsonapi_unknown_variables">未知变量：%1$s</string>
     <string name="settings_mediasource_jsonapi_play_open_video">打开视频地址</string>
     <string name="settings_mediasource_jsonapi_play_copy">复制</string>
+    <string name="bilibili_import_title">从哔哩哔哩导入</string>
+    <string name="bilibili_import_settings_description">把哔哩哔哩的追番和观看进度导入收藏</string>
+    <string name="bilibili_import_intro">扫码登录哔哩哔哩后，Ani 读取你的追番，对应到 Bangumi 条目，先列出要做的修改，确认后才导入。收藏只会新增或推进，不会撤销已有的进度。哔哩哔哩的登录只用于这次导入，不会保存。</string>
+    <string name="bilibili_import_limitations">只能对应 bangumi-data 收录的番。“看到第 N 话”会把第 N 话之前的剧集标为看过。</string>
+    <string name="bilibili_import_start">扫码登录</string>
+    <string name="bilibili_import_qr_content_description">哔哩哔哩登录二维码</string>
+    <string name="bilibili_import_qr_waiting">使用哔哩哔哩 App 扫码</string>
+    <string name="bilibili_import_qr_scanned">已扫码，请在哔哩哔哩 App 中确认登录</string>
+    <string name="bilibili_import_qr_expired">二维码已失效</string>
+    <string name="bilibili_import_qr_refresh">刷新</string>
+    <string name="bilibili_import_open_app">在哔哩哔哩 App 中打开</string>
+    <string name="bilibili_import_fetching">正在读取追番：%1$d / %2$d</string>
+    <string name="bilibili_import_matching">正在对应条目：%1$d / %2$d</string>
+    <string name="bilibili_import_summary">%1$d 部将修改，%2$d 部无需修改，%3$d 部无法对应</string>
+    <string name="bilibili_import_confirm">导入</string>
+    <string name="bilibili_import_cancel">取消</string>
+    <string name="bilibili_import_section_changes">将修改</string>
+    <string name="bilibili_import_section_up_to_date">无需修改</string>
+    <string name="bilibili_import_section_unmatched">bangumi-data 未收录</string>
+    <string name="bilibili_import_section_ambiguous">对应多个条目，进度无法分到各季</string>
+    <string name="bilibili_import_section_duplicate">与另一部追番对应同一条目，按那一部导入</string>
+    <string name="bilibili_import_section_failed">读取条目失败</string>
+    <string name="bilibili_import_change_type">收藏为%1$s</string>
+    <string name="bilibili_import_change_episodes">标记 %1$d 集看过</string>
+    <string name="bilibili_import_bilibili_state">哔哩哔哩：%1$s</string>
+    <string name="bilibili_import_importing">正在导入：%1$d / %2$d</string>
+    <string name="bilibili_import_done">已导入 %1$d 部，剧集进度会在后台同步。</string>
+    <string name="bilibili_import_done_failed">%1$d 部失败，可以稍后再导入一次。</string>
+    <string name="bilibili_import_error">导入失败：%1$s</string>
+    <string name="bilibili_import_retry">重新开始</string>
+    <string name="bilibili_import_nothing">没有需要导入的内容</string>
 </resources>
 
 <!--@formatter:on-->

@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.preference.ProxyAuthorization
 import me.him188.ani.app.data.models.preference.ProxySettings
@@ -68,12 +69,14 @@ import me.him188.ani.app.ui.lang.settings_network_proxy_optional
 import me.him188.ani.app.ui.lang.settings_network_proxy_overall_detecting
 import me.him188.ani.app.ui.lang.settings_network_proxy_overall_failed_not_proxied
 import me.him188.ani.app.ui.lang.settings_network_proxy_overall_failed_proxied
+import me.him188.ani.app.ui.lang.settings_network_proxy_overall_failed_system
 import me.him188.ani.app.ui.lang.settings_network_proxy_overall_success
 import me.him188.ani.app.ui.lang.settings_network_proxy_password
 import me.him188.ani.app.ui.lang.settings_network_proxy_retest
 import me.him188.ani.app.ui.lang.settings_network_proxy_save_and_test
 import me.him188.ani.app.ui.lang.settings_network_proxy_service_danmaku
 import me.him188.ani.app.ui.lang.settings_network_proxy_system
+import me.him188.ani.app.ui.lang.settings_network_proxy_system_unavailable
 import me.him188.ani.app.ui.lang.settings_network_proxy_test_failed
 import me.him188.ani.app.ui.lang.settings_network_proxy_test_success
 import me.him188.ani.app.ui.lang.settings_network_proxy_title
@@ -101,32 +104,15 @@ fun SettingsScope.ConfigureProxyGroup(
         onPauseOrDispose { job.cancel() }
     }
 
-    ConfigureProxyGroup(
-        state = proxyState,
-        modifier = modifier,
-        onUpdate = { new ->
-            state.updateConfig(proxyState.config, new, proxyState.systemProxy)
-        },
-        onRequestReTest = { state.onRequestReTest() },
-    )
-}
-
-@Composable
-fun SettingsScope.ConfigureProxyGroup(
-    state: ConfigureProxyUIState,
-    onUpdate: (config: ProxyUIConfig) -> Unit,
-    onRequestReTest: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
     val motionScheme = LocalAniMotionScheme.current
     var editingProxy by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier) {
         ProxyTestStatusGroup(
-            state,
-            onRequestReTest = onRequestReTest,
+            proxyState,
+            onRequestReTest = state.onRequestReTest,
         ) {
-            state.testState.items.forEach { item ->
+            proxyState.testState.items.forEach { item ->
                 ProxyTestItemView(item, modifier = Modifier)
             }
         }
@@ -137,13 +123,17 @@ fun SettingsScope.ConfigureProxyGroup(
             transitionSpec = motionScheme.animatedContent.standard,
         ) { editing ->
             if (!editing) CurrentProxyTextModePresentation(
-                state,
+                config = proxyState.config,
+                systemProxy = state.systemProxy,
                 onClickEdit = { editingProxy = true },
             ) else ProxyConfigGroup(
-                state,
+                savedConfig = proxyState.config,
+                systemProxy = state.systemProxy,
                 onUpdate = { config ->
-                    editingProxy = false
-                    onUpdate(config)
+                    scope.launch {
+                        editingProxy = false
+                        state.updateConfig(proxyState.config, config)
+                    }
                 },
             )
         }
@@ -157,6 +147,7 @@ private fun renderOverallTestText(state: ProxyOverallTestState): String {
         ProxyOverallTestState.RUNNING -> stringResource(Lang.settings_network_proxy_overall_detecting)
         ProxyOverallTestState.FAILED_NOT_PROXIED -> stringResource(Lang.settings_network_proxy_overall_failed_not_proxied)
         ProxyOverallTestState.FAILED_PROXIED -> stringResource(Lang.settings_network_proxy_overall_failed_proxied)
+        ProxyOverallTestState.FAILED_SYSTEM -> stringResource(Lang.settings_network_proxy_overall_failed_system)
         ProxyOverallTestState.SUCCESS -> stringResource(Lang.settings_network_proxy_overall_success)
     }
 }
@@ -257,7 +248,8 @@ private fun renderProxyConfigModeName(mode: ProxyUIMode): String {
 
 @Composable
 private fun SettingsScope.CurrentProxyTextModePresentation(
-    state: ConfigureProxyUIState,
+    config: ProxyUIConfig,
+    systemProxy: Flow<SystemProxyPresentation>,
     onClickEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -265,24 +257,24 @@ private fun SettingsScope.CurrentProxyTextModePresentation(
         modifier = modifier,
         title = {
             Text(
-                if (state.config.mode == ProxyUIMode.DISABLED)
+                if (config.mode == ProxyUIMode.DISABLED)
                     stringResource(Lang.settings_network_proxy_current_disabled)
                 else
                     stringResource(
                         Lang.settings_network_proxy_current_using,
-                        renderProxyConfigModeName(state.config.mode),
+                        renderProxyConfigModeName(config.mode),
                     ),
             )
         },
-        description = when (state.config.mode) {
+        description = when (config.mode) {
             ProxyUIMode.DISABLED -> null
 
             ProxyUIMode.SYSTEM -> {
-                { Text(renderSystemProxyPresentation(state.systemProxy)) }
+                { SystemProxyText(systemProxy) }
             }
 
             ProxyUIMode.CUSTOM -> {
-                { Text(state.config.manualUrl) }
+                { Text(config.manualUrl) }
             }
         },
         action = {
@@ -301,15 +293,16 @@ private fun SettingsScope.CurrentProxyTextModePresentation(
 
 @Composable
 private fun SettingsScope.ProxyConfigGroup(
-    state: ConfigureProxyUIState,
+    savedConfig: ProxyUIConfig,
+    systemProxy: Flow<SystemProxyPresentation>,
     onUpdate: (config: ProxyUIConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val motionScheme = LocalAniMotionScheme.current
 
-    val currentConfig = remember(state.config) {
-        mutableStateOf(state.config).let { config ->
+    val currentConfig = remember(savedConfig) {
+        mutableStateOf(savedConfig).let { config ->
             SettingsState(
                 valueState = config,
                 onUpdate = { config.value = it },
@@ -359,7 +352,10 @@ private fun SettingsScope.ProxyConfigGroup(
                         ProxyUIMode.DISABLED -> {}
                         ProxyUIMode.SYSTEM -> {
                             if (!LocalPlatform.current.isAndroid()) {
-                                SystemProxyConfig(state.systemProxy)
+                                TextItem(
+                                    title = { Text(stringResource(Lang.settings_network_proxy_detection_result)) },
+                                    description = { SystemProxyText(systemProxy) },
+                                )
                             }
                         }
 
@@ -406,6 +402,7 @@ enum class ProxyOverallTestState {
     RUNNING,
     FAILED_NOT_PROXIED,
     FAILED_PROXIED,
+    FAILED_SYSTEM,
     SUCCESS
 }
 
@@ -437,7 +434,6 @@ class ProxyTestState(
 @Immutable
 class ConfigureProxyUIState(
     val config: ProxyUIConfig,
-    val systemProxy: SystemProxyPresentation,
     val testState: ProxyTestState,
 ) {
     // when any of params in constructor changes, this will always be recalculated
@@ -446,10 +442,10 @@ class ConfigureProxyUIState(
         if (testState.testRunning) {
             ProxyOverallTestState.RUNNING
         } else if (testState.items.any { it.state == ProxyTestCaseState.FAILED }) {
-            if (config.mode == ProxyUIMode.DISABLED) {
-                ProxyOverallTestState.FAILED_NOT_PROXIED
-            } else {
-                ProxyOverallTestState.FAILED_PROXIED
+            when (config.mode) {
+                ProxyUIMode.DISABLED -> ProxyOverallTestState.FAILED_NOT_PROXIED
+                ProxyUIMode.SYSTEM -> ProxyOverallTestState.FAILED_SYSTEM
+                ProxyUIMode.CUSTOM -> ProxyOverallTestState.FAILED_PROXIED
             }
         } else if (testState.items.all { it.state == ProxyTestCaseState.SUCCESS }) {
             ProxyOverallTestState.SUCCESS
@@ -466,7 +462,6 @@ class ConfigureProxyUIState(
         @Stable
         val Placeholder = ConfigureProxyUIState(
             ProxyUIConfig.Default,
-            SystemProxyPresentation.Detecting,
             ProxyTestState.Default,
         )
     }
@@ -474,24 +469,16 @@ class ConfigureProxyUIState(
 
 
 @Composable
-private fun SettingsScope.SystemProxyConfig(
-    proxyConfig: SystemProxyPresentation,
-) {
-    TextItem(
-        title = { Text(stringResource(Lang.settings_network_proxy_detection_result)) },
-        description = {
-            Text(renderSystemProxyPresentation(proxyConfig))
+private fun SystemProxyText(systemProxy: Flow<SystemProxyPresentation>) {
+    val detection by systemProxy.collectAsStateWithLifecycle(SystemProxyPresentation.Detecting)
+    Text(
+        when (val result = detection) {
+            is SystemProxyPresentation.Detected -> result.url
+            SystemProxyPresentation.Unavailable -> stringResource(Lang.settings_network_proxy_system_unavailable)
+            SystemProxyPresentation.Detecting -> stringResource(Lang.settings_network_proxy_detecting)
+            SystemProxyPresentation.NotDetected -> stringResource(Lang.settings_network_proxy_not_detected)
         },
     )
-}
-
-@Composable
-private fun renderSystemProxyPresentation(systemProxy: SystemProxyPresentation): String {
-    return when (systemProxy) {
-        is SystemProxyPresentation.Detected -> systemProxy.proxyConfig.url
-        SystemProxyPresentation.Detecting -> stringResource(Lang.settings_network_proxy_detecting)
-        SystemProxyPresentation.NotDetected -> stringResource(Lang.settings_network_proxy_not_detected)
-    }
 }
 
 

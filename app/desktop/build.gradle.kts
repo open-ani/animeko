@@ -10,6 +10,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
+import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
 import org.jetbrains.compose.reload.gradle.ComposeHotRun
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 import java.util.UUID
@@ -183,6 +184,9 @@ compose.desktop {
                 pkgPackageVersion = projectVersion
                 pkgPackageBuildVersion = projectVersion
                 setDockNameSameAsPackageName = false
+                // 写入 Info.plist 的 LSMinimumSystemVersion. 打包的 mpv runtime 中有库强链接 macOS 13.3 才有的
+                // libc++ 符号 (libplacebo 的浮点 std::to_chars, libshaderc 的 __libcpp_verbose_abort), 更低的系统上播放器无法加载.
+                minimumSystemVersion = "13.3"
                 iconFile.set(file("icons/a_512x512.icns"))
 //                iconFile.set(project(":app:shared").projectDir.resolve("androidRes/mipmap-xxxhdpi/a.png"))
                 infoPlist {
@@ -228,13 +232,45 @@ compose.desktop {
                 isEnabled.set(true)
                 // 7.9.1 起 (proguard-core 9.3.2 + kotlin-metadata-jvm 2.3.0) 才能读 Kotlin 2.4 metadata.
                 version = "7.9.1"
-                optimize.set(true)
+                // 不做优化, 只裁剪. ProGuard 7.9.1 与 7.10.0 (proguard-core 9.3.2 / 9.4.1) 优化 max_locals 超过 64
+                // 且含 long 局部变量的方法时会生成错误的 StackMapTable, 类加载时抛出 VerifyError.
+                // Compose Material 3 1.13 有 88 个这样的方法 (例如 ListItemKt.InteractiveListItem), 用到哪个就坏哪个.
+                // 关闭优化后安装包大约增加 3 MiB. 输出由 verifyReleaseJars 校验.
+                optimize.set(false)
                 obfuscate.set(false)
                 this.configurationFiles.from(project(":app:shared").sharedAndroidProguardRules())
                 this.configurationFiles.from(file("proguard-desktop.pro"))
             }
         }
     }
+}
+
+// ProGuard 的输出可能无法通过 JVM 字节码校验 (见上面 optimize 的说明), 而增量更新的 SHA-256 与 macOS 签名都是对输出计算的,
+// 坏的类会原样发到用户那里, 加载时才抛出 VerifyError. 每次 proguardReleaseJars 之后用打包的运行时校验全部类, 失败则构建失败.
+afterEvaluate {
+    val proguardReleaseJars = tasks.findByName("proguardReleaseJars") as AbstractProguardTask? ?: return@afterEvaluate
+    val javaHome = proguardReleaseJars.javaHome
+    val jarsDir = proguardReleaseJars.destinationDir
+    val verifier = layout.projectDirectory.file("bytecode-verifier/VerifyBytecode.java")
+    val marker = layout.buildDirectory.file("bytecode-verifier/verified")
+    val isWindows = getOs() == Os.Windows
+    val verifyReleaseJars = tasks.register<Exec>("verifyReleaseJars") {
+        description = "Loads every class produced by proguardReleaseJars with -Xverify:all and fails on invalid bytecode"
+        inputs.dir(jarsDir)
+        inputs.file(verifier)
+        inputs.property("javaHome", javaHome)
+        outputs.file(marker)
+        argumentProviders.add(CommandLineArgumentProvider {
+            listOf("-Xverify:all", verifier.asFile.absolutePath, jarsDir.get().asFile.absolutePath)
+        })
+        doFirst {
+            executable = File(javaHome.get(), if (isWindows) "bin/java.exe" else "bin/java").absolutePath
+        }
+        doLast {
+            marker.get().asFile.writeText("ok")
+        }
+    }
+    proguardReleaseJars.finalizedBy(verifyReleaseJars)
 }
 
 afterEvaluate {

@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import me.him188.ani.app.data.models.danmaku.DanmakuQualityFilter
 import me.him188.ani.app.data.models.episode.preferredDisplayName
 import me.him188.ani.app.data.models.subject.SubjectInfo
 import me.him188.ani.app.data.models.subject.Tag
@@ -96,7 +97,7 @@ import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.navigation.LocalNavigator
 import me.him188.ani.app.navigation.SubjectDetailPlaceholder
 import me.him188.ani.app.platform.LocalContext
-import me.him188.ani.app.platform.navigation.LocalBrowserNavigator
+import me.him188.ani.app.platform.navigation.rememberAsyncBrowserNavigator
 import me.him188.ani.app.ui.episode.danmaku.DanmakuSourceSettingsDropdown
 import me.him188.ani.app.ui.episode.danmaku.DanmakuTimeShiftDialog
 import me.him188.ani.app.ui.episode.danmaku.renderDanmakuServiceId
@@ -109,6 +110,7 @@ import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBar
 import me.him188.ani.app.ui.foundation.layout.desktopTitleBarPadding
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastMedium
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.foundation.layout.paddingIfNotEmpty
 import me.him188.ani.app.ui.foundation.widgets.ModalSideSheet
 import me.him188.ani.app.ui.foundation.widgets.rememberModalSideSheetState
@@ -118,7 +120,6 @@ import me.him188.ani.app.ui.lang.media_selector_sources
 import me.him188.ani.app.ui.lang.subject_episode_close_selector
 import me.him188.ani.app.ui.lang.subject_episode_related_recommendations
 import me.him188.ani.app.ui.lang.subject_episode_select_media_source
-import me.him188.ani.app.ui.lang.subject_episode_wish_change_to
 import me.him188.ani.app.ui.mediafetch.MediaSelectorState
 import me.him188.ani.app.ui.mediafetch.MediaSourceResultListPresentation
 import me.him188.ani.app.ui.mediafetch.TestMediaFetchRequest
@@ -150,10 +151,12 @@ import me.him188.ani.app.ui.subject.details.SubjectDetailsScreen
 import me.him188.ani.app.ui.subject.details.state.SubjectDetailsStateLoader
 import me.him188.ani.app.ui.subject.details.state.createTestSubjectDetailsLoader
 import me.him188.ani.app.ui.subject.episode.EpisodePageLoadError
+import me.him188.ani.app.ui.subject.episode.LocalVideoFilePickerHost
 import me.him188.ani.app.ui.subject.episode.details.components.DanmakuMatchInfoGrid
 import me.him188.ani.app.ui.subject.episode.details.components.DanmakuSourceCard
 import me.him188.ani.app.ui.subject.episode.details.components.FavoriteIconButton
 import me.him188.ani.app.ui.subject.episode.details.components.SubjectRecommendationCard
+import me.him188.ani.app.ui.subject.episode.rememberLocalVideoFilePicker
 import me.him188.ani.app.ui.subject.episode.statistics.DanmakuMatchInfoSummaryBanner
 import me.him188.ani.app.ui.subject.episode.statistics.DanmakuStatistics
 import me.him188.ani.app.ui.subject.episode.statistics.VideoStatistics
@@ -223,6 +226,11 @@ fun EpisodeDetails(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
     danmakuListState: DanmakuListState? = null,
+    onSetDanmakuQuality: (DanmakuQualityFilter) -> Unit = {},
+    /**
+     * 为 null 时不显示「使用本地视频文件」.
+     */
+    localFilePickerHost: LocalVideoFilePickerHost? = null,
     /**
      * 入口按钮 (onClickManualSelect / onClickSwitchSource) 打开容器前调用一次; 宿主在这里锁存模式.
      */
@@ -254,7 +262,11 @@ fun EpisodeDetails(
             ModalBottomSheet(
                 { showSubjectDetails = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = currentWindowAdaptiveInfo1().isWidthAtLeastMedium),
-                modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+                // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的滚动列表会因此闪退.
+                modifier = Modifier
+                    .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+                    .desktopTitleBarPadding()
+                    .statusBarsPadding(),
                 contentWindowInsets = {
                     BottomSheetDefaults.windowInsets
                         .add(WindowInsets.desktopTitleBar())
@@ -276,7 +288,7 @@ fun EpisodeDetails(
     }
 
     val context = LocalContext.current
-    val browserNavigator = LocalBrowserNavigator.current
+    val browserNavigator = rememberAsyncBrowserNavigator()
 
     var expandDanmakuStatistics by rememberSaveable { mutableStateOf(false) }
     var expandEpisodeList by rememberSaveable { mutableStateOf(false) }
@@ -474,6 +486,7 @@ fun EpisodeDetails(
             {
                 DanmakuListSection(
                     state = danmakuListState,
+                    onSetQuality = onSetDanmakuQuality,
                     expanded = expandDanmakuList,
                     onToggleExpanded = { expandDanmakuList = !expandDanmakuList },
                     onSetEnabled = onSetDanmakuSourceEnabled,
@@ -544,6 +557,7 @@ fun EpisodeDetails(
         val showBt = sourceResults.btSources.isNotEmpty()
         val closeSelector = { showMediaSelector = false }
         val closeSelectorText = stringResource(Lang.subject_episode_close_selector)
+        val localFilePicker = localFilePickerHost?.let { rememberLocalVideoFilePicker(it, onPicked = closeSelector) }
         // 侧边栏占满窗口高度. 窗口太矮 (手机横屏) 时手动查找与 BT 改开窗口级对话框, 规则与播放器侧边栏相同.
         // 关掉对话框回到侧边栏并把模式置回自动匹配, 否则侧边栏立刻又变回对话框; 选中播放后全部关闭.
         val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
@@ -563,6 +577,7 @@ fun EpisodeDetails(
                     onFetchRequestChange = onFetchRequestChange,
                     onRestartSource = onRestartSource,
                     manualBrowseState = manualBrowseState,
+                    onRequestLocalFile = localFilePicker,
                 )
             }
         } else if (atLeastMedium) {
@@ -589,7 +604,12 @@ fun EpisodeDetails(
                             )
                         },
                         actions = {
-                            MediaSelectorModeChip(mediaSelectorMode, onMediaSelectorModeChange, showBt = showBt)
+                            MediaSelectorModeChip(
+                                mediaSelectorMode,
+                                onMediaSelectorModeChange,
+                                showBt = showBt,
+                                onRequestLocalFile = localFilePicker,
+                            )
                             closeButton()
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -614,6 +634,7 @@ fun EpisodeDetails(
                                 },
                                 onRestartSource = onRestartSource,
                                 onRequestManualSearch = { onMediaSelectorModeChange(MediaSelectorMode.MANUAL) },
+                                onRequestLocalFile = localFilePicker,
                                 modifier = Modifier
                                     .padding(vertical = 12.dp, horizontal = 16.dp)
                                     .fillMaxWidth(),
@@ -653,7 +674,11 @@ fun EpisodeDetails(
             ModalBottomSheet(
                 closeSelector,
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+                // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的滚动列表会因此闪退.
+                modifier = Modifier
+                    .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+                    .desktopTitleBarPadding()
+                    .statusBarsPadding(),
                 contentWindowInsets = {
                     BottomSheetDefaults.windowInsets
                         .add(WindowInsets.desktopTitleBar())
@@ -670,7 +695,12 @@ fun EpisodeDetails(
                             Modifier.weight(1f),
                             style = MaterialTheme.typography.titleLarge,
                         )
-                        MediaSelectorModeChip(mediaSelectorMode, onMediaSelectorModeChange, showBt = showBt)
+                        MediaSelectorModeChip(
+                            mediaSelectorMode,
+                            onMediaSelectorModeChange,
+                            showBt = showBt,
+                            onRequestLocalFile = localFilePicker,
+                        )
                     }
                 }
                 when (mediaSelectorMode) {
@@ -684,6 +714,7 @@ fun EpisodeDetails(
                             },
                             onRestartSource = onRestartSource,
                             onRequestManualSearch = { onMediaSelectorModeChange(MediaSelectorMode.MANUAL) },
+                            onRequestLocalFile = localFilePicker,
                             modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                             scrollable = true,
                         )
@@ -723,7 +754,11 @@ fun EpisodeDetails(
         ModalBottomSheet(
             { showDanmakuInfoSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-            modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+            // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的滚动列表会因此闪退.
+            modifier = Modifier
+                .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+                .desktopTitleBarPadding()
+                .statusBarsPadding(),
             contentWindowInsets = {
                 BottomSheetDefaults.windowInsets
                     .add(WindowInsets.desktopTitleBar())
@@ -754,6 +789,7 @@ fun EpisodeDetails(
                     item("danmaku_info_sheet_list") {
                         DanmakuListContent(
                             state = danmakuListState,
+                            onSetQuality = onSetDanmakuQuality,
                             onSetEnabled = onSetDanmakuSourceEnabled,
                             onManualMatch = onManualMatchDanmaku,
                             onAdjustShift = { serviceId ->

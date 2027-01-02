@@ -22,10 +22,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flatMapMerge
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -153,6 +154,7 @@ fun MediaFetchRequest.Companion.create(
             subject.allNames,
             seriesInfo?.seriesSubjectNamesWithoutSelf.orEmpty(),
         ),
+        sourceNames = subject.sourceNames,
     )
 }
 
@@ -182,7 +184,7 @@ class MediaSourceMediaFetcher(
         override val kind: MediaSourceKind,
         private val config: MediaFetcherConfig,
         val disabled: Boolean,
-        pagedSources: Flow<SizedSource<MediaMatch>>,
+        fetch: suspend () -> SizedSource<MediaMatch>,
         private val flowContext: CoroutineContext,
     ) : MediaSourceFetchResult, SynchronizedObject() {
         /**
@@ -233,13 +235,19 @@ class MediaSourceMediaFetcher(
                 }
 
                 var terminalState: MediaSourceFetchState.Completed? = null
-                pagedSources
+                channelFlow<Media> {
+                    try {
+                        fetch().results.collect { send(it.media) }
+                    } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        // 让下游读完已发送的资源后再收到异常. 生产协程直接抛出异常会取消
+                        // 正在挂起的下游 emit, 此时 Flow.catch 会把异常继续抛给 shareIn.
+                        close(e)
+                    }
+                }
                     .onStart {
                         searchStats.value = null
                         state.value = MediaSourceFetchState.Working
-                    }
-                    .flatMapMerge { sources ->
-                        sources.results.map { it.media }
                     }
                     .catch { exception ->
                         terminalState = when {
@@ -468,10 +476,7 @@ class MediaSourceMediaFetcher(
                     kind = instance.source.kind,
                     config = config,
                     disabled = !instance.isEnabled,
-                    pagedSources = this.request
-                        .map {
-                            instance.source.fetch(it)
-                        },
+                    fetch = { instance.source.fetch(this.request.first()) },
                     flowContext = flowContext,
                 )
             }

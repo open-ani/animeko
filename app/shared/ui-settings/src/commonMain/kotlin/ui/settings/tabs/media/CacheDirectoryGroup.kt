@@ -49,11 +49,19 @@ import me.him188.ani.app.ui.lang.settings_storage_danmaku_cache_strategy_descrip
 import me.him188.ani.app.ui.lang.settings_storage_danmaku_cache_strategy_title
 import me.him188.ani.app.ui.lang.settings_storage_delete_caches_when_subject_done
 import me.him188.ani.app.ui.lang.settings_storage_delete_caches_when_subject_done_description
+import me.him188.ani.app.ui.lang.settings_storage_download_queue_mode_description_sequential
+import me.him188.ani.app.ui.lang.settings_storage_download_queue_mode_description_smart
+import me.him188.ani.app.ui.lang.settings_storage_download_queue_mode_description_unlimited
+import me.him188.ani.app.ui.lang.settings_storage_download_queue_mode_sequential
+import me.him188.ani.app.ui.lang.settings_storage_download_queue_mode_smart
+import me.him188.ani.app.ui.lang.settings_storage_download_queue_mode_title
+import me.him188.ani.app.ui.lang.settings_storage_download_queue_mode_unlimited
 import me.him188.ani.app.ui.settings.framework.SettingsState
 import me.him188.ani.app.ui.settings.framework.components.DropdownItem
 import me.him188.ani.app.ui.settings.framework.components.SettingsScope
 import me.him188.ani.app.ui.settings.framework.components.SwitchItem
 import me.him188.ani.app.ui.settings.framework.components.TextItem
+import me.him188.ani.utils.httpdownloader.DownloadQueueMode
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
@@ -126,6 +134,52 @@ fun SettingsScope.BackupSettings(state: CacheDirectoryGroupState) {
             },
         )
     }
+}
+
+@Composable
+fun SettingsScope.DownloadQueueModeSettings(
+    mediaCacheSettingsState: SettingsState<MediaCacheSettings>,
+) {
+    val mediaCacheSettings by mediaCacheSettingsState
+
+    DropdownItem(
+        title = { Text(stringResource(Lang.settings_storage_download_queue_mode_title)) },
+        selected = { mediaCacheSettings.downloadQueueMode },
+        values = { DownloadQueueMode.entries },
+        description = {
+            Text(
+                when (mediaCacheSettings.downloadQueueMode) {
+                    DownloadQueueMode.SMART ->
+                        stringResource(Lang.settings_storage_download_queue_mode_description_smart)
+
+                    DownloadQueueMode.SEQUENTIAL ->
+                        stringResource(Lang.settings_storage_download_queue_mode_description_sequential)
+
+                    DownloadQueueMode.UNLIMITED ->
+                        stringResource(Lang.settings_storage_download_queue_mode_description_unlimited)
+                },
+            )
+        },
+        itemText = { mode ->
+            Text(
+                when (mode) {
+                    DownloadQueueMode.SMART ->
+                        stringResource(Lang.settings_storage_download_queue_mode_smart)
+
+                    DownloadQueueMode.SEQUENTIAL ->
+                        stringResource(Lang.settings_storage_download_queue_mode_sequential)
+
+                    DownloadQueueMode.UNLIMITED ->
+                        stringResource(Lang.settings_storage_download_queue_mode_unlimited)
+                },
+            )
+        },
+        onSelect = { newMode ->
+            mediaCacheSettingsState.update(
+                mediaCacheSettings.copy(downloadQueueMode = newMode),
+            )
+        },
+    )
 }
 
 @Composable

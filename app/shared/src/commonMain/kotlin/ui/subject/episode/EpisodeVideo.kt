@@ -39,12 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -145,6 +140,7 @@ import me.him188.ani.app.videoplayer.ui.PlaybackSpeedControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerFullscreenState
 import me.him188.ani.app.videoplayer.ui.PlayerStatsOverlay
+import me.him188.ani.app.videoplayer.ui.PlayerTooltip
 import me.him188.ani.app.videoplayer.ui.VideoAspectRatioControllerState
 import me.him188.ani.app.videoplayer.ui.VideoPlayer
 import me.him188.ani.app.videoplayer.ui.VideoScaffold
@@ -220,6 +216,7 @@ internal const val TAG_EPISODE_SELECTOR_SHEET = "EpisodeSelectorSheet"
  * @param onClickScreenshot 点击截图按钮. 为 null 时不显示截图按钮, 即当前平台或播放器不支持截图
  * @param castState 投屏状态. 为 null 时不显示投屏入口, 即当前平台不支持投屏.
  * 投屏期间 [playerState] 的状态与命令都落在电视上, 画面处显示投屏状态, 弹幕以及只对本机画面有意义的控件 (截图, 画质增强, 倍速, 轨道, 小窗) 隐藏
+ * @param canCastMedia 当前资源能否投屏. 为 `false` 时不显示投屏入口; 已经在投屏时仍显示, 用来断开
  * @param screenshotOverlay 截图反馈层, 见 [VideoScaffold] 的同名槽
  */
 @Composable
@@ -272,6 +269,7 @@ internal fun EpisodeVideoImpl(
     pictureInPictureController: PictureInPictureController = NoOpPictureInPictureController,
     isInPictureInPicture: Boolean = false,
     castState: EpisodeCastState? = null,
+    canCastMedia: Boolean = true,
 ) {
     val castingDevice = castState?.device?.collectAsStateWithLifecycle()?.value
     val isCasting = castingDevice != null
@@ -330,7 +328,7 @@ internal fun EpisodeVideoImpl(
                 playerControllerState = playerControllerState,
                 videoEnhancement = videoEnhancement.takeUnless { isCasting },
                 videoAspectRatioControllerState = videoAspectRatioControllerState.takeUnless { isCasting },
-                showCast = castState != null,
+                showCast = castState != null && (canCastMedia || isCasting),
                 isCasting = isCasting,
                 sidebarVisible = sidebarVisible,
                 onToggleSidebar = onToggleSidebar,
@@ -463,9 +461,11 @@ internal fun EpisodeVideoImpl(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (castState != null && castingDevice != null) {
                         val isRelaying by castState.isRelaying.collectAsStateWithLifecycle(false)
+                        val hasDanmaku by castState.hasDanmaku.collectAsStateWithLifecycle(false)
                         CastStatus(
                             deviceName = castingDevice.name,
                             isRelaying = isRelaying,
+                            hasDanmaku = hasDanmaku,
                             onClickSwitchDevice = { sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
                             onClickStop = { castState.stopCasting() },
                         )
@@ -770,25 +770,29 @@ private fun EpisodeVideoTopBarActions(
         }
     }
 
-    IconButton({ onClickSkipOpEd(playerState.currentPositionMillis.value) }) {
-        val icon = when (skipDurationSeconds) {
-            85L -> AniIcons.Forward85
-            90L -> AniIcons.Forward90
-            else -> AniIcons.Forward80
+    PlayerTooltip(fastForwardSecondsText) {
+        IconButton({ onClickSkipOpEd(playerState.currentPositionMillis.value) }) {
+            val icon = when (skipDurationSeconds) {
+                85L -> AniIcons.Forward85
+                90L -> AniIcons.Forward90
+                else -> AniIcons.Forward80
+            }
+            Icon(icon, fastForwardSecondsText)
         }
-        Icon(icon, fastForwardSecondsText)
     }
 
     if (showCast) {
         val castText = stringResource(Lang.video_player_cast)
-        IconButton(
-            { sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
-            Modifier.testTag(TAG_SHOW_CAST),
-        ) {
-            if (isCasting) {
-                Icon(Icons.Rounded.CastConnected, contentDescription = castText, tint = MaterialTheme.colorScheme.primary)
-            } else {
-                Icon(Icons.Rounded.Cast, contentDescription = castText)
+        PlayerTooltip(castText) {
+            IconButton(
+                { sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
+                Modifier.testTag(TAG_SHOW_CAST),
+            ) {
+                if (isCasting) {
+                    Icon(Icons.Rounded.CastConnected, contentDescription = castText, tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Rounded.Cast, contentDescription = castText)
+                }
             }
         }
     }
@@ -797,19 +801,21 @@ private fun EpisodeVideoTopBarActions(
         if (videoEnhancement != null) {
             Box {
                 val mode by videoEnhancement.mode.collectAsState()
-                IconButton(
-                    onClick = { showVideoEnhancementDropdown = true },
-                    modifier = Modifier.testTag(TAG_VIDEO_ENHANCEMENT),
-                ) {
-                    Icon(
-                        Icons.Rounded.AutoAwesome,
-                        contentDescription = videoEnhancementTitleText,
-                        tint = if (mode != VideoEnhancementMode.OFF) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            LocalContentColor.current
-                        },
-                    )
+                PlayerTooltip(videoEnhancementTitleText) {
+                    IconButton(
+                        onClick = { showVideoEnhancementDropdown = true },
+                        modifier = Modifier.testTag(TAG_VIDEO_ENHANCEMENT),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = videoEnhancementTitleText,
+                            tint = if (mode != VideoEnhancementMode.OFF) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalContentColor.current
+                            },
+                        )
+                    }
                 }
 
                 VideoEnhancementDropdown(
@@ -820,21 +826,19 @@ private fun EpisodeVideoTopBarActions(
             }
         }
 
-        IconButton(
-            { sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR) },
-            Modifier.testTag(TAG_SHOW_MEDIA_SELECTOR),
-        ) {
-            Icon(Icons.Rounded.DisplaySettings, contentDescription = selectMediaSourceText)
+        PlayerTooltip(selectMediaSourceText) {
+            IconButton(
+                { sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR) },
+                Modifier.testTag(TAG_SHOW_MEDIA_SELECTOR),
+            ) {
+                Icon(Icons.Rounded.DisplaySettings, contentDescription = selectMediaSourceText)
+            }
         }
     }
 
     if (LocalPlatform.current.isDesktop() && onToggleAlwaysOnTop != null) {
         val alwaysOnTopText = stringResource(Lang.always_on_top)
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(alwaysOnTopText) } },
-            state = rememberTooltipState(),
-        ) {
+        PlayerTooltip(alwaysOnTopText) {
             IconButton(onToggleAlwaysOnTop) {
                 Icon(
                     if (alwaysOnTop) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
@@ -845,8 +849,10 @@ private fun EpisodeVideoTopBarActions(
     }
 
     Box {
-        IconButton({ showMoreDropdown = true }) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = moreOptionsText)
+        PlayerTooltip(moreOptionsText) {
+            IconButton({ showMoreDropdown = true }) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = moreOptionsText)
+            }
         }
         DropdownMenu(
             expanded = showMoreDropdown,
@@ -911,14 +917,16 @@ private fun EpisodeVideoTopBarActions(
                 },
                 leadingIcon = { Icon(Icons.Outlined.Analytics, null) },
             )
-            DropdownMenuItem(
-                text = { Text(externalLinksText) },
-                onClick = {
-                    showMoreDropdown = false
-                    showShareDropdown = true
-                },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
-            )
+            if (!shareData.isEmpty) {
+                DropdownMenuItem(
+                    text = { Text(externalLinksText) },
+                    onClick = {
+                        showMoreDropdown = false
+                        showShareDropdown = true
+                    },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(cacheText) },
                 onClick = {
@@ -950,14 +958,16 @@ private fun EpisodeVideoTopBarActions(
     }
 
     if (expanded && LocalPlatform.current.isDesktop()) {
-        IconButton(
-            { onToggleSidebar(!sidebarVisible) },
-            Modifier.testTag(TAG_COLLAPSE_SIDEBAR),
-        ) {
-            if (sidebarVisible) {
-                Icon(AniIcons.RightPanelClose, contentDescription = collapseSidebarText)
-            } else {
-                Icon(AniIcons.RightPanelOpen, contentDescription = expandSidebarText)
+        PlayerTooltip(if (sidebarVisible) collapseSidebarText else expandSidebarText) {
+            IconButton(
+                { onToggleSidebar(!sidebarVisible) },
+                Modifier.testTag(TAG_COLLAPSE_SIDEBAR),
+            ) {
+                if (sidebarVisible) {
+                    Icon(AniIcons.RightPanelClose, contentDescription = collapseSidebarText)
+                } else {
+                    Icon(AniIcons.RightPanelOpen, contentDescription = expandSidebarText)
+                }
             }
         }
     }

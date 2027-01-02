@@ -11,6 +11,8 @@ package me.him188.ani.app.data.models.preference
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import me.him188.ani.app.domain.media.cache.DeleteSubjectCachesWhenDoneUseCase
+import me.him188.ani.utils.httpdownloader.DownloadQueueMode
 
 
 @Serializable
@@ -34,8 +36,14 @@ data class MediaCacheSettings(
     val danmakuCacheStrategy: DanmakuCacheStrategy = DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE,
 
     /**
+     * 缓存多集时的 HTTP / HLS 下载方式. 不影响 BT 下载.
+     * @since 6.7.0
+     */
+    val downloadQueueMode: DownloadQueueMode = DownloadQueueMode.SMART,
+
+    /**
      * 手动把条目标记为看过后删除它的全部缓存.
-     * @see me.him188.ani.app.domain.media.cache.DeleteSubjectCachesWhenDoneUseCase
+     * @see DeleteSubjectCachesWhenDoneUseCase
      */
     val deleteCachesWhenSubjectDone: Boolean = false,
 

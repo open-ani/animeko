@@ -85,9 +85,15 @@ data class MediaFetchRequest(
      * 若混入 [subjectNames], 第一季的资源就会通过名称匹配.
      */
     val fallbackSearchKeywords: List<String> = emptyList(),
+    /**
+     * 条目在数据源站点上使用的名字与搜索关键词, 由服务端下发. 没有数据时为 `null`.
+     *
+     * 站点类数据源先用其中的关键词搜索, 搜到这些名字的页面就不再按 [subjectNames] 搜索.
+     */
+    val sourceNames: SubjectSourceNames? = null,
 ) {
     /**
-     * 两个请求是否查询同一个条目: 条目 ID, 名称与剧集列表相同, 忽略仅作提示的当前剧集字段.
+     * 两个请求是否查询同一个条目: 条目 ID, 名称 (包括 [sourceNames]) 与剧集列表相同, 忽略仅作提示的当前剧集字段.
      * 条目级查询会话可以在满足此条件的请求之间共用.
      */
     fun isSameSubjectQuery(other: MediaFetchRequest): Boolean =
@@ -95,6 +101,7 @@ data class MediaFetchRequest(
                 subjectNameCN == other.subjectNameCN &&
                 subjectNames == other.subjectNames &&
                 fallbackSearchKeywords == other.fallbackSearchKeywords &&
+                sourceNames == other.sourceNames &&
                 episodes == other.episodes
 
     /**
@@ -135,6 +142,12 @@ fun MediaFetchRequest.toStringMultiline() = buildString {
     subjectNames.forEach { append("- ").appendLine(it) }
     append("fallbackSearchKeywords:").appendLine()
     fallbackSearchKeywords.forEach { append("- ").appendLine(it) }
+    sourceNames?.let { sourceNames ->
+        append("sourceSearchKeywords:").appendLine()
+        sourceNames.searchKeywords.forEach { append("- ").appendLine(it) }
+        append("sourceNames:").appendLine()
+        sourceNames.names.forEach { append("- ").appendLine(it.name) }
+    }
     append("episodeSort").append(": ").append(episodeSort).appendLine()
     append("episodeName").append(": ").append(episodeName).appendLine()
     append("episodeEp").append(": ").append(episodeEp).appendLine()

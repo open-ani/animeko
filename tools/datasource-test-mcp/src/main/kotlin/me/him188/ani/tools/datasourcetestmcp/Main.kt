@@ -34,6 +34,7 @@ import me.him188.ani.tools.datasourcetestmcp.mcp.runHttpMcpServer
 import me.him188.ani.tools.datasourcetestmcp.resolver.WebViewVideoResolverEngine
 import me.him188.ani.tools.datasourcetestmcp.selector.SelectorEngineService
 import me.him188.ani.tools.datasourcetestmcp.source.DataSourceRegistry
+import me.him188.ani.tools.datasourcetestmcp.source.SourceMatchService
 import me.him188.ani.tools.datasourcetestmcp.source.SourceTestService
 import me.him188.ani.tools.datasourcetestmcp.video.M3u8AdAnalyzer
 import me.him188.ani.tools.datasourcetestmcp.video.MpvVideoAnalyzer
@@ -116,13 +117,15 @@ fun main(args: Array<String>) {
             analyzer = MpvVideoAnalyzer(),
             adAnalyzer = M3u8AdAnalyzer(client),
         )
+        val dataSourceRegistry = DataSourceRegistry(scopedClient, webSourceSession.sessionManager)
         val sourceTestService = SourceTestService(
             httpClient = client,
-            registry = DataSourceRegistry(scopedClient, webSourceSession.sessionManager),
+            registry = dataSourceRegistry,
             json = json,
             resolver = resolver,
             probe = probe,
         )
+        val sourceMatchService = SourceMatchService(client, dataSourceRegistry, json)
 
         val handler = McpRequestHandler(
             registrations = buildToolRegistrations(
@@ -131,6 +134,7 @@ fun main(args: Array<String>) {
                 selectorEngineService = selectorEngineService,
                 videoService = videoService,
                 sourceTestService = sourceTestService,
+                sourceMatchService = sourceMatchService,
             ),
             json = json,
         )

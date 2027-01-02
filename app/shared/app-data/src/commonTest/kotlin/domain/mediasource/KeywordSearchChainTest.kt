@@ -110,6 +110,48 @@ class KeywordSearchChainTest {
     }
 
     @Test
+    fun `source keywords are searched first and end the chain once one of them finds a page`() = runTest {
+        val recorder = Recorder(this)
+        val sourceRecorder = Recorder(this)
+        val source = keywordSearchChain(
+            primary = listOf("A"), fallback = listOf("B"), remembered = listOf("A"),
+            requestInterval = 1.seconds,
+            matches = { true },
+            sourceNameSearch = SourceNameSearch(listOf("X", "Y", "Z"), sourceRecorder.search(found = setOf("Y", "Z"))),
+            search = recorder.search(found = setOf("A", "B")),
+        )
+
+        val results = source.results.toList()
+
+        // X 没搜到, Y 搜到了: Z 与条目名都不再搜
+        assertEquals(listOf("X", "Y"), sourceRecorder.searched.map { it.first })
+        assertEquals(emptyList(), recorder.searched)
+        assertEquals(listOf("Y"), results.map { it.properties.subjectName })
+        assertEquals(1, source.totalSize.first())
+    }
+
+    @Test
+    fun `the usual chain runs when no source keyword finds a page`() = runTest {
+        val recorder = Recorder(this)
+        val sourceRecorder = Recorder(this)
+        val source = keywordSearchChain(
+            primary = listOf("A"), fallback = listOf("B"), remembered = emptyList(),
+            requestInterval = 3.seconds,
+            matches = matches("A"),
+            sourceNameSearch = SourceNameSearch(listOf("X"), sourceRecorder.search(found = emptySet())),
+            search = recorder.search(found = setOf("A")),
+        )
+
+        val results = source.results.toList()
+
+        assertEquals(listOf("X" to 0L), sourceRecorder.searched)
+        // 下发关键词的搜索也向站点发了请求, 之后的搜索照常等待间隔
+        assertEquals(listOf("A" to 0L), recorder.searched)
+        assertEquals(3000, testScheduler.currentTime)
+        assertEquals(listOf("A"), results.map { it.properties.subjectName })
+    }
+
+    @Test
     fun `a failing search propagates and leaves the chain unfinished`() = runTest {
         val source = keywordSearchChain(
             primary = listOf("A", "B"), fallback = emptyList(), remembered = emptyList(),

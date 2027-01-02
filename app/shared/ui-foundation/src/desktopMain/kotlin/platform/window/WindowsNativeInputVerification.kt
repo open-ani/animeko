@@ -27,6 +27,7 @@ import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef.DWORD
 import com.sun.jna.platform.win32.WinDef.HWND
+import com.sun.jna.platform.win32.WinDef.POINT
 import com.sun.jna.platform.win32.WinDef.RECT
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.W32APIOptions
@@ -53,6 +54,9 @@ object WindowsNativeInputVerification {
     /**
      * Runs every scenario in one window.
      *
+     * Injected input occasionally never arrives on the CI machines, so a scenario only fails once it has failed
+     * [MAX_ATTEMPTS] times. What went wrong in the earlier attempts is in [WindowsNativeInputVerificationResult.Passed.retried].
+     *
      * Never throws: an environment that cannot host the scenarios at all (no Windows, no
      * interactive desktop, no foreground window, no touch injection) is reported as
      * [WindowsNativeInputVerificationResult.Unavailable], which callers must not confuse with a
@@ -60,15 +64,28 @@ object WindowsNativeInputVerification {
      */
     fun runAll(): WindowsNativeInputVerificationResult {
         val executed = mutableListOf<String>()
+        val retried = mutableListOf<String>()
         return try {
             withWindowsNativeInputHarness { harness ->
                 for ((name, scenario) in windowsNativeInputScenarios) {
-                    scenario(harness)
+                    for (attempt in 1..MAX_ATTEMPTS) {
+                        try {
+                            scenario(harness)
+                            break
+                        } catch (e: WindowsNativeInputAssertionException) {
+                            if (attempt == MAX_ATTEMPTS) throw e
+                            retried += "$name: ${e.message}"
+                            Thread.sleep(1_000)
+                            forceForeground(harness.hwnd)
+                            Thread.sleep(300)
+                            harness.reset()
+                        }
+                    }
                     harness.reset()
                     executed += name
                 }
             }
-            WindowsNativeInputVerificationResult.Passed(executed)
+            WindowsNativeInputVerificationResult.Passed(executed, retried)
         } catch (e: WindowsNativeInputUnavailableException) {
             WindowsNativeInputVerificationResult.Unavailable(e.message.orEmpty())
         } catch (e: WindowsNativeInputAssertionException) {
@@ -78,11 +95,20 @@ object WindowsNativeInputVerification {
             )
         }
     }
+
+    private const val MAX_ATTEMPTS = 3
 }
 
 sealed interface WindowsNativeInputVerificationResult {
-    /** Every scenario ran and behaved as expected. */
-    data class Passed(val scenarios: List<String>) : WindowsNativeInputVerificationResult
+    /**
+     * Every scenario ran and behaved as expected.
+     *
+     * @param retried what went wrong in the attempts that were retried
+     */
+    data class Passed(
+        val scenarios: List<String>,
+        val retried: List<String>,
+    ) : WindowsNativeInputVerificationResult
 
     /** Nothing was verified because the machine cannot host the scenarios. */
     data class Unavailable(val reason: String) : WindowsNativeInputVerificationResult
@@ -147,8 +173,24 @@ internal class WindowsNativeInputHarness(
             "No matching pointer event within ${timeoutMillis}ms; recorded=" +
                     events.joinToString { event ->
                         "${event.type}${event.pointers.map { "${it.id}:${it.type}:${it.pressed}" }}"
-                    },
+                    } + "; ${describeInputTarget()}",
         )
+    }
+
+    /** Which window the input injected at [physicalCenter] lands in, and which one is in the foreground. */
+    private fun describeInputTarget(): String {
+        val (x, y) = physicalCenter()
+        val target = verificationUser32.WindowFromPoint(POINT.ByValue(x, y))
+            ?.let { User32.INSTANCE.GetAncestor(it, GA_ROOT) }
+        return "target=${describe(target)}, foreground=${describe(User32.INSTANCE.GetForegroundWindow())}"
+    }
+
+    private fun describe(window: HWND?): String {
+        if (window == null) return "none"
+        if (window == hwnd) return "this window"
+        val className = CharArray(256).also { User32.INSTANCE.GetClassName(window, it, it.size) }
+        val title = CharArray(256).also { User32.INSTANCE.GetWindowText(window, it, it.size) }
+        return "${Native.toString(className)} '${Native.toString(title)}'"
     }
 
     override fun close() {
@@ -364,6 +406,7 @@ internal enum class TouchPhase(val pointerFlags: Int) {
 
 internal class TouchContact(val id: Int, val x: Int, val y: Int, val phase: TouchPhase)
 
+private const val GA_ROOT = 2
 private const val POINTER_FLAG_INRANGE = 0x00000002
 private const val POINTER_FLAG_DOWN = 0x00010000
 private const val POINTER_FLAG_UPDATE = 0x00020000

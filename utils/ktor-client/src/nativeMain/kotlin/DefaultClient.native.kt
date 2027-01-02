@@ -9,7 +9,11 @@
 
 package me.him188.ani.utils.ktor
 
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.request.header
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.content.OutgoingContent
 import io.ktor.serialization.ContentConverter
 import io.ktor.util.reflect.TypeInfo
@@ -19,6 +23,13 @@ import io.ktor.utils.io.charsets.Charsets
 import io.ktor.utils.io.charsets.decode
 import me.him188.ani.utils.xml.Document
 import me.him188.ani.utils.xml.Xml
+
+actual fun HttpClientConfig<*>.proxy(config: ClientProxyConfig?) {
+    engine { setProxy(config) }
+    config?.authorization?.let { authorization ->
+        defaultRequest { header(HttpHeaders.ProxyAuthorization, authorization) }
+    }
+}
 
 internal actual fun getXmlConverter(): ContentConverter {
     return XmlConverter

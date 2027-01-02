@@ -15,6 +15,7 @@ import me.him188.ani.utils.platform.currentPlatformDesktop
 internal actual fun createSystemProxyDetector(): SystemProxyDetector {
     return when (currentPlatformDesktop()) {
         is Platform.Windows -> WindowsSystemProxyDetector()
-        else -> NoOpSystemProxyDetector
+        is Platform.Linux -> LinuxSystemProxyDetector()
+        is Platform.MacOS -> NoOpSystemProxyDetector
     }
 }

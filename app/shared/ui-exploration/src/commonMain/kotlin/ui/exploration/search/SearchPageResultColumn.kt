@@ -163,7 +163,7 @@ internal fun SearchResultColumn(
                 if (item == null) {
                     "search-result-placeholder-$index"
                 } else {
-                    "search-result-$index-${item.subjectId}"
+                    searchResultKey(index, item.subjectId)
                 }
             },
             contentType = items.itemContentType { 1 },
@@ -241,6 +241,11 @@ internal fun SearchResultColumn(
             }
     }
 }
+
+/**
+ * [SearchResultColumn] 网格里第 [index] 个结果的 key.
+ */
+internal fun searchResultKey(index: Int, subjectId: Int): String = "search-result-$index-$subjectId"
 
 internal data class SearchResultColumnLayoutParams(
     val kind: SearchResultLayoutKind,

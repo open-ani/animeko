@@ -332,6 +332,8 @@ internal interface ExtendedUser32 : User32 {
 
     fun GetPointerPenInfo(pointerId: Int, penInfo: POINTER_PEN_INFO): Boolean
 
+    fun WindowFromPoint(point: WinDef.POINT.ByValue): HWND?
+
     /**
      * Is the window zoomed (maximised) or not?
      *

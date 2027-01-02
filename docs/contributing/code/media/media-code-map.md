@@ -68,6 +68,9 @@
   浏览方法的调用方是手动查找（`ManualBrowseState`）与浏览记忆回放（`ReplayBrowseMemoryUseCase`），
   见下文[选源界面](#选源界面)。
 - `SelectorMediaSource.matcher` 提供数据源专属的 `WebVideoMatcher`，供之后播放时提取 URL 使用。
+- 服务端下发的数据源名字（`MediaFetchRequest.sourceNames`）由 `domain/mediasource/SourceNameResolver.kt` 解释：
+  哪个页面是当前条目的、页面上哪一集是条目的哪一集。Selector 与 JSON API 两种数据源共用，
+  关键词链里对应 `SourceNameSearch`，见 [MediaSource](media-source.md#服务端下发的数据源名字)。
 
 ### JSON API 数据源查询/解析管线
 
@@ -90,7 +93,10 @@
 ## 单个剧集的播放时序
 
 1. `EpisodeSession.fetchSelectFlow` 由 `CreateMediaFetchSelectBundleFlowUseCaseImpl` 创建。
-2. 它根据条目信息、条目的全部剧集和当前剧集构建 `MediaFetchRequest`。
+2. 它根据条目信息、条目的全部剧集和当前剧集构建 `MediaFetchRequest`。条目信息先取本地缓存，
+   缓存过期时网络数据随后到达。选中资源之前，影响查询或选择的条目信息变化会重建查询会话与选择器；
+   选中资源之后两者在本集内保持不变：重建选择器会丢失选择，自动选择随即让播放器重新加载，打断播放。
+   这之后的变化由下一集采用。
 3. 播放页的 `EpisodeFetchSelectPlayState` 持有条目级的 `SubjectMediaFetchSessions`：
    条目级请求相同（`isSameSubjectQuery`）时切集复用同一个 `MediaFetchSession`，只重建选择器，
    并对失败或被中途取消的数据源重试一次；否则通过 `MediaSourceManager.createFetchFetchSession(...)`
@@ -111,32 +117,65 @@
 9. `PlayerSession.loadMedia(...)` 通过 `MediaResolver.resolve(...)` 解析，打开得到的
    `MediaDataProvider`，然后调用 `player.setMediaData(...)`，播放器直接在起播位置打开；各阶段与结果通过 `MediaLoadListener` 回调。
    投屏时 `player` 的命令落在电视上，播放路由变化也会触发第 8 步重新加载当前资源，见 [投屏](../cast.md)。
+   桌面端 (mpv) 打开网络资源有期限 `PlayerOpenDeadline` (功能开关 `player_open_timeout`，默认 60 秒)。到期时先把
+   `DecodingData.slowOpen` 置为 `true` (界面提示连接较慢)，再由 `EpisodeFetchSelectPlayState.shouldGiveUpOpening` 判断是否放弃：
+   资源是自动选中的 (`MediaSelector.selectedOriginOf`)、本集上一次加载不是打开超时、`SwitchMediaOnPlayerErrorExtension.replacementFor`
+   能找到替代 (与换源用同样的黑名单和 `MediaAutoSelector` 配置，见 `MediaAutoSelector.peek`) 时，加载以
+   `VideoLoadingState.OpenTimedOut` 失败并由它换源；否则继续等待。不用于投屏、BT 与本地文件。
+
+   桌面端在打开网络资源前还会由 `PlaybackProxyConfigurator` 把应用的代理设置传给 mpv（`http-proxy` 选项）。
+   绕过规则按打开的地址判断，HLS 的分片沿用同一结果；经 HLS 本地代理播放时 mpv 只访问本机，
+   由本地代理的 HttpClient 遵循代理设置，播放列表引用的分片、密钥和初始化段都经它转发。
+   mpv 不支持 SOCKS 代理，此时经本机的 `SocksHttpProxyRelay` 转发；用户的自定义 mpv 选项里有 `http-proxy` 时以它为准。Android 和 iOS 的播放器由系统处理代理。
+   进度条预览由另一个 mpv 实例加载同一资源，`AniMpvMediampPlayerFactory` 让它沿用播放器的代理与解码选项。
 
 每次选择都带 `SelectTrigger`（`SelectEvent.trigger`），区分自动匹配页、BT 页、手动查找、拖入文件、TV 与启动时 / 失败换源的自动选择。
 整个流程的埋点见 [播放加载流程埋点](../analytics-play-flow.md)。
 
-### 播放拖入的本地文件（桌面端）
+### 播放本地文件
 
-在播放页将本地视频文件拖入窗口，可以不经过数据源选择，直接在当前剧集播放该文件：
+在播放页可以不经过数据源选择，直接在当前剧集播放本地视频文件，有两个入口：
 
-1. `EpisodeVideoDropHandler`（`app/shared/src/commonMain/.../ui/subject/episode/`）是播放页的
-   `WindowDropHandler`，由 `EpisodeScreenContent` 通过 `WindowDropHandlerEffect` 注册到主窗口的
-   `WindowDropHost`，只在播放页处于组合中时生效。
-2. 松手后 `EpisodeViewModel.playDroppedFile` 用 `DroppedFileMedia.create(...)` 构造一个
+- 将本地视频文件拖入窗口（仅桌面端）：`EpisodeVideoDropHandler`（`app/shared/src/commonMain/.../ui/subject/episode/`）
+  是播放页的 `WindowDropHandler`，由 `EpisodeScreenContent` 通过 `WindowDropHandlerEffect` 注册到主窗口的
+  `WindowDropHost`，只在播放页处于组合中时生效。
+- 「使用本地视频文件」，在顶栏的模式菜单里与自动匹配页的源列表之后：宿主用 `rememberLocalVideoFilePicker(...)` 打开系统文件选择器，
+  选中文件后立即播放并关闭所在容器。它出现在播放页的数据源选择器里：播放器的选源侧边栏与全屏容器，
+  以及详情标签的数据源卡片面板。批量下载弹窗不显示它。选择文件期间暂停本机的播放，取消后恢复，
+  见 `LocalVideoFilePickerHost`。
+
+文件选择器的实现：
+
+- 桌面端：`LocalVideoFilePicker.desktop.kt`，基于 FileKit，回调 `LocalVideoFile.File`（文件路径）。
+- Android：`LocalVideoFilePicker.android.kt`，用 `ActivityResultContracts.OpenDocument` 选择 `video/*`
+  和 `application/octet-stream`（系统不认识的视频格式）。
+  选择器返回的 `content://` Uri 以 `LocalVideoFile.Document` 回调，播放器通过 ContentResolver 直接读取，
+  不复制文件到应用缓存。
+- iOS：`LocalVideoFilePicker.ios.kt` 返回 `null`，模式菜单与自动匹配页都不显示此项。
+
+两个入口得到 `LocalVideoFile` 后走同一条路：
+
+1. `EpisodeViewModel.playLocalVideoFile` 把文件路径或 `content://` URI 转换为
    `download = ResourceLocation.LocalFile` 的 `Media`，并调用 `MediaSelector.selectTemporarily(...)`。
-3. 之后与上面的第 8、9 步相同：`LoadMediaOnSelectExtension` 监听到 `selected` 变化，
-   由 `LocalFileMediaResolver` 解析并播放。
+   路径由 `LocalFileMedia.create(...)` 构造，`content://` URI 由 `LocalFileMedia.createFromContentUri(...)` 构造。
+2. 之后与上面的第 8、9 步相同：`LoadMediaOnSelectExtension` 监听到 `selected` 变化，
+   由 `LocalFileMediaResolver` 解析并播放。`SystemFileMediaDataProvider` 按路径读取文件；
+   `content://` URI 使用 `LocalFileUriMediaDataProvider`，由 ExoPlayer 的 ContentResolver 数据源读取。
 
 注意：
 
+- 拖放只在桌面端可用，iOS 没有文件选择器。批量下载弹窗的宿主不传 `onRequestLocalFile`，不显示按钮。
+- 换集时，`AutoSelectExtension` 先用 `LocalEpisodeFileFinder` 按文件名在同一文件夹里找新一集的文件，找到就接着播，
+  找不到才照常自动选源。只在本播放页内有效，不保存；`content://` 文件看不到所在的文件夹，不支持。
+- `content://` 文件只有本机的播放器能读取，播放它时不显示投屏按钮（`EpisodeViewModel.canCastMedia`）。
 - 这个 `Media` 不来自任何数据源，不在候选列表中；`mediaSourceId` 固定为
-  `DroppedFileMedia.MEDIA_SOURCE_ID`，可用 `DroppedFileMedia.isDroppedFile(...)` 判断。
+  `LocalFileMedia.MEDIA_SOURCE_ID`，可用 `LocalFileMedia.isLocalFile(...)` 判断。
 - `selectTemporarily` 不更新偏好，也不广播 `onChangePreference` / `onPreferWebSource`，因此只对当前
   `EpisodeSession` 有效；切换剧集会创建新的 `MediaSelector`，照常自动选择。
   关掉「记住选择」时的手动查找点选走这个方法。
 - 已有选择时 `MediaAutoSelector` 不会覆盖它；用户仍可在数据源选择器中换回其他资源。
-- 拖入的文件播放失败时保留报错：`PlayerLoadErrorHandler.handleError` 不会为它自动换源，也不会拉黑它。
-- 跳过 OP/ED 的上报（`EpisodeViewModel.onClickSkipOpEd`）会忽略拖入的文件。
+- 本地文件播放失败时保留报错：`PlayerLoadErrorHandler.handleError` 不会为它自动换源，也不会拉黑它。
+- 跳过 OP/ED 的上报（`EpisodeViewModel.onClickSkipOpEd`）会忽略本地文件。
 
 ## 过滤与选择
 

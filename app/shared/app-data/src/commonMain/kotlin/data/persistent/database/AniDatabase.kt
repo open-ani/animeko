@@ -95,7 +95,7 @@ import me.him188.ani.utils.httpdownloader.DownloadState
         PlaybackHistoryPendingOpEntity::class,
         EpisodeCollectionPendingOpEntity::class,
     ],
-    version = 30,
+    version = 33,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = Migrations.Migration_1_2::class),
         AutoMigration(from = 2, to = 3, spec = Migrations.Migration_2_3::class),
@@ -125,6 +125,9 @@ import me.him188.ani.utils.httpdownloader.DownloadState
         AutoMigration(from = 27, to = 28, spec = Migrations.Migration_27_28::class),
         AutoMigration(from = 28, to = 29, spec = Migrations.Migration_28_29::class),
         AutoMigration(from = 29, to = 30),
+        AutoMigration(from = 30, to = 31),
+        AutoMigration(from = 31, to = 32, spec = Migrations.Migration_31_32::class),
+        AutoMigration(from = 32, to = 33),
     ],
     exportSchema = true,
 )
@@ -472,6 +475,15 @@ internal object Migrations {
     class Migration_28_29 : AutoMigrationSpec {
         override fun onPostMigrate(connection: SQLiteConnection) {
             connection.execSQL("UPDATE `subject_collection` SET `cachedStaffUpdated` = 0, `cachedCharactersUpdated` = 0")
+        }
+    }
+
+    /**
+     * Added [SubjectCollectionEntity.sourceNames] (条目在数据源站点上的名字, 可空).
+     * 旧行为 NULL, 条目下次从服务器刷新时填上.
+     */
+    class Migration_31_32 : AutoMigrationSpec {
+        override fun onPostMigrate(connection: SQLiteConnection) {
         }
     }
 }

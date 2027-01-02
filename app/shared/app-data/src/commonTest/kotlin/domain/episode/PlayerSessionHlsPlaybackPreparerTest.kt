@@ -30,13 +30,17 @@ import me.him188.ani.app.domain.mediasource.MediaSourceTags
 import me.him188.ani.app.domain.mediasource.instance.GetMediaSourceInstancesUseCase
 import me.him188.ani.app.domain.mediasource.instance.MediaSourceInstance
 import me.him188.ani.app.domain.mediasource.instance.createTestMediaSourceInstance
+import me.him188.ani.app.domain.player.PlaybackProxyConfigurator
+import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
+import me.him188.ani.app.videoplayer.RoutedMediampPlayer
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.source.MediaSourceConfig
 import me.him188.ani.datasources.api.source.TestHttpMediaSource
 import org.koin.core.Koin
 import org.koin.dsl.module
+import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.UriMediaData
 import org.openani.mediamp.test.TestMediampPlayer
@@ -193,10 +197,30 @@ class PlayerSessionHlsPlaybackPreparerTest {
         assertTrue(session.closed)
     }
 
+    @Test
+    fun `configures the proxy of the local player for the prepared media`() = runTest {
+        val configured = mutableListOf<Pair<MediampPlayer, String>>()
+        val local = TestMediampPlayer(StandardTestDispatcher(testScheduler))
+        val playerSession = createPlayerSession(
+            mode = HlsAdFilteringMode.ALL,
+            preparer = RecordingHlsPlaybackPreparer(),
+            player = RoutedMediampPlayer(local),
+            proxyConfigurator = { player, data -> configured += player to data.uri },
+        )
+
+        playerSession.loadMedia(TestMediaList.first(), episode)
+
+        assertIs<VideoLoadingState.Succeed>(playerSession.videoLoadingState.value)
+        // 收到的是播放器将要打开的地址, 即 HLS 本地代理的地址
+        assertEquals(listOf<Pair<MediampPlayer, String>>(local to "http://127.0.0.1:18080/proxied.m3u8"), configured)
+    }
+
     private fun TestScope.createPlayerSession(
         mode: HlsAdFilteringMode,
         preparer: HlsPlaybackPreparer,
         sourceTags: List<String> = emptyList(),
+        player: MediampPlayer = TestMediampPlayer(StandardTestDispatcher(testScheduler)),
+        proxyConfigurator: PlaybackProxyConfigurator? = null,
     ): PlayerSession {
         val koin = Koin()
         koin.loadModules(
@@ -232,10 +256,10 @@ class PlayerSessionHlsPlaybackPreparerTest {
                         }
                     }
                     single<HlsPlaybackPreparer> { preparer }
+                    if (proxyConfigurator != null) single<PlaybackProxyConfigurator> { proxyConfigurator }
                 },
             ),
         )
-        val player = TestMediampPlayer(StandardTestDispatcher(testScheduler))
         return PlayerSession(player, koin, backgroundScope, mainDispatcher = EmptyCoroutineContext)
     }
 

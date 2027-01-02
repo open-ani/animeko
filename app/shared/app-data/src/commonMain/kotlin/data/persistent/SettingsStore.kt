@@ -29,6 +29,7 @@ import me.him188.ani.app.data.repository.user.TokenSave
 import me.him188.ani.app.domain.featureflag.FeatureFlagSnapshot
 import me.him188.ani.app.domain.install.InstallInfo
 import me.him188.ani.app.domain.media.cache.storage.MediaCacheSave
+import me.him188.ani.app.domain.media.download.DownloadQueueOrders
 import me.him188.ani.utils.httpdownloader.DownloadState
 import me.him188.ani.utils.io.SystemPath
 
@@ -171,6 +172,17 @@ abstract class PlatformDataStoreManager {
             serializer = FeatureFlagSnapshot.serializer().asDataStoreSerializer({ FeatureFlagSnapshot.Empty }),
             produceFile = { resolveDataStoreFile("featureFlags") },
             corruptionHandler = ReplaceFileCorruptionHandler { FeatureFlagSnapshot.Empty },
+        )
+    }
+
+    /**
+     * For [me.him188.ani.app.domain.media.download.MediaDownloadManager.moveToFront]. 不参与设置备份.
+     */
+    val downloadQueueOrderStore by lazy {
+        DataStoreFactory.create(
+            serializer = DownloadQueueOrders.serializer().asDataStoreSerializer({ DownloadQueueOrders.Empty }),
+            produceFile = { resolveDataStoreFile("downloadQueueOrders") },
+            corruptionHandler = ReplaceFileCorruptionHandler { DownloadQueueOrders.Empty },
         )
     }
 

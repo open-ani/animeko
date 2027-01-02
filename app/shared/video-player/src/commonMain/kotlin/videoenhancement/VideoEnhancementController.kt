@@ -21,21 +21,65 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import me.him188.ani.app.data.models.preference.PlayerKernelConfig
+import me.him188.ani.app.data.models.preference.VideoEnhancementTier
 import org.openani.mediamp.MediampPlayer
 import kotlin.coroutines.CoroutineContext
 
+/**
+ * Video enhancement tiers, from the lightest to the heaviest shader chain. A platform offers the tiers in
+ * [VideoEnhancementController.supportedModes].
+ */
 enum class VideoEnhancementMode {
     OFF,
     PERFORMANCE,
+
+    /**
+     * A tier between [PERFORMANCE] and [QUALITY]. Platforms whose [QUALITY] chain already has this weight
+     * do not offer it and apply [QUALITY] instead.
+     */
+    BALANCED,
     QUALITY,
 }
 
 interface VideoEnhancementController : AutoCloseable {
+    /**
+     * The modes this player offers, in [VideoEnhancementMode] declaration order. Always contains
+     * [VideoEnhancementMode.OFF]. Defaults to every mode.
+     */
+    val supportedModes: List<VideoEnhancementMode> get() = VideoEnhancementMode.entries
+
+    /**
+     * The selected mode, always one of [supportedModes].
+     */
     val mode: StateFlow<VideoEnhancementMode>
 
+    /**
+     * Selects [mode]. A mode outside [supportedModes] selects its fallback, see [fallbackWithin].
+     */
     fun setMode(mode: VideoEnhancementMode)
 
     fun setViewportSize(width: Int, height: Int)
+}
+
+/**
+ * Returns this mode if [supportedModes] contains it, otherwise the supported mode closest in weight:
+ * [VideoEnhancementMode.BALANCED] falls back to [VideoEnhancementMode.QUALITY], and any other mode to
+ * [VideoEnhancementMode.OFF].
+ */
+fun VideoEnhancementMode.fallbackWithin(supportedModes: List<VideoEnhancementMode>): VideoEnhancementMode =
+    when {
+        this in supportedModes -> this
+        this == VideoEnhancementMode.BALANCED && VideoEnhancementMode.QUALITY in supportedModes ->
+            VideoEnhancementMode.QUALITY
+
+        else -> VideoEnhancementMode.OFF
+    }
+
+fun VideoEnhancementTier.toVideoEnhancementMode(): VideoEnhancementMode = when (this) {
+    VideoEnhancementTier.OFF -> VideoEnhancementMode.OFF
+    VideoEnhancementTier.PERFORMANCE -> VideoEnhancementMode.PERFORMANCE
+    VideoEnhancementTier.BALANCED -> VideoEnhancementMode.BALANCED
+    VideoEnhancementTier.QUALITY -> VideoEnhancementMode.QUALITY
 }
 
 expect fun createVideoEnhancementController(
@@ -46,8 +90,13 @@ expect fun createVideoEnhancementController(
 
 internal abstract class BaseVideoEnhancementController(
     protected val player: MediampPlayer,
+    final override val supportedModes: List<VideoEnhancementMode>,
     parentCoroutineContext: CoroutineContext,
 ) : VideoEnhancementController {
+    init {
+        require(VideoEnhancementMode.OFF in supportedModes) { "supportedModes must contain OFF" }
+    }
+
     private val controllerJob = SupervisorJob(parentCoroutineContext[Job])
     protected val scope = CoroutineScope(parentCoroutineContext + controllerJob + player.mainDispatcher)
     private val mutableMode = MutableStateFlow(VideoEnhancementMode.OFF)
@@ -69,7 +118,7 @@ internal abstract class BaseVideoEnhancementController(
     }
 
     final override fun setMode(mode: VideoEnhancementMode) {
-        mutableMode.value = mode
+        mutableMode.value = mode.fallbackWithin(supportedModes)
     }
 
     final override fun setViewportSize(width: Int, height: Int) {

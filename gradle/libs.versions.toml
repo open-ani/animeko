@@ -1,5 +1,6 @@
 [versions]
 zxing = "3.5.4"
+qrcode-kotlin = "4.5.0"
 kotlin = "2.5.0"
 android-gradle-plugin = "9.5.3"
 
@@ -92,7 +93,7 @@ posthog-android = "3.11.3"
 posthog-java = "1.2.0"
 onnxruntime = "1.22.0"
 openapi-generator = "7.13.0"
-mediamp = "0.6.0"
+mediamp = "0.7.2"
 sokkuri = "0.2.1" # 简繁转换 (OpenCC 的 KMP 移植, group: com.generalk1ng.sokkuri)
 libass-android = "0.5.0-beta01"
 compose-native-tray = "2.1.1"
@@ -130,6 +131,7 @@ aboutlibraries = { id = "com.mikepenz.aboutlibraries.plugin", version.ref = "abo
 
 [libraries]
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+qrcode-kotlin = { module = "io.github.g0dkar:qrcode-kotlin", version.ref = "qrcode-kotlin" }
 # Plugin libraries for build-logic.
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "android-gradle-plugin" }
 android-kotlin-multiplatform-library-gradle-plugin = { module = "com.android.kotlin.multiplatform.library:com.android.kotlin.multiplatform.library.gradle.plugin", version.ref = "android-gradle-plugin" }

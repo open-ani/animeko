@@ -35,6 +35,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmaku_load_failed
 import me.him188.ani.app.ui.lang.subject_episode_danmaku_list_empty
 import me.him188.ani.danmaku.ui.DanmakuPresentation
 import me.him188.ani.tv.ui.episode.components.TvPlayerPanelList
@@ -55,6 +56,7 @@ private enum class DanmakuListFocus : TvFocusKey { Empty }
 internal fun TvDanmakuListDialog(
     danmakuList: List<DanmakuPresentation>,
     loading: Boolean,
+    loadFailed: Boolean,
     focus: TvFocusScope,
     entryKey: TvFocusKey,
 ) {
@@ -118,7 +120,7 @@ internal fun TvDanmakuListDialog(
             }
         } else {
             TvOptionRow(
-                stringResource(Lang.subject_episode_danmaku_list_empty),
+                stringResource(if (loadFailed) Lang.danmaku_load_failed else Lang.subject_episode_danmaku_list_empty),
                 modifier = entryModifier.testTag("tv-danmaku-list-empty"),
                 onClick = {},
             )

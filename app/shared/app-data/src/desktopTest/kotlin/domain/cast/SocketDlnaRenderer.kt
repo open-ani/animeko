@@ -39,8 +39,14 @@ import kotlin.concurrent.thread
  * - 收到 Play 后像电视一样自己去取媒体, 取到的内容记在 [fetched].
  *
  * 播放位置按真实时间前进.
+ *
+ * @param avTransportControlUrl 描述文档里写的 AVTransport 控制地址. 相对地址以描述文档所在的 `/upnp/` 为基准.
+ * @param renderingControlUrl 描述文档里写的 RenderingControl 控制地址.
  */
-internal class SocketDlnaRenderer : AutoCloseable {
+internal class SocketDlnaRenderer(
+    private val avTransportControlUrl: String = "control/avt",
+    private val renderingControlUrl: String = "/upnp/control/rc",
+) : AutoCloseable {
     class SoapCall(val service: String, val action: String, val arguments: Map<String, String>)
 
     /** 渲染器取媒体的一次请求的结果. */
@@ -99,15 +105,23 @@ internal class SocketDlnaRenderer : AutoCloseable {
 
     // ---------- HTTP ----------
 
+    /** 控制请求应当发到的路径. */
+    private fun controlPath(controlUrl: String) = if (controlUrl.startsWith("/")) controlUrl else "/upnp/$controlUrl"
+
     private fun handle(exchange: HttpExchange) {
         try {
-            val path = exchange.requestURI.path
+            // 不解码, 按请求行里的原样比较
+            val path = exchange.requestURI.rawPath
             when {
                 exchange.requestMethod == "GET" && path == "/upnp/description.xml" ->
                     exchange.respond(200, description())
 
-                exchange.requestMethod == "POST" && path == "/upnp/control/avt" -> control(exchange, AV_TRANSPORT)
-                exchange.requestMethod == "POST" && path == "/upnp/control/rc" -> control(exchange, RENDERING_CONTROL)
+                exchange.requestMethod == "POST" && path == controlPath(avTransportControlUrl) ->
+                    control(exchange, AV_TRANSPORT)
+
+                exchange.requestMethod == "POST" && path == controlPath(renderingControlUrl) ->
+                    control(exchange, RENDERING_CONTROL)
+
                 else -> exchange.respond(404, "")
             }
         } catch (e: Throwable) {
@@ -140,12 +154,12 @@ internal class SocketDlnaRenderer : AutoCloseable {
               <service>
                 <serviceType>$AV_TRANSPORT</serviceType>
                 <serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>
-                <controlURL>control/avt</controlURL>
+                <controlURL>$avTransportControlUrl</controlURL>
               </service>
               <service>
                 <serviceType>$RENDERING_CONTROL</serviceType>
                 <serviceId>urn:upnp-org:serviceId:RenderingControl</serviceId>
-                <controlURL>/upnp/control/rc</controlURL>
+                <controlURL>$renderingControlUrl</controlURL>
               </service>
             </serviceList>
           </device>

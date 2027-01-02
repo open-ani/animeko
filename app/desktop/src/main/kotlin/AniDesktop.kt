@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -42,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -106,6 +108,7 @@ import me.him188.ani.app.ui.foundation.navigation.LocalOnBackPressedDispatcherOw
 import me.him188.ani.app.ui.foundation.navigation.OnBackPressedDispatcher
 import me.him188.ani.app.ui.foundation.navigation.SkikoOnBackPressedDispatcherOwner
 import me.him188.ani.app.ui.foundation.navigation.BackKeyEventHandler
+import me.him188.ani.app.ui.foundation.rememberRetryingClipboard
 import me.him188.ani.app.ui.foundation.theme.AniThemeDefaults
 import me.him188.ani.app.ui.foundation.theme.LocalSystemDarkThemeOverride
 import me.him188.ani.app.ui.foundation.theme.LocalThemeSettings
@@ -119,6 +122,9 @@ import me.him188.ani.app.ui.main.AniAppContent
 import me.him188.ani.app.ui.update.InstallPackageDropDialogs
 import me.him188.ani.app.ui.update.rememberDropInstallPackageState
 import me.him188.ani.app.ui.update.rememberInstallPackageDropHandler
+import me.him188.ani.app.videoplayer.player.MpvRuntimeDiagnostics
+import me.him188.ani.app.videoplayer.player.MpvRuntimeStatus
+import me.him188.ani.app.videoplayer.player.createMpvRuntimeFailure
 import me.him188.ani.desktop.generated.resources.Res
 import me.him188.ani.desktop.generated.resources.a_round
 import me.him188.ani.utils.analytics.Analytics
@@ -165,17 +171,19 @@ object AniDesktop {
         System.setProperty("native.encoding", "UTF-8")
     }
 
-    private fun prepareMpvLibraries(composeResDir: String) {
+    /**
+     * 加载 mpv 运行时, 并把结果记到 [status]. 加载失败时按清单逐个加载原生库做诊断, 播放页据此显示原因, 不创建播放器.
+     */
+    private fun prepareMpvLibraries(composeResDir: String, status: MpvRuntimeStatus) {
+        // mediamp composite 开发时直接加载本地编译的 JNI wrapper (见 local.properties 的 ani.build.mediamp.mpv.devNativeDir).
+        // 从 IDE 运行时 mediamp 把 classpath 上的运行时解压到临时目录, 目录未知, 为 null.
+        val runtimeDirectory = System.getProperty("mediamp.mpv.dev.native.dir")
+            ?: composeResDir.takeIf { currentProcessName()?.contains("java") != true }
         try {
-            val devNativeDir = System.getProperty("mediamp.mpv.dev.native.dir")
-            if (devNativeDir != null) {
-                // mediamp composite 开发: 直接加载本地编译的 JNI wrapper (见 local.properties
-                // 的 ani.build.mediamp.mpv.devNativeDir)
-                MPVHandle.setRuntimeLibraryDirectory(devNativeDir, false)
-            } else if (currentProcessName()?.contains("java") == true) {
-                MPVHandle.useDefaultRuntimeLibraryDirectory()
+            if (runtimeDirectory != null) {
+                MPVHandle.setRuntimeLibraryDirectory(runtimeDirectory, false)
             } else {
-                MPVHandle.setRuntimeLibraryDirectory(composeResDir, false)
+                MPVHandle.useDefaultRuntimeLibraryDirectory()
             }
             val mpvLogger = logger<MPVHandle>()
             // mpv_log_level in https://github.com/mpv-player/mpv/blob/master/include/mpv/client.h
@@ -195,8 +203,24 @@ object AniDesktop {
                 }
             }
             logger.info { "mediampv is loaded." }
+            status.markAvailable()
         } catch (e: Throwable) {
             logger.error(e) { "Failed to load libmpv component of mediamp." }
+            val diagnosis = runtimeDirectory?.let { directory ->
+                runCatching { MpvRuntimeDiagnostics.diagnose(File(directory)) }
+                    .onFailure { logger.error(it) { "Failed to diagnose the mpv runtime." } }
+                    .getOrNull()
+            }
+            if (diagnosis != null) {
+                val loadFailure = diagnosis.loadFailure
+                logger.error {
+                    "mpv runtime diagnosis: directory=${diagnosis.runtimeDirectory.absolutePath}, " +
+                            "missing=${diagnosis.missingFiles}, " +
+                            "firstLoadFailure=${loadFailure?.fileName}, " +
+                            "code=${loadFailure?.error?.code}, message=${loadFailure?.describeError()}"
+                }
+            }
+            status.markUnavailable(createMpvRuntimeFailure(e, diagnosis, currentAniBuildConfig.versionName))
         }
     }
 
@@ -248,6 +272,9 @@ object AniDesktop {
         val logsDir = dataDir.resolve("logs").toFile().apply { mkdirs() }
 
         Log4j2Config.configureLogging(logsDir)
+        Thread.setDefaultUncaughtExceptionHandler(
+            LoggingUncaughtExceptionHandler(Thread.getDefaultUncaughtExceptionHandler()),
+        )
 
         if (AniBuildConfigDesktop.isDebug) {
             logger.info { "Debug mode enabled" }
@@ -399,13 +426,24 @@ object AniDesktop {
             // Load anitorrent libraries before JCEF, so they won't load at the same time.
             // We suspect concurrent loading of native libraries may cause some issues #1121.
 
+            // mpv 的 native 库先于 JCEF 加载, 两者不同时加载. mpv 不使用代理, 在读取代理设置之前加载:
+            // 读取失败时播放页仍然拿到 mpv 的加载结果, 不会一直显示加载中.
+            val mpvRuntimeStatus = koin.koin.get<MpvRuntimeStatus>()
+            try {
+                mpvRuntimeStatus.trackLoading(currentAniBuildConfig.versionName) {
+                    withContext(Dispatchers.IO) {
+                        prepareMpvLibraries(composeResDir, mpvRuntimeStatus)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // trackLoading 已把 mpv 标记为不可用, 播放页显示这个异常. JCEF 照常初始化.
+                logger.error(e) { "Failed to load the mpv runtime." }
+            }
+
             val proxySettings = koin.koin.get<ProxyProvider>()
                 .proxy.first()
-
-            // mpv 的 native 库先于 JCEF 加载, 两者不同时加载.
-            withContext(Dispatchers.IO) {
-                prepareMpvLibraries(composeResDir)
-            }
 
             logger.info { "[JCEF init] initializing AniCefApp." }
             AniCefApp.initialize(
@@ -414,6 +452,7 @@ object AniDesktop {
                 proxyServer = proxySettings?.url,
                 proxyAuthUsername = proxySettings?.authorization?.username,
                 proxyAuthPassword = proxySettings?.authorization?.password,
+                proxyBypassHosts = proxySettings?.bypassHosts.orEmpty(),
             )
             logger.info { "[JCEF init] AniCefApp is initialized." }
         }
@@ -547,6 +586,8 @@ object AniDesktop {
                     SkikoOnBackPressedDispatcherOwner(backPressedDispatcher, lifecycleOwner)
                 }
 
+                trayState.TrackWindowComposition()
+
                 DisposableEffect(Unit) {
                     window.extendedState = window.extendedState and Frame.ICONIFIED.inv()
                     window.toFront()
@@ -575,6 +616,7 @@ object AniDesktop {
                 }
                 CompositionLocalProvider(
                     LocalContext provides context,
+                    LocalClipboard provides rememberRetryingClipboard(),
                     LocalWindowState provides windowState,
                     LocalPlatformWindow provides remember(window.windowHandle, this, platform, windowState) {
                         PlatformWindow(

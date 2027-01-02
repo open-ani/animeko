@@ -96,6 +96,12 @@ class MediaSelectorFilterSortAlgorithm {
         // 拆分季的后半: 站点页面可能合并整季或接着前半编号, 按页面的编号方式对集
         val splitSeasonMatcher = if (episodeMatch != null) SplitSeasonEpisodeMatcher.create(context, list) else null
 
+        // 服务端下发的站点页名. 页名与它相同的页面属于这个条目, 但它不并入条目名参与包含或相似匹配:
+        // 站点可能直接用系列名称呼剧场版, OVA 可能列在正篇的页面上, 这样的名字是整个系列所有页名的子串.
+        val sourceNames = subjectInfo?.sourceNames?.names.orEmpty()
+        val sourceNamePages = NormalizedNames(sourceNames.map { it.name })
+        val mappedSourceNamePages = NormalizedNames(sourceNames.filter { it.episodes != null }.map { it.name })
+
         val mediaListFilterContext = if (subjectInfo != null && episodeInfo != null) {
             MediaListFilterContext(
                 subjectNames = subjectInfo.allNames.toSet(),
@@ -114,13 +120,13 @@ class MediaSelectorFilterSortAlgorithm {
             )
         } else null
 
-        val subjectNames = NormalizedNames(context.subjectInfo?.allNames.orEmpty())
+        val subjectNames = NormalizedNames(context.subjectInfo?.allNames.orEmpty() + sourceNamePages.names)
         val seriesSubjectNames = NormalizedNames(context.subjectSeriesInfo?.seriesSubjectNamesWithoutSelf.orEmpty().toList())
 
         return list.map { media ->
             filterMedia(
                 media, preference, settings, context, mediaListFilterContext, seasonFilterContext, episodeMatch, splitSeasonMatcher,
-                subjectNames, seriesSubjectNames,
+                subjectNames, seriesSubjectNames, sourceNamePages, mappedSourceNamePages,
             )
         }
     }
@@ -144,6 +150,8 @@ class MediaSelectorFilterSortAlgorithm {
         }
 
         fun anyEquals(normalizedName: String): Boolean = firstEqualOrNull(normalizedName) != null
+
+        fun isEmpty(): Boolean = names.isEmpty()
     }
 
     /**
@@ -178,6 +186,13 @@ class MediaSelectorFilterSortAlgorithm {
             if (nameForSpecial != null && MediaListFilters.specialContains(media.originalTitle, nameForSpecial)) return true
             return false
         }
+
+        /**
+         * 资源的剧集范围已经是条目的序号 (数据源按服务端下发的映射对过集) 时的匹配: 只认 sort.
+         * 这样的页面与别的条目共用, 按 ep 或特别篇同号放宽会选到别的条目的集.
+         */
+        fun matchesAssigned(media: Media): Boolean =
+            media.episodeRange?.contains(sort, allowSeason = false, allowSpecial = false) == true
     }
 
     @Suppress("PrivatePropertyName")
@@ -200,14 +215,23 @@ class MediaSelectorFilterSortAlgorithm {
         splitSeasonMatcher: SplitSeasonEpisodeMatcher?,
         subjectNames: NormalizedNames,
         seriesSubjectNames: NormalizedNames,
+        sourceNamePages: NormalizedNames,
+        mappedSourceNamePages: NormalizedNames,
     ): MaybeExcludedMedia {
         val mediaSubjectName = media.properties.subjectName
         val mediaSubjectNameOrOriginalTitle = mediaSubjectName ?: media.originalTitle
-        val splitSeasonMatch = splitSeasonMatcher?.match(media)
         // 大部分资源在前面的规则就被排除了, 用到时才处理
         val normalizedMediaSubjectName by lazy(LazyThreadSafetyMode.NONE) {
             MediaListFilters.normalizeForCompare(mediaSubjectNameOrOriginalTitle)
         }
+        // 页名是服务端下发的名字: 这个页面属于本条目已经核实过
+        val isSourceNamePage = !sourceNamePages.isEmpty() && media.kind == MediaSourceKind.WEB && mediaSubjectName != null &&
+                sourceNamePages.anyEquals(normalizedMediaSubjectName)
+        // 共用页面上的集, 数据源已经按下发的映射对到了条目的剧集上, 资源的剧集范围就是条目的序号
+        val isAssignedPage = isSourceNamePage && mappedSourceNamePages.anyEquals(normalizedMediaSubjectName)
+        // 专属页面仍然按拆分季的规则对集: 下发的名字只说明页面是谁的, 不说明它怎么编号 (接着前半编, 或者合并了整季).
+        // SplitSeasonEpisodeMatcher 把这些名字当作当前条目自己的名字.
+        val splitSeasonMatch = if (isAssignedPage) null else splitSeasonMatcher?.match(media)
 
         // 由下面实现调用, 方便创建 MaybeExcludedMedia
         fun include(): MaybeExcludedMedia {
@@ -232,7 +256,11 @@ class MediaSelectorFilterSortAlgorithm {
             if (splitSeasonMatch?.pageKind == SplitSeasonPageMatcher.PageKind.OTHER_SEASON) {
                 return exclude(MediaExclusionReason.FromSeriesSeason)
             }
-            val matches = splitSeasonMatch?.matched ?: episodeMatch.matches(media)
+            val matches = if (isAssignedPage) {
+                episodeMatch.matchesAssigned(media)
+            } else {
+                splitSeasonMatch?.matched ?: episodeMatch.matches(media)
+            }
             if (!matches) return exclude(MediaExclusionReason.EpisodeMismatch(media.episodeRange))
         }
 
@@ -314,7 +342,7 @@ class MediaSelectorFilterSortAlgorithm {
             }
         }
 
-        if (mediaListFilterContext != null) {
+        if (mediaListFilterContext != null && !isSourceNamePage) {
             val allow = when (media.kind) {
                 MediaSourceKind.WEB -> {
                     with(MediaListFilters.ContainsSubjectName) {

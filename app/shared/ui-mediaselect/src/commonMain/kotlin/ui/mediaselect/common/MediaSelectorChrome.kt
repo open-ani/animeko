@@ -24,6 +24,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SearchBarDefaults
@@ -53,6 +55,7 @@ import me.him188.ani.app.ui.lang.media_selector_mode_bt
 import me.him188.ani.app.ui.lang.media_selector_mode_manual
 import me.him188.ani.app.ui.lang.media_selector_mode_menu
 import me.him188.ani.app.ui.lang.media_selector_search_hint
+import me.him188.ani.app.ui.lang.media_selector_use_local_file
 import me.him188.ani.app.ui.lang.media_selector_watching_prefix
 import me.him188.ani.app.ui.mediaselect.MediaSelectorMode
 import me.him188.ani.app.ui.mediaselect.WatchingEpisode
@@ -64,6 +67,8 @@ import org.jetbrains.compose.resources.stringResource
  *
  * @param showBt 会话内有 BT 源时为 true (`sourceResults.btSources.isNotEmpty()`); false 时菜单不出现 BT 项.
  * @param showManual 宿主没有手动查找状态时传 false, 菜单不出现 MANUAL 项.
+ * @param onRequestLocalFile 点了「使用本地视频文件」; null 时菜单不出现此项 (宿主没有文件选择器). 它不是一种模式,
+ * 放在分隔线之后: 自动匹配页也有同样的按钮, 但排在所有源之后, 源多时要滚动才看得到.
  */
 @Composable
 fun MediaSelectorModeChip(
@@ -73,6 +78,7 @@ fun MediaSelectorModeChip(
     showBt: Boolean = true,
     showManual: Boolean = true,
     enabled: Boolean = true,
+    onRequestLocalFile: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val menuText = stringResource(Lang.media_selector_mode_menu)
@@ -100,6 +106,17 @@ fun MediaSelectorModeChip(
                         onModeChange(item)
                     },
                     modifier = Modifier.testTag(MediaSelectorChromeTestTags.modeItem(item)),
+                )
+            }
+            if (onRequestLocalFile != null) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                DropdownMenuItem(
+                    text = { Text(stringResource(Lang.media_selector_use_local_file)) },
+                    onClick = {
+                        expanded = false
+                        onRequestLocalFile()
+                    },
+                    modifier = Modifier.testTag(MediaSelectorChromeTestTags.LOCAL_FILE_ITEM),
                 )
             }
         }
@@ -227,5 +244,6 @@ fun MediaSelectorSearchField(
 object MediaSelectorChromeTestTags {
     const val MODE_CHIP = "media_selector_mode_chip"
     fun modeItem(mode: MediaSelectorMode) = "media_selector_mode_item_${mode.name}"
+    const val LOCAL_FILE_ITEM = "media_selector_local_file_item"
     const val WATCHING = "media_selector_watching"
 }

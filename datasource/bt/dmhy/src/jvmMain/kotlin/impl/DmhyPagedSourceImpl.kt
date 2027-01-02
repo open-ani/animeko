@@ -38,19 +38,19 @@ class DmhyPagedSourceImpl(
             noMorePages()
             return emptyList()
         }
-        val (_, rawResults) = network.list(
+        val response = network.list(
             page = page,
             keyword = keyword,
             sortId = getCategoryId(),
             teamId = query.alliance?.id,
             orderId = query.ordering?.id,
         )
-        fetchedCount += rawResults.size
+        fetchedCount += response.list.size
         if (fetchedCount >= MAX_SEARCH_RESULTS) {
             logger.info { "Search '$keyword' reached $fetchedCount results at page $page, stop paging" }
             noMorePages()
         }
-        val results = rawResults.mapNotNull { topic ->
+        val results = response.list.mapNotNull { topic ->
             Topic(
                 topicId = topic.id,
                 publishedTimeMillis = topic.publishedTimeMillis,
@@ -68,9 +68,8 @@ class DmhyPagedSourceImpl(
         }.filter {
             query.allowAny || query.matches(it, allowEpMatch = false)
         }
-        if (results.none()) {
+        if (!response.hasNextPage || results.isEmpty()) {
             noMorePages()
-            return emptyList()
         }
         return results
     }

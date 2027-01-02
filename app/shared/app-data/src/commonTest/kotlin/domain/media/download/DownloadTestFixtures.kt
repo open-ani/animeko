@@ -28,7 +28,9 @@ import me.him188.ani.datasources.api.Media
 import me.him188.ani.datasources.api.MediaCacheMetadata
 import me.him188.ani.datasources.api.source.MediaSource
 import me.him188.ani.datasources.api.topic.EpisodeRange
+import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.datasources.api.topic.ResourceLocation
+import kotlin.time.Clock
 
 /**
  * 下载测试用的缓存记录. 记录 [pause] 与 [resume] 的调用次数, 并允许在状态改变前插入挂起逻辑, 以模拟耗时或失败的操作.
@@ -38,6 +40,20 @@ internal class DownloadTestCache(
     metadata: MediaCacheMetadata,
 ) : TestMediaCache(media, metadata) {
     override val canPlay = MutableStateFlow(true)
+
+    override val liveDownloadSpeed = MutableStateFlow<FileSize?>(null)
+
+    override val queuePosition = MutableStateFlow<Int?>(null)
+
+    /**
+     * 最近一次 [setQueueOrder] 设置的顺序.
+     */
+    var queueOrder: Long? = null
+        private set
+
+    override suspend fun setQueueOrder(order: Long) {
+        queueOrder = order
+    }
 
     var pauseCalls = 0
         private set
@@ -88,13 +104,19 @@ internal class FailingStatsCache(
     }
 }
 
-internal fun testMetadata(episodeId: Int, subjectId: Int = 1): MediaCacheMetadata = MediaCacheMetadata(
-    subjectId = subjectId.toString(),
-    episodeId = episodeId.toString(),
-    subjectNames = listOf("Subject"),
-    episodeSort = EpisodeSort(episodeId),
-    episodeName = "Episode $episodeId",
-)
+internal fun testMetadata(
+    episodeId: Int,
+    subjectId: Int = 1,
+    creationTime: Long = Clock.System.now().toEpochMilliseconds(),
+): MediaCacheMetadata =
+    MediaCacheMetadata(
+        subjectId = subjectId.toString(),
+        episodeId = episodeId.toString(),
+        subjectNames = listOf("Subject"),
+        episodeSort = EpisodeSort(episodeId),
+        episodeName = "Episode $episodeId",
+        creationTime = creationTime,
+    )
 
 /**
  * @param id 决定资源 id, 也是默认的剧集 id. [id] 与 [subjectId] 都相同的两条记录拥有相同的 [MediaCache.cacheId].
@@ -105,11 +127,12 @@ internal fun testDownload(
     subjectId: Int = 1,
     range: EpisodeRange? = null,
     episodeId: Int = id,
+    creationTime: Long = Clock.System.now().toEpochMilliseconds(),
 ): DownloadTestCache {
     val media = TestMediaList.first().copy(mediaId = "media-$id", episodeRange = range)
     return DownloadTestCache(
         CachedMedia(media, "test-storage", ResourceLocation.LocalFile("/download-$id")),
-        testMetadata(episodeId, subjectId),
+        testMetadata(episodeId, subjectId, creationTime),
     )
 }
 

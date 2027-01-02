@@ -24,4 +24,9 @@ class MpvBufferOptionsTest {
         assertEquals((96L * 1024 * 1024).toString(), options["demuxer-max-bytes"])
         assertEquals(options["demuxer-max-bytes"], options["demuxer-max-back-bytes"])
     }
+
+    @Test
+    fun `playback resumes after three seconds of buffered data`() {
+        assertEquals("3", mpvBufferOptions()["cache-pause-wait"])
+    }
 }

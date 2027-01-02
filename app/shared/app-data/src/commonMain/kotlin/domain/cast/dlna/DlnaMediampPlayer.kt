@@ -67,7 +67,8 @@ import kotlin.time.Duration.Companion.seconds
  * 播放状态机由 [AbstractMediampPlayer] 提供, 这里把它的命令翻译成 AVTransport 动作, 并把设备的状态报告给它:
  *
  * - **打开** ([openImpl]): 经 [CastMediaPublisher] 得到设备能取到的地址, `SetAVTransportURI` + `Play`,
- *   等设备真正开始播放后才算打开成功, 设备播不了的媒体因此在打开阶段就失败.
+ *   等设备上报播放后才算打开成功. 规范的设备播不了媒体时在这里失败; 另一些设备先上报播放, 取到数据后才停下,
+ *   它们的失败在播放中发现.
  * - **播放中**: 设备不主动通知状态 (不订阅 UPnP 事件: 那需要设备回连本机, 且各厂商实现参差),
  *   每个会话一个协程每隔 [pollInterval] 查询一次传输状态与位置. 用户用电视遥控器暂停、设备播完、设备被关掉,
  *   都是在轮询中发现的.
@@ -85,7 +86,7 @@ internal class DlnaMediampPlayer(
     parentCoroutineContext: CoroutineContext,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
-    private val resolveLocalAddress: suspend (remoteHost: String) -> String? = ::localAddressFor,
+    private val resolveLocalAddress: suspend (device: CastDevice) -> String? = ::localAddressFor,
     private val pollInterval: Duration = 1.seconds,
 ) : AbstractMediampPlayer(parentCoroutineContext, mainDispatcher, releaseDispatcher = ioDispatcher), CastMediampPlayer {
     override val device: CastDevice get() = renderer.device
@@ -97,6 +98,9 @@ internal class DlnaMediampPlayer(
 
     private val _isRelaying = MutableStateFlow(false)
     override val isRelaying: StateFlow<Boolean> = _isRelaying.asStateFlow()
+
+    private val _hasDanmaku = MutableStateFlow(false)
+    override val hasDanmaku: StateFlow<Boolean> = _hasDanmaku.asStateFlow()
 
     private val _volume = MutableStateFlow<Int?>(null)
     override val volume: StateFlow<Int?> = _volume.asStateFlow()
@@ -128,7 +132,7 @@ internal class DlnaMediampPlayer(
     ): OpenResult = withContext(ioDispatcher) {
         val options = mediaOptions
         val title = options.title ?: data.filenameOrNull ?: device.name
-        val localAddress = resolveLocalAddress(device.host) ?: throw PlaybackException(
+        val localAddress = resolveLocalAddress(device) ?: throw PlaybackException(
             PlaybackErrorCode.IO,
             "Cannot determine the local address to reach ${device.host}",
             CastDeviceUnreachableException("No route to ${device.host}"),
@@ -140,13 +144,16 @@ internal class DlnaMediampPlayer(
         }
         try {
             val newSession = Session(session, media, title, playWhenReady)
-            logger.info { "Casting to ${device.name}: ${media.uri} (relayed=${media.isRelayed})" }
+            logger.info {
+                "Casting to ${device.name}: ${media.uri} (relayed=${media.isRelayed}, danmaku=${media.hasDanmaku})"
+            }
             rendererLock.withLock {
                 loadedOnDevice = true
                 newSession.load(startPositionMillis, playWhenReady)
                 refreshVolume()
             }
             _isRelaying.value = media.isRelayed
+            _hasDanmaku.value = media.hasDanmaku
             this@DlnaMediampPlayer.session = newSession
             newSession.job = scope.launch { newSession.loop() }
             OpenResult(
@@ -197,6 +204,7 @@ internal class DlnaMediampPlayer(
     override fun stopImpl() {
         session = null
         _isRelaying.value = false
+        _hasDanmaku.value = false
         if (!loadedOnDevice) return
         loadedOnDevice = false
         // UNDISPATCHED: 在返回前就排进 rendererLock 的队列, 之后发起的打开一定排在它后面
@@ -267,6 +275,28 @@ internal class DlnaMediampPlayer(
         var durationMillis: Long? = null
         private var lastPositionMillis = 0L
 
+        /** 起播位置. 设备确实从这里播下去之前保留, 见 [restoreStartPosition]. */
+        private var pendingStartPositionMillis: Long? = null
+        private var startSeekAttempts = 0
+
+        /** 设备上报过位置. 有的设备不上报 (`NOT_IMPLEMENTED`), 对它们无从判断是否播放过. */
+        private var reportsPosition = false
+
+        /** 最近一次跳转之后设备上报的第一个位置, 之后的位置与它比较. */
+        private var baselinePositionMillis: Long? = null
+
+        /**
+         * 设备确实播放过这个媒体: 它上报的位置自己变化过. 传输状态不能作为依据,
+         * 一部分设备在媒体加载完成之前就上报 `PLAYING`.
+         */
+        private var playbackObserved = false
+
+        /** 设备上报着播放, 位置却还没有动过的查询次数. */
+        private var unstartedPolls = 0
+
+        /** 已上报播放失败, 会话结束. */
+        private var failed = false
+
         /**
          * 设备已停止播放这个媒体: 播完了, 或者被设备一侧停止 (用户按了返回, 其他应用占用了设备).
          * 此时再次播放要重新加载, 从 [lastPositionMillis] 继续.
@@ -286,6 +316,11 @@ internal class DlnaMediampPlayer(
          * @throws PlaybackException 设备接受了地址但没能播放
          */
         suspend fun load(startPositionMillis: Long, playWhenReady: Boolean) {
+            pendingStartPositionMillis = null
+            reportsPosition = false
+            baselinePositionMillis = null
+            playbackObserved = false
+            unstartedPolls = 0
             try {
                 renderer.stop()
             } catch (_: DlnaActionException) {
@@ -300,11 +335,16 @@ internal class DlnaMediampPlayer(
             }
             renderer.play()
             awaitStarted()
-            updateDuration(runCatchingAction { renderer.getPositionInfo() })
+            val info = runCatchingAction { renderer.getPositionInfo() }
+            updateDuration(info)
+            info?.positionMillis?.let(::observePosition)
             if (startPositionMillis > 0) {
                 // 不支持跳转的媒体从头播放
                 runCatchingAction { renderer.seek(startPositionMillis) }
+                baselinePositionMillis = null
                 lastPositionMillis = startPositionMillis
+                pendingStartPositionMillis = startPositionMillis
+                startSeekAttempts = 1
             }
             if (!playWhenReady) {
                 runCatchingAction { renderer.pause() }
@@ -337,7 +377,8 @@ internal class DlnaMediampPlayer(
         }
 
         /**
-         * 会话的主循环: 依次执行命令, 没有命令时每隔 [pollInterval] 查询一次设备状态. 设备持续不可达时上报错误并结束.
+         * 会话的主循环: 依次执行命令, 没有命令时每隔 [pollInterval] 查询一次设备状态.
+         * 设备持续不可达, 或设备没能播放这个媒体时, 上报错误并结束.
          */
         suspend fun loop() {
             var pending: Command? = null
@@ -364,6 +405,7 @@ internal class DlnaMediampPlayer(
                 try {
                     rendererLock.withLock { execute(command) }
                     consecutiveFailures = 0
+                    if (failed) return
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: IOException) {
@@ -416,21 +458,33 @@ internal class DlnaMediampPlayer(
                 )
                 return
             }
+            // 用户自己选了位置, 起播位置不再作数
+            pendingStartPositionMillis = null
             var landed = lastPositionMillis
             var state: DlnaTransportState? = null
             try {
-                renderer.seek(positionMillis)
-                landed = positionMillis
-                // 设备定位需要时间, 等它上报的位置落到目标附近再算完成, 否则进度条会先跳回旧位置
-                var waited = Duration.ZERO
-                while (waited < SEEK_SETTLE_TIMEOUT) {
-                    delay(SEEK_POLL_INTERVAL)
-                    waited += SEEK_POLL_INTERVAL
-                    val reported = renderer.getPositionInfo().positionMillis ?: continue
-                    if (abs(reported - positionMillis) <= SEEK_TOLERANCE_MILLIS) {
-                        landed = reported
-                        break
+                for (attempt in 1..MAX_SEEK_ATTEMPTS) {
+                    renderer.seek(positionMillis)
+                    baselinePositionMillis = null
+                    landed = positionMillis
+                    // 设备定位需要时间, 等它上报的位置落到目标附近再算完成, 否则进度条会先跳回旧位置
+                    var waited = Duration.ZERO
+                    var firstReported: Long? = null
+                    var reported: Long? = null
+                    while (waited < SEEK_SETTLE_TIMEOUT) {
+                        delay(SEEK_POLL_INTERVAL)
+                        waited += SEEK_POLL_INTERVAL
+                        reported = renderer.getPositionInfo().positionMillis ?: continue
+                        if (firstReported == null) firstReported = reported
+                        if (abs(reported - positionMillis) <= SEEK_TOLERANCE_MILLIS) break
                     }
+                    if (reported == null || firstReported == null) break // 设备不上报位置, 无从核对
+                    val distance = abs(reported - positionMillis)
+                    if (distance <= SEEK_TOLERANCE_MILLIS) landed = reported
+                    // 位置停着不动是设备还在缓冲目标处的数据; 位置在别处继续前进, 才是这次跳转被丢掉了
+                    // (媒体还没加载完时收到的跳转会这样), 再跳一次
+                    if (distance <= LOST_SEEK_DISTANCE_MILLIS || reported <= firstReported) break
+                    logger.info { "${device.name} plays on at ${reported}ms after seeking to ${positionMillis}ms" }
                 }
                 state = renderer.getTransportState()
             } catch (e: CancellationException) {
@@ -445,7 +499,8 @@ internal class DlnaMediampPlayer(
         }
 
         private suspend fun poll() {
-            val state = renderer.getTransportState()
+            val transport = renderer.getTransportInfo()
+            val state = transport.state
             val info = runCatchingAction { renderer.getPositionInfo() }
             updateDuration(info)
             if (++pollCount % VOLUME_REFRESH_POLLS == 0) refreshVolume()
@@ -453,12 +508,16 @@ internal class DlnaMediampPlayer(
             when (state) {
                 DlnaTransportState.PLAYING -> {
                     stopped = false
-                    reportPosition(info)
+                    if (!restoreStartPosition(info)) reportPosition(info)
+                    if (neverStartedInTime()) {
+                        fail("did not start playback in time")
+                        return
+                    }
                     handle.reportTransport(snapshotOf(state))
                 }
 
                 DlnaTransportState.PAUSED -> {
-                    reportPosition(info)
+                    if (!restoreStartPosition(info)) reportPosition(info)
                     // 一部分设备播完后停在暂停状态而不是停止
                     if (desiredPlayWhenReady && isNearEnd()) {
                         stopped = true
@@ -473,9 +532,23 @@ internal class DlnaMediampPlayer(
                 DlnaTransportState.STOPPED, DlnaTransportState.NO_MEDIA -> {
                     if (!stopped) {
                         stopped = true
-                        if (isNearEnd()) {
-                            handle.notifyEnded()
-                            return
+                        when {
+                            // 要求了播放, 设备却没播过就停了: 它播不了这个媒体. 先于播完的判断,
+                            // 因为这时的时长可能还是上一个媒体留下的
+                            stoppedBeforePlaying() -> {
+                                fail("could not play the media")
+                                return
+                            }
+
+                            isNearEnd() -> {
+                                handle.notifyEnded()
+                                return
+                            }
+
+                            transport.errorOccurred -> {
+                                fail("could not play the media")
+                                return
+                            }
                         }
                         logger.info { "${device.name} stopped playback at ${lastPositionMillis}ms" }
                     }
@@ -489,8 +562,67 @@ internal class DlnaMediampPlayer(
 
         private fun reportPosition(info: DlnaPositionInfo?) {
             val position = info?.positionMillis ?: return
+            observePosition(position)
             lastPositionMillis = position
             handle.notifyPosition(position)
+        }
+
+        private fun observePosition(positionMillis: Long) {
+            reportsPosition = true
+            val baseline = baselinePositionMillis
+            if (baseline == null) {
+                baselinePositionMillis = positionMillis
+            } else if (positionMillis != baseline) {
+                playbackObserved = true
+            }
+        }
+
+        /**
+         * 设备在媒体加载完成之前收到的跳转可能被它丢掉: 应答成功, 却从头播放.
+         * 在设备确实从起播位置播下去之前, 发现它在远早于起播位置的地方播放, 就再跳一次.
+         *
+         * @return 设备还没有到起播位置, 这一次查询到的位置不上报, 进度条因此停在起播位置而不是跳回开头.
+         */
+        private suspend fun restoreStartPosition(info: DlnaPositionInfo?): Boolean {
+            val target = pendingStartPositionMillis ?: return false
+            val position = info?.positionMillis ?: return false
+            observePosition(position)
+            when {
+                // 位置越过了起播位置, 设备是从那里播下来的.
+                // 位置恰好等于起播位置时还不能确认: 一部分设备只是把跳转的目标当作位置报了回来
+                position > target -> pendingStartPositionMillis = null
+
+                position < target - LOST_SEEK_DISTANCE_MILLIS -> {
+                    // 位置动过才说明媒体加载完了; 在那之前再跳也一样会被丢掉
+                    if (!playbackObserved) return true
+                    if (startSeekAttempts >= MAX_START_SEEK_ATTEMPTS) {
+                        // 设备不能跳转这个媒体, 就从它所在的位置播放
+                        pendingStartPositionMillis = null
+                        return false
+                    }
+                    startSeekAttempts++
+                    logger.info { "${device.name} plays from ${position}ms instead of ${target}ms, seeking again" }
+                    runCatchingAction { renderer.seek(target) }
+                    baselinePositionMillis = null
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun stoppedBeforePlaying(): Boolean = desiredPlayWhenReady && reportsPosition && !playbackObserved
+
+        /**
+         * 一部分设备播不了媒体时既不停止也不报错, 一直上报播放而位置不动. 等够 [START_TIMEOUT] 仍然如此就算失败.
+         */
+        private fun neverStartedInTime(): Boolean {
+            if (playbackObserved || !reportsPosition || !desiredPlayWhenReady) return false
+            return pollInterval * ++unstartedPolls >= START_TIMEOUT
+        }
+
+        private fun fail(reason: String) {
+            failed = true
+            handle.notifyError(PlaybackException(PlaybackErrorCode.IO, "${device.name} $reason"))
         }
 
         private fun updateDuration(info: DlnaPositionInfo?) {
@@ -543,6 +675,18 @@ internal class DlnaMediampPlayer(
         val SEEK_SETTLE_TIMEOUT = 3.seconds
         val SEEK_POLL_INTERVAL = 300.milliseconds
         const val SEEK_TOLERANCE_MILLIS = 3_000L
+
+        /**
+         * 设备的位置离跳转的目标这么远, 才认为这次跳转被丢掉了. 设备跳转后会落在目标之前的关键帧或分片开头,
+         * HLS 的分片常见 10 秒.
+         */
+        const val LOST_SEEK_DISTANCE_MILLIS = 10_000L
+
+        /** 一次跳转最多发给设备这么多次. */
+        const val MAX_SEEK_ATTEMPTS = 2
+
+        /** 起播时最多跳转这么多次, 含加载时的那一次. 不支持跳转的媒体不会一直重试. */
+        const val MAX_START_SEEK_ATTEMPTS = 3
 
         val STOP_TIMEOUT = 5.seconds
 

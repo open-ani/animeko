@@ -34,6 +34,7 @@ import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import io.ktor.http.encodedPath
 import io.ktor.util.appendIfNameAbsent
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.io.IOException
@@ -446,6 +447,19 @@ data object ConvertSendCountExceedExceptionFeatureHandler : ScopedHttpClientFeat
                 throw IOException("Send count exceeded for url ${request.url}, see cause", e)
             }
         }
+    }
+}
+
+// endregion
+
+// region EngineDispatcherFeature
+
+/** 引擎调度器参与客户端池的匹配. 调用方应复用同一实例, 让同一用途的请求共享连接和并发额度. */
+val EngineDispatcherFeature = ScopedHttpClientFeatureKey<CoroutineDispatcher>("EngineDispatcher")
+
+data object EngineDispatcherFeatureHandler : ScopedHttpClientFeatureHandler<CoroutineDispatcher>(EngineDispatcherFeature) {
+    override fun applyToConfig(config: HttpClientConfig<*>, value: CoroutineDispatcher) {
+        config.engine { dispatcher = value }
     }
 }
 

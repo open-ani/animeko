@@ -71,6 +71,10 @@ data class DownloadSnapshot(
      * 已排队或正在执行的操作, `null` 表示空闲.
      */
     val operation: DownloadOperation?,
+    /**
+     * 在下载队列中排队时为排队的位置 (从 1 开始), 否则为 `null`. 见 [MediaCache.queuePosition].
+     */
+    val queuePosition: Int? = null,
 ) {
     val isBusy: Boolean get() = operation != null
 }
@@ -105,9 +109,13 @@ class MediaDownload internal constructor(
         coroutineScope {
             // 文件统计只订阅一次.
             val fileStats = cache.fileStats.shareIn(this, SharingStarted.Lazily, replay = 1)
-            val downloadSpeed = fileStats
+            val averagedSpeed = fileStats
                 .map { stats -> stats.downloadedBytes.takeUnless { it.isUnspecified }?.inBytes ?: 0L }
                 .averageRate()
+            // 已下载字节数按分块完成才增加 (BT 的 piece), 估算的速度会随分块完成跳变; 引擎能给出实时速度时用实时速度.
+            val downloadSpeed = combine(averagedSpeed, cache.liveDownloadSpeed) { averaged, live ->
+                live?.takeUnless { it.isUnspecified }?.inBytes ?: averaged
+            }
             val transfer = combine(fileStats, downloadSpeed) { stats, speed -> stats to speed }
                 .sampleWithInitial(1.seconds)
             emitAll(
@@ -116,7 +124,8 @@ class MediaDownload internal constructor(
                     cache.state,
                     cache.canPlay,
                     queuedOperation,
-                ) { (stats, speed), state, canPlay, operation ->
+                    cache.queuePosition,
+                ) { (stats, speed), state, canPlay, operation, queuePosition ->
                     DownloadSnapshot(
                         id = id,
                         metadata = metadata,
@@ -128,6 +137,7 @@ class MediaDownload internal constructor(
                         mediaSourceId = origin.mediaSourceId,
                         engineKey = engineKey,
                         operation = operation,
+                        queuePosition = queuePosition,
                     )
                 },
             )

@@ -314,11 +314,15 @@ private class LibassMediaSourcePipeline(
 
     private fun createLibassMediaSource(data: MediaData): MediaSource? {
         val dataSourceFactory = when (data) {
-            is UriMediaData -> DefaultHttpDataSource.Factory()
-                .setUserAgent(data.headers["User-Agent"] ?: DEFAULT_USER_AGENT)
-                .setDefaultRequestProperties(data.headers)
-                .setConnectTimeoutMs(CONNECT_TIMEOUT_MILLIS)
-                .setAllowCrossProtocolRedirects(true)
+            // 非 http(s) 的 URI 也要能读, 例如用户选择的本地文件 (content://)
+            is UriMediaData -> DefaultDataSource.Factory(
+                context,
+                DefaultHttpDataSource.Factory()
+                    .setUserAgent(data.headers["User-Agent"] ?: DEFAULT_USER_AGENT)
+                    .setDefaultRequestProperties(data.headers)
+                    .setConnectTimeoutMs(CONNECT_TIMEOUT_MILLIS)
+                    .setAllowCrossProtocolRedirects(true),
+            )
 
             is SeekableInputMediaData -> {
                 if (data.uri.startsWith("file://")) {

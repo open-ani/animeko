@@ -132,6 +132,13 @@ interface MediaCache {
     val fileStats: Flow<FileStats>
 
     /**
+     * 引擎直接给出的当前文件下载速度, 每秒字节数. 引擎无法给出单个文件的实时速度时为 `null`,
+     * 速度由 [fileStats] 的已下载字节数估算.
+     */
+    val liveDownloadSpeed: Flow<FileSize?>
+        get() = flowOf(null)
+
+    /**
      * 所属的 [Media] 的下载状态, 也就是会包含其他剧集的下载状态.
      *
      * 注意, 所有属性都需要检查 Unspecified
@@ -225,6 +232,18 @@ interface MediaCache {
 
     // Explicit user intent can promote an automatic playback record to a persistent download.
     suspend fun resumeByUser() = resume()
+
+    /**
+     * 把本缓存在下载队列中的顺序设为 [order], 数值越小越先下载. 由 `MediaDownloadManager` 按队列设置.
+     * 不排队的引擎忽略.
+     */
+    suspend fun setQueueOrder(order: Long) {}
+
+    /**
+     * 正在排队时为排队的位置 (从 1 开始), 否则为 `null`. 排队是引擎的调度结果, 与暂停无关. 不排队的引擎始终为 `null`.
+     */
+    val queuePosition: Flow<Int?>
+        get() = flowOf(null)
 
     /**
      * 该缓存的文件是否已经被删除. 删除后不可恢复.

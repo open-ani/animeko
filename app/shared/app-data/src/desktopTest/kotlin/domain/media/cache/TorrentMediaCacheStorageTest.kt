@@ -21,13 +21,16 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import me.him188.ani.app.data.persistent.database.dao.TorrentCacheEpisodeEntity
+import me.him188.ani.app.data.persistent.database.dao.TorrentCacheInfoEntity
 import me.him188.ani.app.domain.media.cache.engine.TorrentMediaCacheEngine
+import me.him188.ani.app.domain.media.cache.engine.bencode
 import me.him188.ani.app.domain.media.cache.storage.MediaCacheSave
 import me.him188.ani.app.domain.media.cache.storage.TorrentMediaCacheStorage
 import me.him188.ani.app.domain.media.createTestDefaultMedia
 import me.him188.ani.app.domain.media.createTestMediaProperties
 import me.him188.ani.app.domain.media.resolver.EpisodeMetadata
 import me.him188.ani.app.domain.torrent.TorrentEngine
+import me.him188.ani.app.torrent.anitorrent.AnitorrentTorrentDownloader
 import me.him188.ani.app.torrent.api.TorrentHandleState
 import me.him188.ani.app.torrent.api.files.AbstractTorrentFileEntry
 import me.him188.ani.app.torrent.api.files.FilePriority
@@ -43,8 +46,10 @@ import me.him188.ani.datasources.api.unwrapCached
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import java.io.File
+import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -241,6 +246,114 @@ class TorrentMediaCacheStorageTest : AbstractTorrentMediaCacheEngineTest() {
         assertIs<LocalFileMediaCache>(restored.listFlow.first { it.isNotEmpty() }.single())
     }
 
+    @Test
+    fun `a completed record from an earlier version is verified once with the resume data`() = runTest {
+        val (path, row) = completedRecordFromEarlierVersion()
+        File(dir, row.relativeDir).resolve(AnitorrentTorrentDownloader.FAST_RESUME_FILENAME)
+            .writeBytes(resumeDataFor(path, "x".encodeToByteArray(), havePiece = true))
+
+        val restored = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        restored.restorePersistedCaches()
+
+        assertIs<LocalFileMediaCache>(restored.listFlow.first { it.isNotEmpty() }.single())
+        val record = assertNotNull(torrentInfoDatabase.getEpisode(testMedia.mediaId, "1"))
+        assertTrue(record.completed)
+        assertTrue(record.completionVerified)
+    }
+
+    @Test
+    fun `a completed record whose file misses a piece restores as unfinished`() = runTest {
+        val (path, row) = completedRecordFromEarlierVersion()
+        // 引擎没有这个 piece, 磁盘上的内容也与哈希不符.
+        File(dir, row.relativeDir).resolve(AnitorrentTorrentDownloader.FAST_RESUME_FILENAME)
+            .writeBytes(resumeDataFor(path, "y".encodeToByteArray(), havePiece = false))
+
+        val restored = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        restored.restorePersistedCaches()
+
+        assertIs<TorrentMediaCacheEngine.TorrentMediaCache>(restored.listFlow.first { it.isNotEmpty() }.single())
+        val record = assertNotNull(torrentInfoDatabase.getEpisode(testMedia.mediaId, "1"))
+        assertFalse(record.completed)
+        assertFalse(record.completionVerified)
+        // 恢复数据只读不写.
+        assertEquals(
+            resumeDataFor(path, "y".encodeToByteArray(), havePiece = false).toList(),
+            File(dir, row.relativeDir).resolve(AnitorrentTorrentDownloader.FAST_RESUME_FILENAME).readBytes().toList(),
+        )
+    }
+
+    @Test
+    fun `a completed record is not checked while the engine is disabled`() = runTest {
+        val (path, row) = completedRecordFromEarlierVersion()
+        File(dir, row.relativeDir).resolve(AnitorrentTorrentDownloader.FAST_RESUME_FILENAME)
+            .writeBytes(resumeDataFor(path, "y".encodeToByteArray(), havePiece = false))
+
+        // 退回未完成的记录需要引擎才能恢复, 引擎不可用时沿用记录.
+        val disabled = UnsupportedTorrentEngine(createTestAnitorrentEngine(coroutineContext))
+        val restored = createStorage(createEngine(engine = disabled))
+        restored.restorePersistedCaches()
+
+        assertIs<LocalFileMediaCache>(restored.listFlow.first { it.isNotEmpty() }.single())
+        val record = assertNotNull(torrentInfoDatabase.getEpisode(testMedia.mediaId, "1"))
+        assertTrue(record.completed)
+        assertFalse(record.completionVerified)
+    }
+
+    @Test
+    fun `a verified completed record is not checked again`() = runTest {
+        val (path, row) = completedRecordFromEarlierVersion()
+        torrentInfoDatabase.upsertEpisode(
+            assertNotNull(torrentInfoDatabase.getEpisode(testMedia.mediaId, "1")).copy(completionVerified = true),
+        )
+        // 恢复数据与文件不符, 但记录已确认, 不再核对.
+        File(dir, row.relativeDir).resolve(AnitorrentTorrentDownloader.FAST_RESUME_FILENAME)
+            .writeBytes(resumeDataFor(path, "y".encodeToByteArray(), havePiece = false))
+
+        val restored = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        restored.restorePersistedCaches()
+
+        assertIs<LocalFileMediaCache>(restored.listFlow.first { it.isNotEmpty() }.single())
+    }
+
+    /**
+     * 早期版本记为完成、未经核对的剧集记录, 文件内容为 `x`. 返回文件在种子中的路径与种子行.
+     */
+    private suspend fun TestScope.completedRecordFromEarlierVersion(): Pair<String, TorrentCacheInfoEntity> {
+        val storage = createStorage(
+            createEngine(onDownloadStarted = { it.onTorrentChecked() }),
+        )
+        val cache = storage.cache(testMedia, mediaCacheMetadata(), resume = false)
+        val path = assertNotNull(cache.fileHandle.entry.first()).pathInTorrent
+        val row = assertNotNull(torrentInfoDatabase.get(testMedia.mediaId))
+        File(dir, row.relativeDir).resolve(path).apply {
+            parentFile.mkdirs()
+            writeText("x")
+        }
+        torrentInfoDatabase.upsertEpisode(
+            TorrentCacheEpisodeEntity(testMedia.mediaId, episodeId = "1", completed = true, pathInTorrent = path),
+        )
+        storage.close()
+        return path to row
+    }
+
+    /**
+     * 只有一个文件 [pathInTorrent], 内容为 [content], 只有一个 piece 的种子的恢复数据. 文件长度取 [content] 的长度.
+     */
+    private fun resumeDataFor(pathInTorrent: String, content: ByteArray, havePiece: Boolean): ByteArray {
+        val segments = pathInTorrent.split('/')
+        val info = buildMap<String, Any> {
+            put("piece length", 16384L)
+            put("pieces", MessageDigest.getInstance("SHA-1").digest(content))
+            put("name", segments.first())
+            if (segments.size > 1) {
+                put("files", listOf(mapOf("length" to content.size.toLong(), "path" to segments.drop(1))))
+            } else {
+                put("length", content.size.toLong())
+            }
+        }
+        return bencode(mapOf("info" to info, "pieces" to byteArrayOf(if (havePiece) 1 else 0)))
+    }
+
     private class UnsupportedTorrentEngine(
         private val delegate: TorrentEngine,
     ) : TorrentEngine by delegate {
@@ -275,6 +388,30 @@ class TorrentMediaCacheStorageTest : AbstractTorrentMediaCacheEngineTest() {
         available.value = true
         runCurrent()
         assertSame(cache, restored.listFlow.value.single())
+    }
+
+    @Test
+    fun `an unavailable save directory fails new downloads and keeps the records`() = runTest {
+        val original = createStorage(createEngine(onDownloadStarted = { it.onTorrentChecked() }))
+        original.cache(testMedia, mediaCacheMetadata(), resume = false)
+        original.close()
+
+        // 网络盘没有挂载: 父路径是普通文件, 保存目录无法创建.
+        val offlineDrive = dir.resolve("offline-drive").apply { writeText("") }
+        val engine = createTestAnitorrentEngine(coroutineContext, saveDir = offlineDrive.resolve("anitorrent"))
+        val restored = createStorage(createEngine(engine = engine, onDownloadStarted = { it.onTorrentChecked() }))
+        restored.restorePersistedCaches()
+        advanceUntilIdle()
+
+        // 新的下载报错, 不在不可用的目录上开始任务. cache 要等启动时的恢复结束才能拿到锁.
+        assertFailsWith<IllegalStateException> {
+            restored.cache(testMedia, mediaCacheMetadata(episodeId = "2"), resume = false)
+        }
+        // 这次运行不恢复, 记录保留到目录可用时.
+        assertTrue(restored.listFlow.value.isEmpty())
+        assertTrue(restored.hasRecordForMedia(testMedia.mediaId))
+        assertNotNull(torrentInfoDatabase.get(testMedia.mediaId))
+        assertEquals(listOf("1"), metadataFlow.first().map { it.metadata.episodeId })
     }
 
     private suspend fun TorrentMediaCacheEngine.TorrentMediaCache.requestingPriority(): FilePriority {

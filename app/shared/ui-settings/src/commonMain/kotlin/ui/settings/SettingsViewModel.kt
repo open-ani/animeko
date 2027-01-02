@@ -37,7 +37,6 @@ import me.him188.ani.app.data.models.preference.OneshotActionConfig
 import me.him188.ani.app.data.models.preference.PikPakConfig
 import me.him188.ani.app.data.models.preference.PlayerKernelConfig
 import me.him188.ani.app.data.models.preference.ProfileSettings
-import me.him188.ani.app.data.models.preference.ProxyMode
 import me.him188.ani.app.data.models.preference.ProxySettings
 import me.him188.ani.app.data.models.preference.ThemeSettings
 import me.him188.ani.app.data.models.preference.TorrentPeerConfig
@@ -59,13 +58,14 @@ import me.him188.ani.app.domain.media.fetch.MediaSourceManager
 import me.him188.ani.app.domain.mediasource.codec.MediaSourceCodecManager
 import me.him188.ani.app.domain.mediasource.codec.serializeSubscriptionToString
 import me.him188.ani.app.domain.mediasource.subscription.MediaSourceSubscriptionUpdater
-import me.him188.ani.app.domain.settings.ProxySettingsFlowProxyProvider
 import me.him188.ani.app.domain.settings.ProxyTester
 import me.him188.ani.app.domain.settings.ServiceConnectionTester
 import me.him188.ani.app.domain.settings.ServiceConnectionTesters
+import me.him188.ani.app.domain.settings.SystemProxyProvider
 import me.him188.ani.app.domain.torrent.engines.PikPakEngine
 import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.platform.currentAniBuildConfig
+import me.him188.ani.app.tools.MonoTasker
 import me.him188.ani.app.ui.foundation.launchInBackground
 import me.him188.ani.app.ui.settings.danmaku.DanmakuRegexFilterState
 import me.him188.ani.app.ui.settings.framework.AbstractSettingsViewModel
@@ -89,7 +89,6 @@ import me.him188.ani.app.ui.settings.tabs.network.ProxyTestCase
 import me.him188.ani.app.ui.settings.tabs.network.ProxyTestCaseState
 import me.him188.ani.app.ui.settings.tabs.network.ProxyTestItem
 import me.him188.ani.app.ui.settings.tabs.network.ProxyTestState
-import me.him188.ani.app.ui.settings.tabs.network.SystemProxyPresentation
 import me.him188.ani.app.ui.settings.tabs.network.toDataSettings
 import me.him188.ani.app.ui.settings.tabs.network.toUIConfig
 import me.him188.ani.app.ui.user.SelfInfoStateProducer
@@ -113,7 +112,7 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
     private val tokenRepository: TokenRepository by inject()
     private val pikpakEngine: PikPakEngine by inject()
 
-    private val proxyProvider = ProxySettingsFlowProxyProvider(settingsRepository.proxySettings.flow, backgroundScope)
+    private val systemProxyProvider: SystemProxyProvider by inject()
 
     private val loopTasker = SingleTaskExecutor(backgroundScope.coroutineContext)
 
@@ -199,17 +198,11 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
 
     private val configureProxyUiState = combine(
         settingsRepository.proxySettings.flow,
-        proxyProvider.proxy,
         proxyTester.testRunning,
         proxyTester.testResult,
-    ) { settings, proxy, running, result ->
+    ) { settings, running, result ->
         ConfigureProxyUIState(
             config = settings.toUIConfig(),
-            systemProxy = if (settings.default.mode == ProxyMode.SYSTEM && proxy != null) {
-                SystemProxyPresentation.Detected(proxy)
-            } else {
-                SystemProxyPresentation.NotDetected
-            },
             testState = ProxyTestState(
                 testRunning = running,
                 items = result.idToStateMap.toUIState(),
@@ -221,22 +214,29 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
             SharingStarted.WhileSubscribed(),
         )
 
-    val configureProxyState = ConfigureProxyState(
-        state = configureProxyUiState,
-        onUpdateConfig = { newConfig ->
-            launchInBackground {
-                settingsRepository.proxySettings.update { newConfig.toDataSettings() }
-            }
-        },
-        onRequestReTest = { proxyTester.restartTest() },
-    )
+    val configureProxyState by lazy {
+        ConfigureProxyState(
+            state = configureProxyUiState,
+            systemProxy = systemProxyProvider.resolution,
+            onUpdateConfig = { newConfig ->
+                launchInBackground {
+                    settingsRepository.proxySettings.update { newConfig.toDataSettings() }
+                }
+            },
+            onRequestReTest = { proxyTester.restartTest() },
+        )
+    }
     // endregion
 
     val danmakuSettingsState =
         settingsRepository.danmakuSettings.stateInBackground(placeholder = DanmakuSettings(_placeholder = -1))
 
-    val danmakuFilterConfigState =
-        settingsRepository.danmakuFilterConfig.stateInBackground(DanmakuFilterConfig.Default.copy(_placeholder = -1))
+    val danmakuFilterConfigState = settingsRepository.danmakuFilterConfig.flow.produceState(null)
+    protected val danmakuFilterWrites = MonoTasker(backgroundScope)
+
+    fun updateDanmakuFilter(transform: DanmakuFilterConfig.() -> DanmakuFilterConfig) {
+        danmakuFilterWrites.launchNext { settingsRepository.danmakuFilterConfig.update(transform) }
+    }
 
     val danmakuRegexFilterState = DanmakuRegexFilterState(
         list = danmakuRegexFilterRepository.flow.produceState(emptyList()),
@@ -332,10 +332,6 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
         }
     }
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-    }
-
     private suspend fun serializeSettingsBackup(): String {
         val backup = SettingsBackup(
             danmakuEnabled = settingsRepository.danmakuEnabled.flow.first(),
@@ -369,12 +365,12 @@ open class SettingsViewModel : AbstractSettingsViewModel(), KoinComponent {
             tokenStore = tokenRepository.getTokenSaveSnapshot(),
         )
 
-        return json.encodeToString(SettingsBackup.serializer(), backup)
+        return SettingsBackupJson.encodeToString(SettingsBackup.serializer(), backup)
     }
 
     @Suppress("DuplicatedCode")
     private suspend fun restoreSettingsBackup(content: String): Boolean {
-        val backup = json.decodeFromString(SettingsBackup.serializer(), content)
+        val backup = SettingsBackupJson.decodeFromString(SettingsBackup.serializer(), content)
 
         backup.danmakuEnabled?.let { settingsRepository.danmakuEnabled.set(it) }
         backup.danmakuConfig?.let { settingsRepository.danmakuConfig.set(it) }
@@ -428,8 +424,15 @@ private fun Map<String, ServiceConnectionTester.TestState>.toUIState(): List<Pro
     }
 }
 
+/**
+ * 导出和导入设置备份用的 [Json]. 备份可能由更新的版本导出, 所以忽略不认识的键.
+ */
+internal val SettingsBackupJson = Json {
+    ignoreUnknownKeys = true
+}
+
 @Serializable
-private data class SettingsBackup(
+internal data class SettingsBackup(
     val danmakuEnabled: Boolean?,
     @Serializable(with = DanmakuConfigSerializer::class) val danmakuConfig: DanmakuConfig?,
     val danmakuFilterConfig: DanmakuFilterConfig?,

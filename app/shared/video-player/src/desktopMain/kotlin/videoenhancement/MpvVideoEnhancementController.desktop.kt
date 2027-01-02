@@ -37,7 +37,7 @@ private class MpvVideoEnhancementController(
     player: MediampPlayer,
     private val handle: MPVHandle,
     parentCoroutineContext: CoroutineContext,
-) : BaseVideoEnhancementController(player, parentCoroutineContext) {
+) : BaseVideoEnhancementController(player, mpvVideoEnhancementModes, parentCoroutineContext) {
     private val lock = Any()
     private val originalProperties = enhancementPropertyNames.associateWith { name ->
         checkNotNull(handle.getPropertyString(name)) { "mpv property is unavailable: $name" }
@@ -63,15 +63,8 @@ private class MpvVideoEnhancementController(
         val targetMode = getEffectiveMode(mode, videoSize, viewportSize)
         if (synchronized(lock) { targetMode == effectiveMode }) return
 
-        val shaderPaths = when (targetMode) {
-            VideoEnhancementMode.OFF -> emptyList()
-            VideoEnhancementMode.PERFORMANCE -> listOf(
-                VideoEnhancementShaderProvider.getShaderPath(anime4kRestoreShaderName),
-            )
-
-            VideoEnhancementMode.QUALITY -> anime4kQualityShaderNames.map {
-                VideoEnhancementShaderProvider.getShaderPath(it)
-            }
+        val shaderPaths = anime4kShaderNames(targetMode).map {
+            VideoEnhancementShaderProvider.getShaderPath(it)
         }
 
         synchronized(lock) {
@@ -105,6 +98,7 @@ private class MpvVideoEnhancementController(
             val properties = when (targetMode) {
                 VideoEnhancementMode.OFF -> originalProperties
                 VideoEnhancementMode.PERFORMANCE,
+                VideoEnhancementMode.BALANCED,
                 VideoEnhancementMode.QUALITY,
                     -> clearProperties
             }
@@ -151,16 +145,38 @@ private class MpvVideoEnhancementController(
     }
 }
 
-private const val anime4kRestoreShaderName = "Anime4K_Restore_CNN_S.glsl"
+/**
+ * mpv runs the full Anime4K networks, so every mode has its own shader chain, see [anime4kShaderNames].
+ */
+internal val mpvVideoEnhancementModes: List<VideoEnhancementMode> = VideoEnhancementMode.entries
 
-private val anime4kQualityShaderNames = listOf(
-    "Anime4K_Clamp_Highlights.glsl",
-    "Anime4K_Restore_CNN_VL.glsl",
-    "Anime4K_Upscale_CNN_x2_VL.glsl",
-    "Anime4K_AutoDownscalePre_x2.glsl",
-    "Anime4K_AutoDownscalePre_x4.glsl",
-    "Anime4K_Upscale_CNN_x2_M.glsl",
-)
+/**
+ * The Anime4K shaders mpv runs for [mode], in pipeline order, all bundled by `VideoEnhancementShaderProvider`.
+ *
+ * [VideoEnhancementMode.BALANCED] and [VideoEnhancementMode.QUALITY] are Anime4K's own mpv presets
+ * "Mode A (Fast)" and "Mode A (HQ)" from the low-end and high-end templates of its GLSL instructions.
+ */
+internal fun anime4kShaderNames(mode: VideoEnhancementMode): List<String> = when (mode) {
+    VideoEnhancementMode.OFF -> emptyList()
+    VideoEnhancementMode.PERFORMANCE -> listOf("Anime4K_Restore_CNN_S.glsl")
+    VideoEnhancementMode.BALANCED -> listOf(
+        "Anime4K_Clamp_Highlights.glsl",
+        "Anime4K_Restore_CNN_M.glsl",
+        "Anime4K_Upscale_CNN_x2_M.glsl",
+        "Anime4K_AutoDownscalePre_x2.glsl",
+        "Anime4K_AutoDownscalePre_x4.glsl",
+        "Anime4K_Upscale_CNN_x2_S.glsl",
+    )
+
+    VideoEnhancementMode.QUALITY -> listOf(
+        "Anime4K_Clamp_Highlights.glsl",
+        "Anime4K_Restore_CNN_VL.glsl",
+        "Anime4K_Upscale_CNN_x2_VL.glsl",
+        "Anime4K_AutoDownscalePre_x2.glsl",
+        "Anime4K_AutoDownscalePre_x4.glsl",
+        "Anime4K_Upscale_CNN_x2_M.glsl",
+    )
+}
 
 private val enhancementPropertyNames = listOf(
     "correct-downscaling",

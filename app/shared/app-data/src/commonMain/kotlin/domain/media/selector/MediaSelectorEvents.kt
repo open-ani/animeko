@@ -24,8 +24,8 @@ interface MediaSelectorEvents {
 
     /**
      * 此事件会在 media 切换前 emit.
-     * 注意, 只要 [MediaSelector.select] 被调用就会广播这个事件. 这也就包括了重复选择同一个 media. 
-     * 所以在广播这个事件后不一定会广播 [onSelect].
+     * 广播这个事件后不一定会广播 [onSelect] (例如自动选择 CAS 失败时).
+     * [MediaSelector.select] 重复选择当前 media 时只记录非缓存资源的偏好, 不广播此事件或 [onSelect].
      */
     val onBeforeSelect: Flow<SelectEvent>
 
@@ -103,6 +103,9 @@ enum class SelectTrigger(val origin: SelectOrigin) {
 
     /** 用户拖入播放页的本地文件. */
     DROPPED_FILE(SelectOrigin.MANUAL),
+
+    /** 用户在播放页用文件选择器选中的本地文件. */
+    PICKED_FILE(SelectOrigin.MANUAL),
 
     /** 其他手动选择, 例如下载时选择资源. */
     MANUAL_OTHER(SelectOrigin.MANUAL),

@@ -28,7 +28,7 @@ actual fun createVideoEnhancementController(
 private class IosVideoEnhancementController(
     player: MediampPlayer,
     parentCoroutineContext: CoroutineContext,
-) : BaseVideoEnhancementController(player, parentCoroutineContext) {
+) : BaseVideoEnhancementController(player, iosVideoEnhancementModes, parentCoroutineContext) {
     private val surfaceMode = IosVideoLayerRegistry.enhancementMode(player)
 
     init {
@@ -48,3 +48,13 @@ private class IosVideoEnhancementController(
         surfaceMode.value = VideoEnhancementMode.OFF
     }
 }
+
+/**
+ * The Metal QUALITY chain runs the M-size Anime4K networks, the weight of the desktop BALANCED chain, so
+ * [VideoEnhancementMode.BALANCED] is not offered separately and falls back to QUALITY.
+ */
+private val iosVideoEnhancementModes = listOf(
+    VideoEnhancementMode.OFF,
+    VideoEnhancementMode.PERFORMANCE,
+    VideoEnhancementMode.QUALITY,
+)

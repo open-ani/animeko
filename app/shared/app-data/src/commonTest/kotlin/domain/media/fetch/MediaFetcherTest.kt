@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -17,7 +17,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.collect
@@ -27,8 +31,10 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import me.him188.ani.app.domain.media.TestMediaList
 import me.him188.ani.app.domain.mediasource.instance.MediaSourceInstance
 import me.him188.ani.app.domain.mediasource.instance.createTestMediaSourceInstance
@@ -40,6 +46,7 @@ import me.him188.ani.app.domain.mediasource.web.WebCaptchaKind
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.paging.SinglePagePagedSource
 import me.him188.ani.datasources.api.paging.SizedSource
+import me.him188.ani.datasources.api.paging.emptySizedSource
 import me.him188.ani.datasources.api.source.MatchKind
 import me.him188.ani.datasources.api.source.MediaFetchRequest
 import me.him188.ani.datasources.api.source.MediaMatch
@@ -635,6 +642,66 @@ class MediaFetcherTest {
         failAfterDelivery.complete(Unit)
         source.state.first { it is MediaSourceFetchState.Failed }
         assertEquals(TestMediaList, source.results.first())
+    }
+
+    @Test
+    fun `page failure stays local while the result collector is suspended`() = runTest {
+        val failPage = CompletableDeferred<Unit>()
+        val resumeCollector = CompletableDeferred<Unit>()
+        val uncaught = mutableListOf<Throwable>()
+        // 填满 shareIn 和 flatMapLatest 的缓冲, 让下一页请求失败时仍有结果在等待发送.
+        val media = List(160) { TestMediaList.first().copy(mediaId = "source.$it") }
+        val fetcher = createFetcher(createTestMediaSourceInstance(TestHttpMediaSource(fetch = {
+            object : SizedSource<MediaMatch> {
+                override val finished = flowOf(false)
+                override val totalSize = flowOf<Int?>(null)
+                override val results = flow {
+                    media.forEach { emit(MediaMatch(it, MatchKind.EXACT)) }
+                    failPage.await()
+                    throw IOException("page request failed")
+                }
+            }
+        })))
+        val session = fetcher.newSession(request1, CoroutineExceptionHandler { _, error -> uncaught.add(error) })
+        val source = session.mediaSourceResults.single()
+        backgroundScope.launch {
+            source.results.collect { if (it.isNotEmpty()) resumeCollector.await() }
+        }
+        runCurrent()
+        failPage.complete(Unit)
+        runCurrent()
+        resumeCollector.complete(Unit)
+        runCurrent()
+
+        assertTrue(uncaught.isEmpty(), "Uncaught source errors: $uncaught")
+        val failed = assertIs<MediaSourceFetchState.Failed>(source.state.value)
+        assertIs<IOException>(failed.cause)
+        assertEquals(media, source.results.first())
+    }
+
+    @Test
+    fun `unsubscribing abandons an active fetch and retry uses the latest request`() = runTest {
+        val requests = mutableListOf<MediaFetchRequest>()
+        val session = createFetcher(createTestMediaSourceInstance(TestHttpMediaSource(fetch = { request ->
+            requests.add(request)
+            if (requests.size == 1) awaitCancellation()
+            emptySizedSource()
+        }))).newSession(request1)
+        val source = session.mediaSourceResults.single()
+        val subscriber = backgroundScope.launch { source.results.collect() }
+        runCurrent()
+        assertEquals(listOf(request1), requests)
+
+        subscriber.cancelAndJoin()
+        runCurrent()
+        val abandoned = assertIs<MediaSourceFetchState.Abandoned>(source.state.value)
+        assertIs<CancellationException>(abandoned.cause)
+
+        val updated = request1.copy(subjectNames = listOf("Updated"))
+        session.setFetchRequest(updated)
+        session.awaitCompletion()
+        assertEquals(listOf(request1, updated), requests)
+        assertIs<MediaSourceFetchState.Succeed>(source.state.value)
     }
 
     @Test

@@ -87,6 +87,7 @@ import me.him188.ani.app.data.models.preference.DarkMode
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.domain.comment.CommentContext
 import me.him188.ani.app.domain.media.player.data.suppliedFramePreview
+import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.navigation.CommentThreadTarget
 import me.him188.ani.app.navigation.LocalNavigator
 import me.him188.ani.app.pip.LocalPictureInPictureController
@@ -141,6 +142,7 @@ import me.him188.ani.app.ui.foundation.layout.isHeightCompact
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastExpanded
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastMedium
 import me.him188.ani.app.ui.foundation.layout.isWidthCompact
+import me.him188.ani.app.ui.foundation.layout.limitUnboundedSizeToWindow
 import me.him188.ani.app.ui.foundation.layout.setRequestFullScreen
 import me.him188.ani.app.ui.foundation.layout.setSystemBarVisible
 import me.him188.ani.app.ui.foundation.navigation.BackHandler
@@ -153,6 +155,7 @@ import me.him188.ani.app.ui.foundation.theme.weaken
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.foundation.widgets.showLoadError
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.danmaku_send_hidden_by_quality
 import me.him188.ani.app.ui.lang.episode_comments
 import me.him188.ani.app.ui.lang.episode_comments_with_count
 import me.him188.ani.app.ui.lang.episode_send_danmaku
@@ -207,6 +210,7 @@ import me.him188.ani.datasources.api.source.MediaFetchRequest
 import me.him188.ani.utils.platform.isAndroid
 import me.him188.ani.utils.platform.isDesktop
 import me.him188.ani.utils.platform.isIos
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.openani.mediamp.features.AudioLevelController
 import org.openani.mediamp.features.PlaybackSpeed
@@ -309,7 +313,7 @@ private fun EpisodeScreenContent(
     VideoNotifEffect(vm)
 
     // 将本地视频文件拖入窗口, 即在当前剧集播放该文件
-    WindowDropHandlerEffect(rememberEpisodeVideoDropHandler { vm.playDroppedFile(it) })
+    WindowDropHandlerEffect(rememberEpisodeVideoDropHandler { vm.playLocalVideoFile(LocalVideoFile.File(it), SelectTrigger.DROPPED_FILE) })
 
     DarkStatusBarAppearance()
 
@@ -377,9 +381,12 @@ private fun EpisodeScreenContent(
                         onPost = { vm.postDanmaku(it) },
                         onPostSuccess = { danmaku ->
                             vm.playerControllerState.toggleFullVisible(false)
-                            scope.launch {
-                                // May suspend for a while
-                                vm.danmakuHostState.send(DanmakuPresentation(danmaku, isSelf = true))
+                            if (vm.danmakuQualityFilterFlow.first().accepts(danmaku.quality)) {
+                                scope.launch {
+                                    vm.danmakuHostState.send(DanmakuPresentation(danmaku, isSelf = true))
+                                }
+                            } else {
+                                danmakuToaster.toast(getString(Lang.danmaku_send_hidden_by_quality))
                             }
                         },
                         onStyleChange = { vm.setDanmakuSendStyle(it) },
@@ -712,6 +719,8 @@ private fun EpisodeScreenSidebar(
                                 page.loadError?.let { vm.retryLoad(it) }
                             },
                             danmakuListState = vm.danmakuListState.collectAsStateWithLifecycle().value,
+                            onSetDanmakuQuality = vm::setDanmakuQualityFilter,
+                            localFilePickerHost = vm,
                             onBeforeOpenMediaSelector = {
                                 if (vm.mediaSelectorMode == null && !page.isLoading) {
                                     vm.mediaSelectorMode = page.initialMediaSelectorMode
@@ -874,6 +883,8 @@ private fun EpisodeScreenPhoneDetails(
                     },
                     modifier = Modifier.fillMaxSize(),
                     danmakuListState = vm.danmakuListState.collectAsStateWithLifecycle().value,
+                    onSetDanmakuQuality = vm::setDanmakuQualityFilter,
+                    localFilePickerHost = vm,
                     onBeforeOpenMediaSelector = {
                         if (vm.mediaSelectorMode == null && !page.isLoading) {
                             vm.mediaSelectorMode = page.initialMediaSelectorMode
@@ -926,7 +937,11 @@ internal fun DetachedDanmakuEditorSheet(
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = Modifier.desktopTitleBarPadding().statusBarsPadding(),
+        // iOS 的弹窗图层有时用无限高度测量 sheet, 里面的编辑器 (verticalScroll) 会因此闪退.
+        modifier = Modifier
+            .limitUnboundedSizeToWindow(fillUnboundedHeight = true)
+            .desktopTitleBarPadding()
+            .statusBarsPadding(),
         contentWindowInsets = { BottomSheetDefaults.windowInsets.union(windowInsets) },
     ) {
         DetachedDanmakuEditorLayout(
@@ -1156,6 +1171,7 @@ private fun EpisodeVideo(
     EpisodeVideoImpl(
         vm.player,
         castState = vm.castState,
+        canCastMedia = vm.canCastMedia.collectAsStateWithLifecycle(true).value,
         expanded = expanded,
         hasNextEpisode = vm.episodeSelectorState.hasNextEpisode,
         onClickNextEpisode = { vm.episodeSelectorState.selectNext() },
@@ -1331,6 +1347,7 @@ private fun EpisodeVideo(
                                     vm.fullscreenSelectorVisible = true
                                 }
                             }
+                            val pickLocalFile = rememberLocalVideoFilePicker(vm, onPicked = { goBack() })
                             EpisodeVideoSideSheets.MediaSelectorSheet(
                                 page.mediaSelectorState,
                                 page.mediaSourceResultListPresentation,
@@ -1338,6 +1355,7 @@ private fun EpisodeVideo(
                                 onModeChange = { vm.mediaSelectorMode = it },
                                 onDismissRequest = { goBack() },
                                 onRestartSource = { vm.restartSource(it) },
+                                onRequestLocalFile = pickLocalFile,
                                 watching = page.watchingEpisode,
                                 fetchRequest = page.fetchRequest,
                                 onFetchRequestChange = { vm.updateFetchRequest(it) },
@@ -1419,6 +1437,7 @@ private fun FullscreenMediaSelectorContainer(
         sheetsController.navigateTo(EpisodeVideoSideSheetPage.MEDIA_SELECTOR)
     }
     val closeAll = { vm.fullscreenSelectorVisible = false }
+    val pickLocalFile = rememberLocalVideoFilePicker(vm, onPicked = closeAll)
     val content: @Composable (compact: Boolean) -> Unit = { compact ->
         MediaSelectorDialogContent(
             mode, compact,
@@ -1434,6 +1453,7 @@ private fun FullscreenMediaSelectorContainer(
             onFetchRequestChange = { vm.updateFetchRequest(it) },
             onRestartSource = { vm.restartSource(it) },
             manualBrowseState = vm.manualBrowseState,
+            onRequestLocalFile = pickLocalFile,
         )
     }
     // 容器打开期间侧边栏变得够高 (窗口变大): 回到侧边栏.

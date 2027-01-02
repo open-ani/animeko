@@ -18,18 +18,22 @@ import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.core.readAvailable
 import io.ktor.utils.io.writeByteArray
 import io.ktor.utils.io.writer
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
@@ -37,6 +41,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.Source
@@ -54,6 +59,7 @@ import me.him188.ani.utils.ktor.asScopedHttpClient
 import org.openani.mediamp.ffmpeg.FFmpegResult
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -82,9 +88,21 @@ class KtorHttpDownloaderTest {
     private var forceFfmpegFailure = false
     private var partFileBytesWhenBodySent = -1L
 
+    // Files handed to the fake verifier, and the reason it rejects them with. `null` accepts.
+    private val verifiedFiles = mutableListOf<Path>()
+    private var unplayableReason: String? = null
+    private val fakeVerifier = MediaFileVerifier { file ->
+        verifiedFiles += file
+        unplayableReason?.let { MediaFileVerdict.Unplayable(it) } ?: MediaFileVerdict.Accepted
+    }
+
     // We use this to track how many times a given URL has been requested.
     // This allows us to simulate "fails first time, succeeds second time", etc.
     private val attempts = mutableMapOf<String, Int>().withDefault { 0 }
+
+    // Requests per URL and Range header, to truncate one particular segment on chosen attempts.
+    // Segments are requested concurrently on the engine's own threads.
+    private val rangeAttempts = MutableStateFlow(emptyMap<String, Int>())
 
     @BeforeTest
     fun setup() {
@@ -161,6 +179,18 @@ class KtorHttpDownloaderTest {
                             )
                         }
 
+                        "https://example.com/expired-key.m3u8" -> {
+                            respond(
+                                content = ENCRYPTED_MEDIA_PLAYLIST.replace("key.bin", "expired-key.bin"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        "https://example.com/expired-key.bin" -> {
+                            respond("sign expired", HttpStatusCode.Unauthorized)
+                        }
+
                         "https://example.com/key.bin" -> {
                             respond(
                                 content = HLS_ENCRYPTION_KEY,
@@ -221,6 +251,74 @@ class KtorHttpDownloaderTest {
                         "https://example.com/error.mkv" -> {
                             // 404 response for MKV
                             respond("Not found", HttpStatusCode.NotFound)
+                        }
+
+                        // 签名在分片创建后过期: Range 探测成功, 分片请求返回 401.
+                        "https://example.com/expired-sign.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            if (rangeHeader == "bytes=0-0") {
+                                handleMp4(rangeHeader)
+                            } else {
+                                countRangeAttempt(urlString, rangeHeader)
+                                respond("sign expired", HttpStatusCode.Unauthorized)
+                            }
+                        }
+
+                        // 签名在第一个分片下完后过期: 之后的分片请求返回 401.
+                        "https://example.com/expiring.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            if (rangeHeader == "bytes=0-0" || rangeHeader == "bytes=0-${SEGMENT_SIZE - 1}") {
+                                handleMp4(rangeHeader)
+                            } else {
+                                respond("sign expired", HttpStatusCode.Unauthorized)
+                            }
+                        }
+
+                        // 数据源重新给出的同一个文件的地址.
+                        "https://example.com/refreshed.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            countRangeAttempt(urlString, rangeHeader)
+                            handleMp4(rangeHeader)
+                        }
+
+                        // 第一个分片之后的分片地址的签名已过期.
+                        "https://example.com/expiring.m3u8" -> {
+                            respond(
+                                content = MEDIA_PLAYLIST
+                                    .replace("segment2.ts", "expired-segment2.ts")
+                                    .replace("segment3.ts", "expired-segment3.ts"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        // 同样的分片, 换了新签名的地址.
+                        "https://example.com/refreshed.m3u8" -> {
+                            respond(
+                                content = MEDIA_PLAYLIST.replace(".ts", ".ts?sign=new"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        // 分片时长不同: 不是同一个视频.
+                        "https://example.com/refreshed-different.m3u8" -> {
+                            respond(
+                                content = MEDIA_PLAYLIST.replaceFirst("#EXTINF:4.0,", "#EXTINF:5.0,"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        // 分片请求被拒绝访问: Range 探测成功, 分片请求返回 403.
+                        "https://example.com/forbidden.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            if (rangeHeader == "bytes=0-0") {
+                                handleMp4(rangeHeader)
+                            } else {
+                                countRangeAttempt(urlString, rangeHeader)
+                                respond("Forbidden", HttpStatusCode.Forbidden)
+                            }
                         }
 
                         "https://example.com/no-range-support.mp4" -> {
@@ -310,10 +408,88 @@ class KtorHttpDownloaderTest {
                             respond("Internal server error", HttpStatusCode.InternalServerError)
                         }
 
+                        // The second range segment ends early on its first attempt, with headers
+                        // that still describe the whole range.
+                        "https://example.com/truncated-once.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            val truncate = rangeHeader == SECOND_SEGMENT_RANGE &&
+                                    countRangeAttempt(urlString, rangeHeader) == 0
+                            handleMp4(rangeHeader, bodyLimit = if (truncate) TRUNCATED_BODY_SIZE else null)
+                        }
+
+                        // The second range segment always ends early.
+                        "https://example.com/always-truncated.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            countRangeAttempt(urlString, rangeHeader)
+                            handleMp4(
+                                rangeHeader,
+                                bodyLimit = if (rangeHeader == SECOND_SEGMENT_RANGE) TRUNCATED_BODY_SIZE else null,
+                            )
+                        }
+
+                        // Answers the range probe with 206, then ignores Range and sends the whole file.
+                        "https://example.com/range-ignored.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            countRangeAttempt(urlString, rangeHeader)
+                            handleMp4(rangeHeader.takeIf { it == "bytes=0-0" })
+                        }
+
+                        // No range support, and the body ends early on the first download attempt.
+                        "https://example.com/truncated-once-no-range.mp4" -> {
+                            val isProbe = request.headers[HttpHeaders.Range] != null
+                            val truncate = !isProbe && countRangeAttempt(urlString, null) == 0
+                            handleMp4(null, bodyLimit = if (truncate) TRUNCATED_BODY_SIZE else null)
+                        }
+
+                        "https://example.com/truncated-segment.m3u8" -> {
+                            respond(
+                                content = TRUNCATED_SEGMENT_PLAYLIST,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        // Declares 1024 bytes, sends 512 on the first attempt.
+                        "https://example.com/truncated-segment.ts" -> {
+                            val truncate = countRangeAttempt(urlString, null) == 0
+                            respond(
+                                content = ByteArray(if (truncate) 512 else 1024) { it.toByte() },
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(
+                                    HttpHeaders.ContentType to listOf("video/mp2t"),
+                                    HttpHeaders.ContentLength to listOf("1024"),
+                                ),
+                            )
+                        }
+
+                        "https://example.com/encoded-segment.m3u8" -> {
+                            respond(
+                                content = ENCODED_SEGMENT_PLAYLIST,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        // Content-Length counts the encoded bytes, the body here is already decoded.
+                        "https://example.com/encoded-segment.ts" -> {
+                            respond(
+                                content = ByteArray(1024) { it.toByte() },
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(
+                                    HttpHeaders.ContentType to listOf("video/mp2t"),
+                                    HttpHeaders.ContentEncoding to listOf("gzip"),
+                                    HttpHeaders.ContentLength to listOf("300"),
+                                ),
+                            )
+                        }
+
                         // Segment responses or unknown
                         else -> {
-                            if (urlString.startsWith("https://example.com/segment") && urlString.endsWith(".ts")) {
-                                val num = urlString.substringAfter("segment").substringBefore(".ts").toInt()
+                            val path = urlString.substringBefore('?')
+                            if (path.startsWith("https://example.com/expired-segment")) {
+                                respond("sign expired", HttpStatusCode.Unauthorized)
+                            } else if (path.startsWith("https://example.com/segment") && path.endsWith(".ts")) {
+                                val num = path.substringAfter("segment").substringBefore(".ts").toInt()
                                 respond(
                                     content = ByteArray(1024 * num) { it.toByte() },
                                     status = HttpStatusCode.OK,
@@ -335,6 +511,7 @@ class KtorHttpDownloaderTest {
             baseSaveDir = Path(tempDir),
             parentScope = CoroutineScope(SupervisorJob() + testDispatcher),
             ioDispatcher = testDispatcher,
+            mediaFileVerifier = fakeVerifier,
         ) {
             override suspend fun executeFfmpeg(args: List<String>): FFmpegResult {
                 lastFfmpegArgs = args
@@ -402,8 +579,21 @@ class KtorHttpDownloaderTest {
         }.channel
     }
 
-    // Helper to handle MP4 partial or full
-    private fun MockRequestHandleScope.handleMp4(rangeHeader: String?): HttpResponseData {
+    /**
+     * Counts a request, returning how many requests with the same [url] and [rangeHeader] preceded it.
+     */
+    private fun countRangeAttempt(url: String, rangeHeader: String?): Int {
+        val key = "$url#$rangeHeader"
+        return rangeAttempts.getAndUpdate { it + (key to (it[key] ?: 0) + 1) }[key] ?: 0
+    }
+
+    /**
+     * Helper to handle MP4 partial or full.
+     *
+     * @param bodyLimit when not null, the body stops after this many bytes while the headers still
+     * describe the complete response, like a server that ends the response early.
+     */
+    private fun MockRequestHandleScope.handleMp4(rangeHeader: String?, bodyLimit: Int? = null): HttpResponseData {
         return if (rangeHeader != null) {
             // Parse range header (format: "bytes=start-end")
             val range = rangeHeader.removePrefix("bytes=").split("-")
@@ -418,7 +608,7 @@ class KtorHttpDownloaderTest {
             )
 
             respond(
-                content = ByteArray(length.toInt()) { (it + start).toByte() },
+                content = ByteArray(minOf(length.toInt(), bodyLimit ?: Int.MAX_VALUE)) { (it + start).toByte() },
                 status = HttpStatusCode.PartialContent,
                 headers = headers,
             )
@@ -430,7 +620,7 @@ class KtorHttpDownloaderTest {
             )
 
             respond(
-                content = ByteArray(MP4_FILE_SIZE.toInt()) { it.toByte() },
+                content = ByteArray(minOf(MP4_FILE_SIZE.toInt(), bodyLimit ?: Int.MAX_VALUE)) { it.toByte() },
                 status = HttpStatusCode.OK,
                 headers = headers,
             )
@@ -540,6 +730,27 @@ class KtorHttpDownloaderTest {
 
         val header = fileSystem.read(outputPath) { readByteArray(8) }
         assertEquals("ftyp", header.decodeToString(startIndex = 4, endIndex = 8))
+    }
+
+    @Test
+    fun `download - HLS key answered with 401 is not retried and ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("expired-key")
+        downloader.downloadWithId(
+            url = "https://example.com/expired-key.m3u8",
+            downloadId = downloadId,
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(
+            1,
+            attempts["https://example.com/expired-key.bin"],
+            "An HLS key answered with 401 must be requested only once.",
+        )
+        assertEquals(DownloadErrorCode.URL_REJECTED, state.error?.code)
+        assertTrue(state.error?.technicalMessage.orEmpty().contains("401"), state.error.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/expired-key.mp4")), "No output may be produced.")
     }
 
     @Test
@@ -768,6 +979,7 @@ class KtorHttpDownloaderTest {
             baseSaveDir = Path(tempDir),
             parentScope = CoroutineScope(SupervisorJob() + testDispatcher),
             ioDispatcher = testDispatcher,
+            mediaFileVerifier = fakeVerifier,
         ) {
             override suspend fun executeFfmpeg(args: List<String>): FFmpegResult = FFmpegResult(exitCode = 0)
 
@@ -1083,6 +1295,117 @@ class KtorHttpDownloaderTest {
     }
 
     @Test
+    fun `progress counts bytes of a segment still in transfer`() = testScope.runTest {
+        val totalSize = 1000
+        val body = ByteChannel()
+        val client = HttpClient(MockEngine) {
+            engine {
+                dispatcher = testDispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] != null) {
+                        // 不支持范围请求, 整个文件作为一个分片.
+                        respond(
+                            ByteArray(totalSize), HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentLength, totalSize.toString()),
+                        )
+                    } else {
+                        respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, totalSize.toString()))
+                    }
+                }
+            }
+        }
+        val live = KtorHttpDownloader(
+            client = client.asScopedHttpClient(),
+            fileSystem = fileSystem,
+            baseSaveDir = Path(tempDir),
+            parentScope = backgroundScope,
+            ioDispatcher = testDispatcher,
+            receivedBytesReportInterval = Duration.ZERO,
+        )
+        try {
+            val downloadId = DownloadId("live-progress")
+            live.downloadWithId(downloadId, "https://example.com/live-progress.mp4")
+            body.writeByteArray(ByteArray(400))
+            body.flush()
+            testScheduler.runCurrent()
+
+            val inTransfer = live.getProgressFlow(downloadId).first()
+            assertEquals(DownloadStatus.DOWNLOADING, inTransfer.status)
+            assertEquals(0L, inTransfer.downloadedBytes)
+            assertEquals(400L, inTransfer.receivedBytes)
+            assertEquals(0.4f, inTransfer.receivedSegments)
+            assertEquals(400L, live.receivedBytesFlow.first())
+
+            body.writeByteArray(ByteArray(totalSize - 400))
+            body.flushAndClose()
+            live.joinDownload(downloadId)
+
+            val done = live.getProgressFlow(downloadId).first()
+            assertEquals(DownloadStatus.COMPLETED, done.status)
+            assertEquals(totalSize.toLong(), done.downloadedBytes)
+            assertEquals(totalSize.toLong(), done.receivedBytes)
+            assertEquals(1f, done.receivedSegments)
+        } finally {
+            live.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `bytes of a failed attempt are not counted after the failure`() = testScope.runTest {
+        val totalSize = 1000
+        val firstBody = ByteChannel()
+        val secondBody = ByteChannel()
+        var bodyRequests = 0
+        val client = HttpClient(MockEngine) {
+            engine {
+                dispatcher = testDispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] != null) {
+                        respond(
+                            ByteArray(totalSize), HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentLength, totalSize.toString()),
+                        )
+                    } else {
+                        val channel = if (bodyRequests++ == 0) firstBody else secondBody
+                        respond(channel, HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, totalSize.toString()))
+                    }
+                }
+            }
+        }
+        val live = KtorHttpDownloader(
+            client = client.asScopedHttpClient(),
+            fileSystem = fileSystem,
+            baseSaveDir = Path(tempDir),
+            parentScope = backgroundScope,
+            ioDispatcher = testDispatcher,
+            receivedBytesReportInterval = Duration.ZERO,
+        )
+        try {
+            val downloadId = DownloadId("live-progress-retry")
+            live.downloadWithId(downloadId, "https://example.com/live-progress-retry.mp4")
+            firstBody.writeByteArray(ByteArray(600))
+            firstBody.flush()
+            testScheduler.runCurrent()
+            assertEquals(600L, live.getProgressFlow(downloadId).first().receivedBytes)
+
+            // 响应体提前结束, 分片按截断处理并重试.
+            firstBody.flushAndClose()
+            testScheduler.runCurrent()
+            assertEquals(0L, live.getProgressFlow(downloadId).first().receivedBytes)
+
+            testScheduler.advanceUntilIdle()
+            secondBody.writeByteArray(ByteArray(totalSize))
+            secondBody.flushAndClose()
+            live.joinDownload(downloadId)
+            assertEquals(totalSize.toLong(), live.getProgressFlow(downloadId).first().receivedBytes)
+        } finally {
+            live.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
     fun `download - should create multiple segments for mp4 file`() = testScope.runTest {
         // Set a small max concurrent segments value to ensure multiple segments are created
         val options = DownloadOptions(maxConcurrentSegments = 3)
@@ -1119,8 +1442,596 @@ class KtorHttpDownloaderTest {
     }
 
     // ----------------------------------------------------
+    // Segment integrity
+    // ----------------------------------------------------
+
+    @Test
+    fun `download - truncated range segment is downloaded again`() = testScope.runTest {
+        val downloadId = DownloadId("truncated-once")
+        downloader.downloadWithId(
+            url = "https://example.com/truncated-once.mp4",
+            downloadId = downloadId,
+            options = DownloadOptions(baseRetryDelayMillis = 10),
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.COMPLETED, state.status)
+        assertEquals(MP4_FILE_SIZE, state.downloadedBytes)
+        assertEquals(
+            2,
+            rangeAttempts.value["https://example.com/truncated-once.mp4#$SECOND_SEGMENT_RANGE"],
+            "The truncated segment should be requested exactly once more.",
+        )
+        fileSystem.read(Path("$tempDir/truncated-once.mp4")) {
+            checkByteMatchSampleMp4(this)
+        }
+    }
+
+    @Test
+    fun `download - range segment that stays truncated ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("always-truncated")
+        downloader.downloadWithId(
+            url = "https://example.com/always-truncated.mp4",
+            downloadId = downloadId,
+            options = DownloadOptions(maxRetriesPerSegment = 3, baseRetryDelayMillis = 10),
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(3, rangeAttempts.value["https://example.com/always-truncated.mp4#$SECOND_SEGMENT_RANGE"])
+        assertFalse(state.segments.single { it.rangeStart == SEGMENT_SIZE }.isDownloaded)
+        assertTrue(state.error?.technicalMessage.orEmpty().contains("incomplete"), state.error.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/always-truncated.mp4")), "No output may be produced.")
+    }
+
+    @Test
+    fun `download - segment answered with 401 is not retried and ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("expired-sign")
+        downloader.downloadWithId(
+            url = "https://example.com/expired-sign.mp4",
+            downloadId = downloadId,
+            // 默认 maxRetriesPerSegment = 100: 401 若进入重试, 同一分片会被请求 100 次.
+            options = DownloadOptions(maxConcurrentSegments = 1),
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(
+            1,
+            rangeAttempts.value["https://example.com/expired-sign.mp4#bytes=0-${SEGMENT_SIZE - 1}"],
+            "A segment answered with 401 must be requested only once.",
+        )
+        assertTrue(state.segments.none { it.isDownloaded }, state.segments.toString())
+        assertEquals(DownloadErrorCode.URL_REJECTED, state.error?.code)
+        assertTrue(state.error?.technicalMessage.orEmpty().contains("401"), state.error.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/expired-sign.mp4")), "No output may be produced.")
+    }
+
+    @Test
+    fun `download - segment answered with 403 is not retried and ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("forbidden")
+        downloader.downloadWithId(
+            url = "https://example.com/forbidden.mp4",
+            downloadId = downloadId,
+            options = DownloadOptions(maxConcurrentSegments = 1),
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(
+            1,
+            rangeAttempts.value["https://example.com/forbidden.mp4#bytes=0-${SEGMENT_SIZE - 1}"],
+            "A segment answered with 403 must be requested only once.",
+        )
+        assertTrue(state.segments.none { it.isDownloaded }, state.segments.toString())
+        assertEquals(DownloadErrorCode.URL_REJECTED, state.error?.code)
+        assertTrue(state.error?.technicalMessage.orEmpty().contains("403"), state.error.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/forbidden.mp4")), "No output may be produced.")
+    }
+
+    private suspend fun downloadUntilRejected(downloadId: DownloadId, url: String): DownloadState {
+        downloader.downloadWithId(downloadId, url, DownloadOptions(maxConcurrentSegments = 1))
+        downloader.joinDownload(downloadId)
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(DownloadErrorCode.URL_REJECTED, state.error?.code)
+        return state
+    }
+
+    @Test
+    fun `replaceUrl - a new url of the same file keeps the downloaded segments`() = testScope.runTest {
+        val downloadId = DownloadId("expiring")
+        val rejected = downloadUntilRejected(downloadId, "https://example.com/expiring.mp4")
+        assertEquals(listOf(true, false), rejected.segments.map { it.isDownloaded })
+
+        val headers = mapOf("Referer" to "https://example.com/play")
+        assertTrue(downloader.replaceUrl(downloadId, "https://example.com/refreshed.mp4", headers))
+        val replaced = assertNotNull(downloader.getState(downloadId))
+        assertEquals("https://example.com/refreshed.mp4", replaced.url)
+        assertEquals(headers, replaced.requestHeaders)
+        assertEquals(listOf(true, false), replaced.segments.map { it.isDownloaded })
+        assertEquals(listOf("https://example.com/refreshed.mp4"), replaced.segments.map { it.url }.distinct())
+        assertEquals(DownloadStatus.FAILED, replaced.status)
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.COMPLETED, state.status)
+        assertNull(
+            rangeAttempts.value["https://example.com/refreshed.mp4#bytes=0-${SEGMENT_SIZE - 1}"],
+            "The downloaded segment must not be requested again.",
+        )
+        assertEquals(1, rangeAttempts.value["https://example.com/refreshed.mp4#$SECOND_SEGMENT_RANGE"])
+        assertEquals(MP4_FILE_SIZE, fileSystem.metadataOrNull(Path("$tempDir/${state.relativeOutputPath}"))?.size)
+    }
+
+    @Test
+    fun `replaceUrl - a new url of a different file discards the downloaded segments`() = testScope.runTest {
+        val downloadId = DownloadId("expiring-different")
+        val rejected = downloadUntilRejected(downloadId, "https://example.com/expiring.mp4")
+
+        // 不支持 Range 的地址无法确认是同一个文件.
+        assertTrue(downloader.replaceUrl(downloadId, "https://example.com/no-range-support.mp4", emptyMap()))
+        val replaced = assertNotNull(downloader.getState(downloadId))
+        assertEquals(emptyList(), replaced.segments)
+        assertEquals(0L, replaced.downloadedBytes)
+        assertFalse(fileSystem.exists(Path("$tempDir/${rejected.relativeSegmentCacheDir}")))
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.COMPLETED, state.status)
+        assertEquals(1, state.segments.size)
+        assertEquals(MP4_FILE_SIZE, state.downloadedBytes)
+    }
+
+    @Test
+    fun `replaceUrl - an HLS playlist with the same segments keeps the downloaded segments`() = testScope.runTest {
+        val downloadId = DownloadId("expiring-hls")
+        val rejected = downloadUntilRejected(downloadId, "https://example.com/expiring.m3u8")
+        assertEquals(listOf(true, false, false), rejected.segments.map { it.isDownloaded })
+
+        assertTrue(downloader.replaceUrl(downloadId, "https://example.com/refreshed.m3u8", emptyMap()))
+        val replaced = assertNotNull(downloader.getState(downloadId))
+        assertEquals(listOf(true, false, false), replaced.segments.map { it.isDownloaded })
+        assertEquals(
+            (1..3).map { "https://example.com/segment$it.ts?sign=new" },
+            replaced.segments.map { it.url },
+        )
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        assertEquals(0, attempts.getValue("https://example.com/segment1.ts?sign=new"))
+        assertEquals(1, attempts.getValue("https://example.com/segment2.ts?sign=new"))
+        assertEquals(1, attempts.getValue("https://example.com/segment3.ts?sign=new"))
+    }
+
+    @Test
+    fun `replaceUrl - an HLS playlist with different segments discards the downloaded segments`() = testScope.runTest {
+        val downloadId = DownloadId("expiring-hls-different")
+        downloadUntilRejected(downloadId, "https://example.com/expiring.m3u8")
+
+        assertTrue(downloader.replaceUrl(downloadId, "https://example.com/refreshed-different.m3u8", emptyMap()))
+        assertEquals(emptyList(), downloader.getState(downloadId)?.segments)
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        // 第一个分片从头再下一次.
+        assertEquals(2, attempts.getValue("https://example.com/segment1.ts"))
+    }
+
+    @Test
+    fun `replaceUrl - a running download keeps its url`() = testScope.runTest {
+        val downloadId = DownloadId("running")
+        downloader.downloadWithId(downloadId, "https://example.com/stalled.m3u8")
+        testScheduler.runCurrent()
+        assertEquals(DownloadStatus.DOWNLOADING, downloader.getState(downloadId)?.status)
+
+        assertFalse(downloader.replaceUrl(downloadId, "https://example.com/refreshed.m3u8", emptyMap()))
+        assertEquals("https://example.com/stalled.m3u8", downloader.getState(downloadId)?.url)
+        downloader.cancel(downloadId)
+    }
+
+    @Test
+    fun `download - whole file sent for a range segment ends in FAILED state`() = testScope.runTest {
+        val downloadId = DownloadId("range-ignored")
+        downloader.downloadWithId(
+            url = "https://example.com/range-ignored.mp4",
+            downloadId = downloadId,
+            options = DownloadOptions(maxRetriesPerSegment = 2, baseRetryDelayMillis = 10),
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertTrue(state.segments.none { it.isDownloaded }, state.segments.toString())
+        assertFalse(fileSystem.exists(Path("$tempDir/range-ignored.mp4")), "No output may be produced.")
+    }
+
+    @Test
+    fun `download - truncated body without range support is downloaded again`() = testScope.runTest {
+        val downloadId = DownloadId("truncated-once-no-range")
+        downloader.downloadWithId(
+            url = "https://example.com/truncated-once-no-range.mp4",
+            downloadId = downloadId,
+            options = DownloadOptions(baseRetryDelayMillis = 10),
+        )
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.COMPLETED, state.status)
+        assertEquals(1, state.segments.size)
+        assertEquals(2, rangeAttempts.value["https://example.com/truncated-once-no-range.mp4#null"])
+        fileSystem.read(Path("$tempDir/truncated-once-no-range.mp4")) {
+            checkByteMatchSampleMp4(this)
+        }
+    }
+
+    @Test
+    fun `download - truncated HLS segment is downloaded again`() = testScope.runTest {
+        val downloadId = DownloadId("truncated-segment")
+        downloader.downloadWithId(
+            url = "https://example.com/truncated-segment.m3u8",
+            downloadId = downloadId,
+            options = DownloadOptions(baseRetryDelayMillis = 10),
+        )
+        downloader.joinDownload(downloadId)
+
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        assertEquals(2, rangeAttempts.value["https://example.com/truncated-segment.ts#null"])
+        assertEquals(1024, fileSystem.metadata(Path("$tempDir/truncated-segment.mp4")).size)
+    }
+
+    @Test
+    fun `download - content length of an encoded body is not compared`() = testScope.runTest {
+        val downloadId = DownloadId("encoded-segment")
+        downloader.downloadWithId(
+            url = "https://example.com/encoded-segment.m3u8",
+            downloadId = downloadId,
+            options = DownloadOptions(maxRetriesPerSegment = 1, baseRetryDelayMillis = 10),
+        )
+        downloader.joinDownload(downloadId)
+
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        assertEquals(1024, fileSystem.metadata(Path("$tempDir/encoded-segment.mp4")).size)
+    }
+
+    // ----------------------------------------------------
+    // Output verification
+    // ----------------------------------------------------
+
+    @Test
+    fun `download - merged file is verified before the download completes`() = testScope.runTest {
+        val downloadId = DownloadId("verified")
+        downloader.downloadWithId(url = "https://example.com/sample.mkv", downloadId = downloadId)
+        downloader.joinDownload(downloadId)
+
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        assertEquals(listOf("verified.mkv"), verifiedFiles.map { it.name })
+    }
+
+    @Test
+    fun `download - unplayable output ends in FAILED state and is deleted`() = testScope.runTest {
+        unplayableReason = "moov atom not found"
+        val downloadId = DownloadId("unplayable")
+        downloader.downloadWithId(url = "https://example.com/sample.mp4", downloadId = downloadId)
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(DownloadErrorCode.UNPLAYABLE_OUTPUT, state.error?.code)
+        assertEquals("moov atom not found", state.error?.technicalMessage)
+        assertEquals(listOf("unplayable.mp4"), verifiedFiles.map { it.name })
+        assertFalse(fileSystem.exists(Path("$tempDir/unplayable.mp4")), "The unplayable file should be deleted.")
+        assertFalse(fileSystem.exists(Path("$tempDir/segments_unplayable")), "The segments should be deleted.")
+    }
+
+    @Test
+    fun `resume - unplayable download is not downloaded again`() = testScope.runTest {
+        unplayableReason = "moov atom not found"
+        val downloadId = DownloadId("unplayable-resume")
+        downloader.downloadWithId(url = "https://example.com/sample.mp4", downloadId = downloadId)
+        downloader.joinDownload(downloadId)
+        val requests = attempts.getValue("https://example.com/sample.mp4")
+
+        // The same file would pass now, but it must not be fetched again on its own.
+        unplayableReason = null
+        assertFalse(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(DownloadErrorCode.UNPLAYABLE_OUTPUT, state.error?.code)
+        assertEquals(requests, attempts.getValue("https://example.com/sample.mp4"))
+    }
+
+    @Test
+    fun `download - HLS output is not verified`() = testScope.runTest {
+        unplayableReason = "would be rejected"
+        val downloadId = DownloadId("hls-unverified")
+        downloader.downloadWithId(url = "https://example.com/master.m3u8", downloadId = downloadId)
+        downloader.joinDownload(downloadId)
+
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        assertEquals(emptyList(), verifiedFiles)
+    }
+
+    // ----------------------------------------------------
     // Multiple downloads
     // ----------------------------------------------------
+
+    @Test
+    fun `downloads share a request limit until the response body is released`() = testScope.runTest {
+        val releaseProbes = CompletableDeferred<Unit>()
+        var probes = 0
+        var bodies = 0
+        val client = HttpClient(MockEngine) {
+            engine {
+                dispatcher = testDispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] == "bytes=0-0") {
+                        probes++
+                        releaseProbes.await()
+                        respond(
+                            byteArrayOf(0), HttpStatusCode.PartialContent,
+                            headersOf(HttpHeaders.ContentRange, "bytes 0-0/${4 * SEGMENT_SIZE}"),
+                        )
+                    } else {
+                        bodies++
+                        respond(ByteChannel(), HttpStatusCode.PartialContent) // 响应头已返回, 正文一直未到
+                    }
+                }
+            }
+        }
+        val batch = KtorHttpDownloader(
+            client = client.asScopedHttpClient(),
+            fileSystem = fileSystem,
+            baseSaveDir = Path(tempDir),
+            parentScope = backgroundScope,
+            ioDispatcher = testDispatcher,
+            maxConcurrentRequests = 12,
+            // 所有文件在同一 host 上, 让所有任务同时下载、放开每个任务的限制, 只测总的请求上限.
+            segmentSchedulerOptions = SegmentSchedulerOptions(maxRequestsPerDownload = 64, initialWindow = 64),
+        )
+        try {
+            repeat(40) { index ->
+                launch { batch.download("https://example.com/$index.mp4") }
+            }
+            testScheduler.runCurrent()
+            assertEquals(12, probes)
+            releaseProbes.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(40, probes)
+            assertEquals(12, bodies)
+
+            // 取消正在读取和排队中的分片后, 所有许可都能复用. 单个文件的 4 个分片同时开始.
+            val paused = batch.pauseAll()
+            testScheduler.runCurrent()
+            assertEquals(40, paused.size)
+            bodies = 0
+            assertTrue(batch.resume(paused.first()))
+            testScheduler.runCurrent()
+            assertEquals(4, bodies)
+            paused.drop(1).forEach { assertTrue(batch.resume(it)) }
+            testScheduler.runCurrent()
+            assertEquals(12, bodies)
+        } finally {
+            releaseProbes.complete(Unit)
+            batch.closeSuspend()
+            client.close()
+        }
+    }
+
+    /**
+     * 每个 mp4 文件 [segmentCount] 个分片. 分片正文在测试写入之前一直未到, 分片一直占用名额. [bodies] 按请求顺序记录分片请求的路径.
+     */
+    private class QueueTestServer(private val segmentCount: Int = 4) {
+        val bodies = mutableListOf<String>()
+        val channels = mutableMapOf<String, MutableList<ByteChannel>>()
+
+        fun client(dispatcher: TestDispatcher) = HttpClient(MockEngine) {
+            engine {
+                this.dispatcher = dispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] == "bytes=0-0") {
+                        respond(
+                            byteArrayOf(0), HttpStatusCode.PartialContent,
+                            headersOf(HttpHeaders.ContentRange, "bytes 0-0/${segmentCount * SEGMENT_SIZE}"),
+                        )
+                    } else {
+                        val path = request.url.encodedPath
+                        bodies += path
+                        val body = ByteChannel()
+                        channels.getOrPut(path) { mutableListOf() } += body
+                        respond(body, HttpStatusCode.PartialContent)
+                    }
+                }
+            }
+        }
+
+        fun count(path: String) = bodies.count { it == path }
+    }
+
+    private fun TestScope.queueTestDownloader(
+        client: HttpClient,
+        initialQueueMode: DownloadQueueMode = DownloadQueueMode.SMART,
+    ) = KtorHttpDownloader(
+        client = client.asScopedHttpClient(),
+        fileSystem = fileSystem,
+        baseSaveDir = Path(tempDir),
+        parentScope = backgroundScope,
+        ioDispatcher = testDispatcher,
+        initialQueueMode = initialQueueMode,
+        // 每收到一块数据都报告, 测速不受真实时间影响.
+        receivedBytesReportInterval = Duration.ZERO,
+    )
+
+    @Test
+    fun `segments of the download with the smallest priority get the connections first`() = testScope.runTest {
+        val server = QueueTestServer()
+        val client = server.client(testDispatcher)
+        val downloader = queueTestDownloader(client)
+        try {
+            val first = DownloadId("first")
+            val second = DownloadId("second")
+            downloader.setPriority(first, 1)
+            downloader.setPriority(second, 2)
+            launch { downloader.downloadWithId(second, "https://example.com/second.mp4") }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/second.mp4"))
+
+            // 后加的任务优先级更高, 立即开始; second 已经开始的请求不打断.
+            launch { downloader.downloadWithId(first, "https://example.com/first.mp4") }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/first.mp4"))
+
+            // second 下完一个分片后不再分到名额.
+            server.channels.getValue("/second.mp4").first().run {
+                writeByteArray(ByteArray(SEGMENT_SIZE.toInt()))
+                flushAndClose()
+            }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/second.mp4"))
+            assertEquals(emptyMap(), downloader.queuePositions.first())
+        } finally {
+            downloader.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `the next download starts once the first one is measured to leave capacity`() = testScope.runTest {
+        val server = QueueTestServer()
+        val client = server.client(testDispatcher)
+        val downloader = queueTestDownloader(client)
+        try {
+            val ids = listOf("a", "b").map { DownloadId(it) }
+            ids.forEachIndexed { index, id ->
+                downloader.setPriority(id, index.toLong())
+                launch { downloader.downloadWithId(id, "https://example.com/${id.value}.mp4") }
+                testScheduler.runCurrent()
+            }
+            assertEquals(listOf("/a.mp4", "/a.mp4", "/a.mp4"), server.bodies)
+            assertEquals(mapOf(ids[1] to 1), downloader.queuePositions.first())
+
+            // a 一直收不到数据, 放 b 进来不会让 a 变慢.
+            advanceTimeBy(SegmentSchedulerOptions().sampleInterval)
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/b.mp4"))
+            assertEquals(emptyMap(), downloader.queuePositions.first())
+        } finally {
+            downloader.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `the next download goes back to the queue when the first one slows down`() = testScope.runTest {
+        val server = QueueTestServer()
+        val client = server.client(testDispatcher)
+        val downloader = queueTestDownloader(client)
+        val interval = SegmentSchedulerOptions().sampleInterval
+        try {
+            val ids = listOf("a", "b").map { DownloadId(it) }
+            ids.forEachIndexed { index, id ->
+                downloader.setPriority(id, index.toLong())
+                launch { downloader.downloadWithId(id, "https://example.com/${id.value}.mp4") }
+                testScheduler.runCurrent()
+            }
+            // 第一个测速间隔内 a 收到数据, 之后放 b 进来.
+            server.channels.getValue("/a.mp4").forEach {
+                it.writeByteArray(ByteArray(64 * 1024))
+                it.flush()
+            }
+            advanceTimeBy(interval)
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/b.mp4"))
+
+            // 第二个间隔内 a 什么都没收到: b 退回队列. b 下完一个分片后不再分到名额.
+            advanceTimeBy(interval)
+            testScheduler.runCurrent()
+            server.channels.getValue("/b.mp4").first().run {
+                writeByteArray(ByteArray(SEGMENT_SIZE.toInt()))
+                flushAndClose()
+            }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/b.mp4"))
+        } finally {
+            downloader.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `setQueueMode switches between sequential unlimited and smart at runtime`() = testScope.runTest {
+        val server = QueueTestServer(segmentCount = 5)
+        val client = server.client(testDispatcher)
+        val downloader = queueTestDownloader(client, initialQueueMode = DownloadQueueMode.SEQUENTIAL)
+        try {
+            val a = DownloadId("a")
+            val b = DownloadId("b")
+            val c = DownloadId("c")
+            downloader.setPriority(a, 1)
+            downloader.setPriority(b, 2)
+            downloader.setPriority(c, 3)
+
+            // 严格按顺序模式跨 host 只下载最前面的 a.
+            launch { downloader.downloadWithId(a, "https://a.example.com/a.mp4") }
+            launch { downloader.downloadWithId(b, "https://b.example.com/b.mp4") }
+            launch { downloader.downloadWithId(c, "https://a.example.com/c.mp4") }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/a.mp4"))
+            assertEquals(0, server.count("/b.mp4"))
+            assertEquals(0, server.count("/c.mp4"))
+            assertEquals(mapOf(b to 1, c to 2), downloader.queuePositions.first())
+
+            // 切到不限制后, 等待中的 b 和 c 立即开始, 每集最多 3 个并发分片, 排队位置清空.
+            downloader.setQueueMode(DownloadQueueMode.UNLIMITED)
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/b.mp4"))
+            assertEquals(3, server.count("/c.mp4"))
+            assertEquals(emptyMap(), downloader.queuePositions.first())
+
+            // 切到智能后按 host 从初始窗口 1 重新开始: 同 host 的 c 不再分到新名额, 独立 host 的 b 继续下载第 4 片.
+            downloader.setQueueMode(DownloadQueueMode.SMART)
+            testScheduler.runCurrent()
+            server.channels.getValue("/c.mp4")[0].run {
+                writeByteArray(ByteArray(SEGMENT_SIZE.toInt()))
+                flushAndClose()
+            }
+            server.channels.getValue("/b.mp4")[0].run {
+                writeByteArray(ByteArray(SEGMENT_SIZE.toInt()))
+                flushAndClose()
+            }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/c.mp4"))
+            assertEquals(4, server.count("/b.mp4"))
+
+            // 切回严格按顺序后跨 host 限制生效: 另一 host 的 b 结束分片后不再拿新名额, a 仍继续拿第 4 片.
+            downloader.setQueueMode(DownloadQueueMode.SEQUENTIAL)
+            testScheduler.runCurrent()
+            server.channels.getValue("/b.mp4")[1].run {
+                writeByteArray(ByteArray(SEGMENT_SIZE.toInt()))
+                flushAndClose()
+            }
+            server.channels.getValue("/a.mp4")[0].run {
+                writeByteArray(ByteArray(SEGMENT_SIZE.toInt()))
+                flushAndClose()
+            }
+            testScheduler.runCurrent()
+            assertEquals(4, server.count("/b.mp4"))
+            assertEquals(4, server.count("/a.mp4"))
+        } finally {
+            downloader.closeSuspend()
+            client.close()
+        }
+    }
 
     @Test
     fun `multiple downloads - should complete concurrently`() = testScope.runTest {
@@ -1232,6 +2143,44 @@ class KtorHttpDownloaderTest {
         assertNotNull(finalState)
         assertEquals(DownloadStatus.COMPLETED, finalState.status, "Expected second attempt to succeed")
         assertTrue(fileSystem.exists(Path("$tempDir/unstable1.mp4")), "Expected final file to exist")
+    }
+
+    @Test
+    fun `resume clears the previous error when a failed segment recovers`() = testScope.runTest {
+        registerSingleUnstableSegmentPlaylist()
+        val downloadId = downloader.download(
+            url = "https://example.com/unstable-single.m3u8",
+            options = DownloadOptions(maxRetriesPerSegment = 1),
+        )
+        downloader.joinDownload(downloadId)
+        val failed = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, failed.status)
+        assertNotNull(failed.error)
+
+        assertTrue(downloader.resume(downloadId))
+        assertNull(downloader.getState(downloadId)?.error)
+        downloader.joinDownload(downloadId)
+        val progress = downloader.getProgressFlow(downloadId).first()
+        assertEquals(DownloadStatus.COMPLETED, progress.status)
+        assertNull(progress.error)
+        assertNull(progress.lastSegmentFailure)
+    }
+
+    @Test
+    fun `failed resume keeps the terminal error and clears segment retry details`() = testScope.runTest {
+        val downloadId = downloader.download(
+            url = "https://example.com/bad-segments.m3u8",
+            options = DownloadOptions(maxRetriesPerSegment = 1),
+        )
+        downloader.joinDownload(downloadId)
+        assertEquals(DownloadStatus.FAILED, downloader.getState(downloadId)?.status)
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        val progress = downloader.getProgressFlow(downloadId).first()
+        assertEquals(DownloadStatus.FAILED, progress.status)
+        assertNotNull(progress.error)
+        assertNull(progress.lastSegmentFailure)
     }
 
     @Test
@@ -1527,9 +2476,32 @@ class KtorHttpDownloaderTest {
             #EXT-X-ENDLIST
         """
 
+        private const val TRUNCATED_SEGMENT_PLAYLIST = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:5
+            #EXT-X-MEDIA-SEQUENCE:0
+            #EXTINF:4.0,
+            https://example.com/truncated-segment.ts
+            #EXT-X-ENDLIST
+        """
+
+        private const val ENCODED_SEGMENT_PLAYLIST = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:5
+            #EXT-X-MEDIA-SEQUENCE:0
+            #EXTINF:4.0,
+            https://example.com/encoded-segment.ts
+            #EXT-X-ENDLIST
+        """
+
         // File sizes for testing regular media files
         private const val MP4_FILE_SIZE = 10 * 1024 * 1024L // 10MB
         private const val MKV_FILE_SIZE = 15 * 1024 * 1024L // 15MB
+
+        // The downloader splits ranged files into 5MB segments.
+        private const val SEGMENT_SIZE = 5 * 1024 * 1024L
+        private const val SECOND_SEGMENT_RANGE = "bytes=5242880-10485759"
+        private const val TRUNCATED_BODY_SIZE = 1024 * 1024 // 1MB
 
         // A body streamed chunk by chunk, used to assert that responses are not fully buffered.
         private const val STREAMING_CHUNK_SIZE = 64 * 1024 // 64KB

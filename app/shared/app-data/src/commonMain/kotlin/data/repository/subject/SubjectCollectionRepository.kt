@@ -19,6 +19,7 @@ import androidx.paging.map
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -95,10 +96,12 @@ import me.him188.ani.client.models.AniSubjectRelations
 import me.him188.ani.client.models.AniTag
 import me.him188.ani.client.models.AniTmdbImage
 import me.him188.ani.client.models.AniTmdbSubjectArt
+import me.him188.ani.client.models.AniSubjectSourceNames
 import me.him188.ani.client.models.AniUpdateSubjectCollectionRequest
 import me.him188.ani.datasources.api.EpisodeSort
 import me.him188.ani.datasources.api.EpisodeType
 import me.him188.ani.datasources.api.PackedDate
+import me.him188.ani.datasources.api.source.SubjectSourceNames
 import me.him188.ani.datasources.api.topic.UnifiedCollectionType
 import me.him188.ani.utils.coroutines.combine
 import me.him188.ani.utils.coroutines.flows.flowOfEmptyList
@@ -130,6 +133,12 @@ abstract class SubjectCollectionRepository(
     abstract fun subjectCollectionCountsFlow(): Flow<SubjectCollectionCounts?>
 
     abstract fun subjectCollectionFlow(subjectId: Int): Flow<SubjectCollectionInfo>
+
+    /**
+     * 从服务器读取条目与它的全部剧集, 更新本地缓存后返回. 不使用缓存, 结果是用户此刻在服务器上的收藏状态.
+     * 条目不存在时返回 `null`.
+     */
+    abstract suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo?
 
     abstract fun subjectCollectionsPager(
         query: CollectionsFilterQuery = CollectionsFilterQuery.Empty,
@@ -333,6 +342,16 @@ class SubjectCollectionRepositoryImpl(
      *
      * @return 服务端返回的条目; 条目不存在 (404) 时为 `null`, 此时不写入任何东西.
      */
+    override suspend fun fetchSubjectCollection(subjectId: Int): SubjectCollectionInfo? = withContext(defaultDispatcher) {
+        val subject = refetchSubjectCollection(subjectId) ?: return@withContext null
+        val lastFetched = currentTimeMillis()
+        subject.toEntity(lastFetched = lastFetched).toSubjectCollectionInfo(
+            episodes = subject.episodes.map { it.toEntity1(subjectId, lastFetched = lastFetched).toEpisodeCollectionInfo() },
+            currentDate = getCurrentDate(),
+            nsfwModeSettings = nsfwModeSettingsFlow.first(),
+        )
+    }
+
     private suspend fun refetchSubjectCollection(subjectId: Int): AniSubjectCollection? {
         val subject = subjectService.getSubjectCollection(subjectId) ?: return null
         val lastFetched = currentTimeMillis()
@@ -340,16 +359,19 @@ class SubjectCollectionRepositoryImpl(
         val episodeEntities = subject.episodes.map {
             it.toEntity1(subjectId, lastFetched = lastFetched)
         }
-        subjectCollectionDao.upsert(subjectEntity)
+        // 开始写入后不能取消: 如果只写入了条目, 它会被视为最新, 在缓存过期前一直没有剧集
+        withContext(NonCancellable) {
+            subjectCollectionDao.upsert(subjectEntity)
 
-        // 更新剧集列表
-        val oldIds = episodeCollectionDao.listIdBySubjectId(subjectId).first().toMutableList()
-        episodeCollectionDao.upsert(episodeEntities)
-        for (newEntity in episodeEntities) {
-            oldIds.remove(newEntity.episodeId)
-        }
-        if (oldIds.isNotEmpty()) { // 删除本地存的多余的剧集 (通常没有)
-            episodeCollectionDao.deleteAllByEpisodeIds(subjectId, oldIds)
+            // 更新剧集列表
+            val oldIds = episodeCollectionDao.listIdBySubjectId(subjectId).first().toMutableList()
+            episodeCollectionDao.upsert(episodeEntities)
+            for (newEntity in episodeEntities) {
+                oldIds.remove(newEntity.episodeId)
+            }
+            if (oldIds.isNotEmpty()) { // 删除本地存的多余的剧集 (通常没有)
+                episodeCollectionDao.deleteAllByEpisodeIds(subjectId, oldIds)
+            }
         }
         return subject
     }
@@ -444,13 +466,13 @@ class SubjectCollectionRepositoryImpl(
     /**
      * 执行网络查询条目收藏及其剧集列表, 在所有网络请求都成功后调用 [onFetched], 然后保存查询结果到数据库.
      *
-     * @param onFetched 当所有网络请求都成功后调用
+     * @param onFetched 当所有网络请求都成功后调用. 与保存在同一段不可取消的代码中执行, 只能做写数据库这样的短操作.
      */
-    private suspend inline fun fetchAndSaveSubjectCollectionsWithEpisodes(
+    private suspend fun fetchAndSaveSubjectCollectionsWithEpisodes(
         type: UnifiedCollectionType?,
         limit: Int,
         offset: Int,
-        onFetched: (items: List<AniSubjectCollection>) -> Unit = {},
+        onFetched: suspend (items: List<AniSubjectCollection>) -> Unit = {},
     ) {
         require(type != UnifiedCollectionType.NOT_COLLECTED) { "type must not be NOT_COLLECTED" }
         require(limit > 0) { "limit must be positive" }
@@ -462,27 +484,28 @@ class SubjectCollectionRepositoryImpl(
             limit = limit,
         )
 
-        onFetched(items)
-
-        // 批量插入条目信息
         val lastFetched = currentTimeMillis()
-        subjectCollectionDao.upsert(
-            items.mapIndexed { index, batchSubjectCollection ->
-                batchSubjectCollection.toEntity(lastFetched = lastFetched)
-            },
-        )
+        val subjectEntities = items.map { it.toEntity(lastFetched = lastFetched) }
+        val episodeEntities = items
+            .flatMap { it.episodes }
+            .map { episode ->
+                episode.toEntity1(
+                    subjectId = episode.subjectId.toInt(),
+                    lastFetched = lastFetched,
+                )
+            }
 
-        // 必须先插入好条目信息, 否则插入 episode 会 foreign key constraint failed
-        episodeCollectionDao.upsert(
-            items
-                .flatMap { it.episodes }
-                .map { episode ->
-                    episode.toEntity1(
-                        subjectId = episode.subjectId.toInt(),
-                        lastFetched = lastFetched,
-                    )
-                },
-        )
+        // 开始写入后不能取消: 如果只写入了条目, 它们会被视为最新, 在缓存过期前一直没有剧集.
+        // onFetched 在 REFRESH 时会先删除旧缓存 (剧集级联删除), 也要放在里面, 否则旧缓存删了新数据却没写入.
+        withContext(NonCancellable) {
+            onFetched(items)
+
+            // 批量插入条目信息
+            subjectCollectionDao.upsert(subjectEntities)
+
+            // 必须先插入好条目信息, 否则插入 episode 会 foreign key constraint failed
+            episodeCollectionDao.upsert(episodeEntities)
+        }
     }
 
     override suspend fun updateRating(
@@ -706,7 +729,7 @@ data class CollectionsFilterQuery(
     }
 }
 
-internal fun SubjectCollectionEntity.toSubjectInfo(): SubjectInfo {
+fun SubjectCollectionEntity.toSubjectInfo(): SubjectInfo {
     return SubjectInfo(
         subjectId = subjectId,
         subjectType = SubjectType.ANIME,
@@ -724,6 +747,7 @@ internal fun SubjectCollectionEntity.toSubjectInfo(): SubjectInfo {
         collectionStats = collectionStats,
         completeDate = completeDate,
         tmdbArt = tmdbArt,
+        sourceNames = sourceNames,
     )
 }
 
@@ -835,6 +859,7 @@ fun AniSubjectCollection.toEntity(
         recurrence = airingInfo?.recurrence?.toSubjectRecurrence(),
         relations = relations.toSubjectRelationsEntity(),
         tmdbArt = tmdbArt?.toSubjectTmdbArt(),
+        sourceNames = sourceNames?.toSubjectSourceNames(),
         lastUpdated = updatedAt?.let { Instant.parse(it) }?.toEpochMilliseconds() ?: 0,
         lastFetched = lastFetched,
         cachedStaffUpdated = 0,
@@ -849,6 +874,22 @@ private fun AniTmdbSubjectArt.toSubjectTmdbArt(): SubjectTmdbArt = SubjectTmdbAr
 )
 
 private fun AniTmdbImage.toTmdbImage(): TmdbImage = TmdbImage(medium = medium, large = large, vector = vector)
+
+/**
+ * 没有任何名字和关键词的数据等于没有数据.
+ *
+ * 丢弃映射为空的共用页面: 它没有说明哪些集属于本条目, 而本地数据库 (ProtoBuf) 分不清空列表与 `null`,
+ * 存下来再读出就成了专属页面, 页面上别的条目的集会被当成本条目的.
+ */
+internal fun AniSubjectSourceNames.toSubjectSourceNames(): SubjectSourceNames? = SubjectSourceNames(
+    searchKeywords = searchKeywords.filter { it.isNotBlank() },
+    names = names.filter { it.name.isNotBlank() && it.episodes?.isEmpty() != true }.map { name ->
+        SubjectSourceNames.SourceName(
+            name = name.name,
+            episodes = name.episodes?.map { SubjectSourceNames.EpisodeMapping(it.episodeId.toString(), it.sorts) },
+        )
+    },
+).takeIf { !it.isEmpty }
 
 /**
  * 本地数据库中缓存的条目展示信息.

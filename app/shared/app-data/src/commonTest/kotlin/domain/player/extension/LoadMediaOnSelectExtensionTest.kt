@@ -29,7 +29,7 @@ import me.him188.ani.app.domain.episode.EpisodePlayerTestSuite
 import me.him188.ani.app.domain.episode.EpisodeSession
 import me.him188.ani.app.domain.episode.UnsafeEpisodeSessionApi
 import me.him188.ani.app.domain.episode.mediaSelectorFlow
-import me.him188.ani.app.domain.media.DroppedFileMedia
+import me.him188.ani.app.domain.media.LocalFileMedia
 import me.him188.ani.app.domain.media.TestMediaList
 import me.him188.ani.app.domain.media.hls.HlsPlaybackOptions
 import me.him188.ani.app.domain.media.hls.HlsPlaybackPreparer
@@ -41,6 +41,7 @@ import me.him188.ani.app.domain.media.resolver.TestUniversalMediaResolver
 import me.him188.ani.app.domain.player.VideoLoadingState
 import me.him188.ani.app.domain.settings.GetVideoScaffoldConfigUseCase
 import me.him188.ani.app.domain.watchtogether.PlaybackAutomationGate
+import me.him188.ani.datasources.api.source.MediaSourceKind
 import me.him188.ani.utils.coroutines.childScope
 import me.him188.ani.utils.io.delete
 import me.him188.ani.utils.io.inSystem
@@ -52,6 +53,7 @@ import org.openani.mediamp.source.UriMediaData
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -111,6 +113,42 @@ class LoadMediaOnSelectExtensionTest : AbstractPlayerExtensionTest() {
         assertIs<UriMediaData>(suite.player.mediaData.first())
         assertEquals(0, suite.player.currentPositionMillis.value)
 
+        testScope.cancel()
+    }
+
+    @Test
+    fun `confirming current automatic media preserves playback and position`() = runTest {
+        var loadCount = 0
+        val (testScope, suite, state) = createCase(
+            extensions = listOf(
+                EpisodePlayerExtensionFactory { _, _ ->
+                    object : PlayerExtension("CountMediaLoads") {
+                        override suspend fun onBeforeLoadMedia(episodeSession: EpisodeSession) {
+                            loadCount++
+                        }
+                    }
+                },
+            ),
+        )
+        val media = TestMediaList[0].copy(kind = MediaSourceKind.WEB)
+        suite.mediaSelectorTestBuilder.delayedMediaSource("1").complete(listOf(media))
+        val selector = state.mediaSelectorFlow.filterNotNull().first()
+        selector.selectAutomatically(media, expectedSelection = null)
+        advanceUntilIdle()
+
+        suite.player.seekTo(42_000)
+        suite.player.pause()
+        val openedMedia = assertNotNull(suite.player.mediaData.value)
+        val playerState = suite.player.state.value
+
+        // 手动确认已自动选中的资源只记录偏好，不进入加载流程，也不改变暂停状态与播放进度。
+        assertFalse(selector.select(media))
+        advanceUntilIdle()
+
+        assertEquals(1, loadCount)
+        assertSame(openedMedia, suite.player.mediaData.value)
+        assertEquals(playerState, suite.player.state.value)
+        assertEquals(42_000, suite.player.currentPositionMillis.value)
         testScope.cancel()
     }
 
@@ -262,17 +300,17 @@ class LoadMediaOnSelectExtensionTest : AbstractPlayerExtensionTest() {
     }
 
     @Test
-    fun `plays a dropped file while media sources are still fetching`() = runTest {
+    fun `plays a local file while media sources are still fetching`() = runTest {
         val (testScope, suite, state) =
             createCase(LocalFileMediaResolver())
 
         suite.mediaSelectorTestBuilder.delayedMediaSource("1") // 一直未完成查询
 
         // 播放器会打开文件, 因此需要一个真实存在的文件
-        val file = Path(SystemTemporaryDirectory, "ani-dropped-${Random.nextLong()}.mkv").inSystem
+        val file = Path(SystemTemporaryDirectory, "ani-local-${Random.nextLong()}.mkv").inSystem
         file.writeBytes(byteArrayOf(0))
         try {
-            state.mediaSelectorFlow.filterNotNull().first().selectTemporarily(DroppedFileMedia.create(file))
+            state.mediaSelectorFlow.filterNotNull().first().selectTemporarily(LocalFileMedia.create(file))
             advanceUntilIdle()
 
             assertIs<VideoLoadingState.Succeed>(state.playerSession.videoLoadingState.value)

@@ -110,10 +110,10 @@ class ServerSelector(
         }
     }
 
-    private inline fun <R> useHttpClient(action: (HttpClient) -> R): R {
+    private suspend inline fun <R> useHttpClient(action: (HttpClient) -> R): R {
         val myScope = scope.childScope()
         try {
-            return DefaultHttpClientProvider(
+            val provider = DefaultHttpClientProvider(
                 proxyProvider,
                 myScope,
                 featureHandlers = listOf(
@@ -121,19 +121,20 @@ class ServerSelector(
                     ConvertSendCountExceedExceptionFeatureHandler,
                     VersionExpiryFeatureHandler,
                 ),
-            ).get().use {
-                val client = this
-                action(client)
-            }
+            )
+            provider.startProxyListening(emptySequence())
+            return provider.get().use { action(this) }
         } finally {
             myScope.cancel()
         }
     }
 
-    private suspend fun getFastestServer(): TimedValue<AniServer> = measureTimedValue {
+    internal suspend fun getFastestServer(
+        servers: List<AniServer> = AniServers.allServers,
+    ): TimedValue<AniServer> = measureTimedValue {
         useHttpClient { httpClient ->
             coroutineScope {
-                val deferreds = AniServers.allServers.map { server ->
+                val deferreds = servers.map { server ->
                     async {
                         runCatchingCancellable {
                             httpClient.connect(server.url.toString())

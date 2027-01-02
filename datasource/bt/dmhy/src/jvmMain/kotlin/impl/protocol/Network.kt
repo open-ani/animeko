@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024-2025 OpenAni and contributors.
+ * Copyright (C) 2024-2026 OpenAni and contributors.
  *
  * 此源代码的使用受 GNU AFFERO GENERAL PUBLIC LICENSE version 3 许可证的约束, 可以在以下链接找到该许可证.
  * Use of this source code is governed by the GNU AGPLv3 license, which can be found at the following link.
@@ -65,12 +65,17 @@ class Network(
             }
             val document = resp.bodyAsDocument()
             val context = CacheImpl()
+            val currentPage = page ?: 1
+            val pagination = document.select(".nav_title")
             return ListResponse(
                 context = context,
                 list = ListParser.parseList(context, document).orEmpty(),
-                currentPage = 0,
-                hasPreviousPage = false,
-                hasNextPage = false,
+                currentPage = currentPage,
+                hasPreviousPage = currentPage > 1,
+                // 末页的「下一頁」是纯文本. 缺少分页栏时由调用方按空页和结果上限停止.
+                hasNextPage = pagination.isEmpty() || pagination.select("a[href]").any {
+                    it.attr("href").substringBefore('?').trimEnd('/').endsWith("/page/${currentPage + 1}")
+                },
             )
         }
     }
