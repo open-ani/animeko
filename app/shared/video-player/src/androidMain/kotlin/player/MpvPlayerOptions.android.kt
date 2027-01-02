@@ -10,6 +10,7 @@
 package me.him188.ani.app.videoplayer.player
 
 import kotlinx.coroutines.CoroutineScope
+import me.him188.ani.app.videoplayer.AudioStallRecoveryControl
 import org.openani.mediamp.MediampPlayer
 
 actual fun MediampPlayer.isMpv(): Boolean {
@@ -23,3 +24,5 @@ actual fun MediampPlayer.applyMpvOptions(options: Map<String, String>) {
 actual fun MediampPlayer.installMpvExtraSubtitles(scope: CoroutineScope) {
 
 }
+
+actual fun MediampPlayer.mpvAudioStallControl(): AudioStallRecoveryControl? = null

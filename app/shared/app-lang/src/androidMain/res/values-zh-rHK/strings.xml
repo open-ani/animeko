@@ -907,6 +907,7 @@
     <string name="video_player_send">發送</string>
     <string name="video_player_speed">倍速</string>
     <string name="video_player_skip_op_ed">即將跳過 OP 或 ED</string>
+    <string name="video_player_audio_stalled_muted_hint">音訊裝置沒有回應，已靜音繼續播放。切換音訊裝置後，暫停再繼續播放即可恢復聲音。</string>
     <string name="video_player_cancel">取消</string>
     <string name="video_player_release_to_cancel">放開手指取消</string>
     <string name="video_player_stats_title">播放資訊</string>

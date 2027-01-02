@@ -37,6 +37,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -163,6 +164,7 @@ import me.him188.ani.app.ui.lang.episode_send_danmaku
 import me.him188.ani.app.ui.lang.foundation_richtext_external_app_link_warning_prefix
 import me.him188.ani.app.ui.lang.foundation_richtext_open_failed_prefix
 import me.him188.ani.app.ui.lang.subject_details_tab_details
+import me.him188.ani.app.ui.lang.video_player_audio_stalled_muted_hint
 import me.him188.ani.app.ui.mediafetch.MediaSourceResultListPresentation
 import me.him188.ani.app.ui.mediaselect.MediaSelectorMode
 import me.him188.ani.app.ui.mediaselect.common.MediaSelectorDialog
@@ -1293,14 +1295,25 @@ private fun EpisodeVideo(
         },
         videoEnhancement = vm.videoEnhancement,
         leftBottomTips = {
-            AniAnimatedVisibility(
-                visible = vm.playerSkipOpEdState.showSkipTips,
-            ) {
-                PlayerControllerDefaults.LeftBottomTips(
-                    onClick = {
-                        vm.playerSkipOpEdState.cancelSkipOpEd()
-                    },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val showAudioStallMutedHint by vm.showAudioStallMutedHint.collectAsStateWithLifecycle()
+                AniAnimatedVisibility(visible = showAudioStallMutedHint) {
+                    AniTheme(darkModeOverride = DarkMode.DARK) {
+                        Surface(
+                            onClick = { vm.showAudioStallMutedHint.value = false },
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Text(
+                                stringResource(Lang.video_player_audio_stalled_muted_hint),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+                AniAnimatedVisibility(visible = vm.playerSkipOpEdState.showSkipTips) {
+                    PlayerControllerDefaults.LeftBottomTips(onClick = vm.playerSkipOpEdState::cancelSkipOpEd)
+                }
             }
         },
         fullscreenSwitchButton = {
