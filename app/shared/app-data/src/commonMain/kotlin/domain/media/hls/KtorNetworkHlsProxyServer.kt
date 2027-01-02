@@ -73,6 +73,10 @@ internal class KtorNetworkHlsProxyServer private constructor(
                     rebind()
                     continue
                 }
+                if (closed.value) {
+                    socket.close()
+                    break
+                }
                 launch {
                     try {
                         handleConnection(socket, handler)

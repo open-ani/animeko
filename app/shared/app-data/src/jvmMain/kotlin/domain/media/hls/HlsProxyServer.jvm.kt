@@ -49,6 +49,10 @@ internal class JvmHlsProxyServer(bindHost: String = HlsProxyEndpoint.LOOPBACK_HO
                     logger.warn(e) { "Failed to accept HLS proxy connection" }
                     continue
                 }
+                if (closed.get()) {
+                    runCatching { socket.close() }
+                    break
+                }
                 thread(name = "HlsProxy-$port-conn", isDaemon = true) {
                     socket.use { handleConnection(it, handler) }
                 }
@@ -57,6 +61,7 @@ internal class JvmHlsProxyServer(bindHost: String = HlsProxyEndpoint.LOOPBACK_HO
     }
 
     private fun handleConnection(socket: Socket, handler: HlsProxyRequestHandler) {
+        if (closed.get()) return
         try {
             val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII))
             val request = parseHlsProxyRequest(reader.readLine()) { reader.readLine() } ?: return
