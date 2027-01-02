@@ -504,6 +504,13 @@
     <string name="settings_storage_danmaku_cache_strategy_description_do_not_cache">不缓存弹幕，每次播放都从网络获取。</string>
     <string name="settings_storage_danmaku_cache_strategy_description_cache_on_collection_doing_media_play">在播放收藏状态为“在看”的条目剧集时缓存弹幕。如果该条目的收藏状态更改为其他状态，则删除对应的弹幕缓存。</string>
     <string name="settings_storage_danmaku_cache_strategy_description_cache_on_media_cache">在将对应的媒体缓存到本地时缓存弹幕。如果媒体缓存被删除，则删除对应的弹幕缓存。</string>
+    <string name="settings_storage_download_queue_mode_title">缓存多集时的下载方式</string>
+    <string name="settings_storage_download_queue_mode_smart">智能</string>
+    <string name="settings_storage_download_queue_mode_sequential">严格按顺序</string>
+    <string name="settings_storage_download_queue_mode_unlimited">不限制</string>
+    <string name="settings_storage_download_queue_mode_description_smart">先下载前面的集数，网速有余时同时下载后面的。仅对在线源生效，不影响 BT 下载。</string>
+    <string name="settings_storage_download_queue_mode_description_sequential">一次只下载一集，下完再下载下一集。仅对在线源生效，不影响 BT 下载。</string>
+    <string name="settings_storage_download_queue_mode_description_unlimited">同时下载所有集数。仅对在线源生效，不影响 BT 下载。</string>
     
 
     <!-- MediaSourceGroup -->
@@ -1074,6 +1081,8 @@
     <string name="cache_management_select_all_action">全选</string>
     <string name="cache_management_deselect_all">取消全选</string>
     <string name="cache_episode_status_paused">已暂停</string>
+    <string name="cache_episode_status_queued">排队中 · 第 %1$d 位</string>
+    <string name="cache_episode_move_to_front">优先下载</string>
     <string name="cache_episode_watched_progress">已观看 %1$s</string>
     <string name="cache_management_episode_label">第%1$d话 · %2$s</string>
     <string name="cache_management_more_actions">更多操作</string>

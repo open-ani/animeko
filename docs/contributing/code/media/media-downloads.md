@@ -96,6 +96,28 @@ PikPak 恢复可用时，存储补回尚未恢复的记录，已有下载保留�
 页面通过 `DownloadOperationRunner` 提交操作并累计失败数，失败提示由页面单独收集这个计数显示，
 用户关闭提示后归零；它独立于页面状态流，页面关闭后不再统计。
 
+## 下载队列
+
+在线源（HTTP / HLS）的下载方式由 `MediaCacheSettings.downloadQueueMode` 控制（存储设置中的「缓存多集时的下载方式」），
+切换后立即生效、无需重启，详见[媒体缓存](media-cache.md#http-下载的并发)：
+
+- **智能 (`SMART`，默认)**：同一站点先只下排在最前的下载，测速确认前面的下载没有因此变慢，才放下一个进来；
+  瓶颈在用户的带宽时一个一个下完，源站限速时多个一起下。
+- **严格按顺序 (`SEQUENTIAL`)**：跨所有站点按队列顺序一次只下载一集，不测速；重试退避、合并、暂停或失败的下载不阻塞下一集。
+- **不限制 (`UNLIMITED`)**：所有集数同时下载，不排队，`queuePosition` 保持为空。
+
+队列按顺序值从小到大排列，没有调整过的下载以创建时间 (`MediaCacheMetadata.creationTime`) 为顺序值，
+所以先加的番先下完，一次添加的多集按添加的先后 (即集数) 下载。
+
+`MediaDownloadManager` 把每个下载的顺序值通过 `MediaCache.setQueueOrder` 交给引擎，列表或顺序变化时重新设置；
+引擎恢复和创建记录时先按创建时间设置，避免启动时各任务平分连接。`moveToFront` 把下载移到最前 (下载行菜单中的
+"优先下载")，它们之间保持原来的先后；调整过的顺序保存在 `DownloadQueueOrders` (`downloadQueueOrders` 数据文件)，
+调整时顺带去掉已删除下载的记录。打开播放页时，`PrioritizePlayingDownloadExtension` 把这一集未完成的下载移到最前。
+
+只有 HTTP 与 HLS 的下载使用队列和下载方式设置，BT 引擎忽略队列顺序与下载方式。
+引擎通过 `MediaCache.queuePosition` 报告排队的位置，`DownloadSnapshot.queuePosition` 转给页面；
+排队与暂停无关，排队中的下载状态仍是进行中。
+
 ## 页面接入
 
 一个条目的下载页状态与操作封装在 [SubjectDownloadsPresenter][presenter] 中，它不是 ViewModel：

@@ -11,6 +11,7 @@ package me.him188.ani.app.data.models.preference
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import me.him188.ani.utils.httpdownloader.DownloadQueueMode
 
 
 @Serializable
@@ -32,6 +33,12 @@ data class MediaCacheSettings(
      * @since 5.3.0
      */
     val danmakuCacheStrategy: DanmakuCacheStrategy = DanmakuCacheStrategy.CACHE_ON_MEDIA_CACHE,
+
+    /**
+     * 缓存多集时的 HTTP / HLS 下载方式. 不影响 BT 下载.
+     * @since 6.7.0
+     */
+    val downloadQueueMode: DownloadQueueMode = DownloadQueueMode.SMART,
 
     @Suppress("PropertyName") @Transient val _placeholder: Int = 0,
 ) {

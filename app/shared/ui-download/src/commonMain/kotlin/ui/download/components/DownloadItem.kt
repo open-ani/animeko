@@ -47,6 +47,10 @@ data class DownloadItem(
      */
     val mediaSourceId: String? = null,
     val isBusy: Boolean = false,
+    /**
+     * 在下载队列中排队时为排队的位置 (从 1 开始), 否则为 `null`.
+     */
+    val queuePosition: Int? = null,
 ) {
     enum class Playability {
         PLAYABLE,
