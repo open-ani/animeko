@@ -127,6 +127,7 @@
    绕过规则按打开的地址判断，HLS 的分片沿用同一结果；经 HLS 本地代理播放时 mpv 只访问本机，
    由本地代理的 HttpClient 遵循代理设置，播放列表引用的分片、密钥和初始化段都经它转发。
    mpv 不支持 SOCKS 代理，此时经本机的 `SocksHttpProxyRelay` 转发；用户的自定义 mpv 选项里有 `http-proxy` 时以它为准。Android 和 iOS 的播放器由系统处理代理。
+   进度条预览由另一个 mpv 实例加载同一资源，`AniMpvMediampPlayerFactory` 让它沿用播放器的代理与解码选项。
 
 每次选择都带 `SelectTrigger`（`SelectEvent.trigger`），区分自动匹配页、BT 页、手动查找、拖入文件、TV 与启动时 / 失败换源的自动选择。
 整个流程的埋点见 [播放加载流程埋点](../analytics-play-flow.md)。

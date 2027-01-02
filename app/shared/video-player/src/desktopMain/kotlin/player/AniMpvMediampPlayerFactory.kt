@@ -10,7 +10,6 @@
 package me.him188.ani.app.videoplayer.player
 
 import org.openani.mediamp.MediampPlayerFactory
-import org.openani.mediamp.mpv.MPVHandle
 import org.openani.mediamp.mpv.MpvMediampPlayer
 import org.openani.mediamp.mpv.MpvMediampPlayerFactory
 import kotlin.coroutines.CoroutineContext
@@ -27,13 +26,30 @@ class AniMpvMediampPlayerFactory(
     override val forClass: KClass<MpvMediampPlayer> get() = MpvMediampPlayer::class
 
     override fun create(context: Any, parentCoroutineContext: CoroutineContext): MpvMediampPlayer {
-        return delegate.create(context, parentCoroutineContext) { handle: MPVHandle ->
-            for ((key, value) in mpvBufferOptions()) {
-                handle.option(key, value)
-            }
-        }
+        return delegate.create(
+            context, parentCoroutineContext,
+            configureOptions = { handle ->
+                for ((key, value) in mpvBufferOptions()) {
+                    handle.option(key, value)
+                }
+            },
+            configurePreviewOptions = { preview, player ->
+                for (key in MPV_PREVIEW_INHERITED_OPTIONS) {
+                    player.getPropertyString("options/$key")?.let { preview.option(key, it) }
+                }
+            },
+        )
     }
 }
+
+/**
+ * 进度条预览由另一个 mpv 实例解码, 这些选项沿用播放器当前的值: 代理 ([setMpvHttpProxy]) 和用户的自定义选项 ([applyMpvOptions])
+ * 决定了资源能否连上、能否解码, 预览要与播放一致. 其他选项 (例如缓冲) 只对播放有意义, 预览有自己的默认值.
+ */
+private val MPV_PREVIEW_INHERITED_OPTIONS = listOf(
+    "http-proxy", "network-timeout", "stream-lavf-o", "tls-verify", "tls-ca-file",
+    "hwdec", "hwdec-codecs", "vd",
+)
 
 /**
  * 把 [PlayerBufferPolicy] 翻译成 mpv 选项.
