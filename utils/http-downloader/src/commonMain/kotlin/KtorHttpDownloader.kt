@@ -383,6 +383,113 @@ open class KtorHttpDownloader(
         return true
     }
 
+    override suspend fun replaceUrl(downloadId: DownloadId, url: String, headers: Map<String, String>): Boolean {
+        val st = getState(downloadId) ?: return false
+        if (!st.canReplaceUrl() || isJobActive(downloadId)) {
+            logger.info { "Cannot replace the URL of $downloadId because status=${st.status}" }
+            return false
+        }
+
+        val mediaType = getMediaTypeFromUrl(url) ?: MediaType.MP4
+        val options = DownloadOptions(headers = headers)
+        // 新地址指向同一个文件时已下载的分片换上新地址; 为 null 时从头下载.
+        val kept = if (mediaType == st.mediaType && st.segments.any { it.isDownloaded }) {
+            try {
+                when (mediaType) {
+                    MediaType.M3U8 -> sameHlsSegments(st, url, options)
+                    MediaType.MP4, MediaType.MKV -> sameRangeSegments(st, url, options)?.let { KeptSegments(it, null) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(e) { "Failed to compare the new URL of $downloadId with the downloaded segments" }
+                return false
+            }
+        } else {
+            null
+        }
+
+        var replaced = false
+        updateState(downloadId) { old ->
+            if (!old.canReplaceUrl()) return@updateState old
+            replaced = true
+            if (kept != null) {
+                old.copy(url = url, requestHeaders = headers, segments = kept.segments)
+            } else {
+                // 分片在 resume 时按新地址重新创建.
+                old.copy(
+                    url = url,
+                    requestHeaders = headers,
+                    mediaType = mediaType,
+                    relativeOutputPath = downloadId.value + mediaType.outputFileExtension,
+                    segments = emptyList(),
+                    totalSegments = 0,
+                    downloadedBytes = 0L,
+                )
+            }
+        }
+        if (!replaced) return false
+        when {
+            kept != null -> {
+                // 导出本地播放列表时按分片的位置对应, 要与分片一起换成新的播放列表.
+                kept.playlist?.let { persistResolvedMediaPlaylist(baseSaveDir.resolve(st.relativeSegmentCacheDir), it) }
+                logger.info { "Replaced the URL of $downloadId, keeping the downloaded segments" }
+            }
+
+            st.segments.any { it.isDownloaded } -> {
+                logger.info { "The new URL of $downloadId points to a different file, discarding the downloaded segments" }
+                deleteDownloadArtifacts(st)
+            }
+
+            else -> logger.info { "Replaced the URL of $downloadId" }
+        }
+        emitProgress(downloadId)
+        return true
+    }
+
+    private fun DownloadState.canReplaceUrl(): Boolean =
+        (status == PAUSED || status == FAILED) && error?.code != DownloadErrorCode.UNPLAYABLE_OUTPUT
+
+    private suspend fun isJobActive(downloadId: DownloadId): Boolean = stateMutex.withLock {
+        _downloadStatesFlow.value[downloadId]?.job?.isActive == true
+    }
+
+    /**
+     * 换上新地址的分片, 以及 HLS 要一起保存的新播放列表.
+     */
+    private class KeptSegments(val segments: List<SegmentInfo>, val playlist: ResolvedMediaPlaylist?)
+
+    /**
+     * [url] 与 [st] 的文件长度相同时, 把 [st] 的分片换上 [url]; 否则返回 `null`.
+     */
+    private suspend fun sameRangeSegments(st: DownloadState, url: String, options: DownloadOptions): List<SegmentInfo>? {
+        val ranges = st.segments.map { seg -> (seg.rangeStart ?: return null)..(seg.rangeEnd ?: return null) }
+        val (contentLength, rangeSupported) = probeRangeSupport(url, options) ?: return null
+        if (!rangeSupported || contentLength != ranges.maxOf { it.last } + 1) return null
+        return st.segments.map { it.copy(url = url) }
+    }
+
+    /**
+     * [url] 的分片数与各分片时长都与 [st] 相同时, 把 [st] 的分片换上新的分片地址与密钥地址; 否则返回 `null`.
+     */
+    private suspend fun sameHlsSegments(st: DownloadState, url: String, options: DownloadOptions): KeptSegments? {
+        val resolvedPlaylist = resolveM3u8MediaPlaylist(url, options)
+        val newSegments = resolvedPlaylist.playlist.toSegments { it }
+        val oldSegments = st.segments.sortedBy { it.index }
+        if (newSegments.size != oldSegments.size) return null
+        val same = oldSegments.zip(newSegments).all { (old, new) ->
+            old.durationSeconds == new.durationSeconds &&
+                    old.isDiscontinuity == new.isDiscontinuity &&
+                    old.encryption?.method == new.encryption?.method &&
+                    old.encryption?.iv == new.encryption?.iv
+        }
+        if (!same) return null
+        return KeptSegments(
+            oldSegments.zip(newSegments) { old, new -> old.copy(url = new.url, encryption = new.encryption) },
+            resolvedPlaylist,
+        )
+    }
+
     override suspend fun getActiveDownloadIds(): List<DownloadId> {
         return stateMutex.withLock {
             _downloadStatesFlow.value.values
@@ -636,10 +743,7 @@ open class KtorHttpDownloader(
         updateState(downloadId) {
             it.copy(
                 status = FAILED,
-                error = DownloadError(
-                    code = if (e is M3u8Exception) e.errorCode else DownloadErrorCode.UNEXPECTED_ERROR,
-                    technicalMessage = e.message,
-                ),
+                error = downloadErrorOf(e, technicalMessage = e.message),
                 timestamp = clock.now().toEpochMilliseconds(),
             )
         }
@@ -1370,13 +1474,10 @@ open class KtorHttpDownloader(
                 // Always rethrow cancellation
                 throw ce
             } catch (ex: Throwable) {
-                if (ex is ClientRequestException &&
-                    (ex.response.status == HttpStatusCode.Unauthorized ||
-                            ex.response.status == HttpStatusCode.Forbidden)
-                ) {
+                if (ex.isUrlRejected()) {
                     logger.info {
-                        "Segment download failed with ${ex.response.status.value}; " +
-                                "the URL is not accepted anymore, not retrying. Error: ${ex.message}"
+                        "Segment download was rejected; the URL is not accepted anymore, not retrying. " +
+                                "Error: ${ex.message}"
                     }
                     throw ex
                 }
@@ -1457,10 +1558,19 @@ private class M3u8Exception(val errorCode: DownloadErrorCode) : Exception()
 
 private class UnplayableOutputException(val reason: String) : Exception("The downloaded file cannot be played: $reason")
 
-private fun downloadErrorOf(e: Throwable, technicalMessage: String?): DownloadError = when (e) {
-    is UnplayableOutputException -> DownloadError(DownloadErrorCode.UNPLAYABLE_OUTPUT, e.reason)
-    is M3u8Exception -> DownloadError(e.errorCode, technicalMessage)
+private fun downloadErrorOf(e: Throwable, technicalMessage: String?): DownloadError = when {
+    e is UnplayableOutputException -> DownloadError(DownloadErrorCode.UNPLAYABLE_OUTPUT, e.reason)
+    e is M3u8Exception -> DownloadError(e.errorCode, technicalMessage)
+    e.isUrlRejected() -> DownloadError(DownloadErrorCode.URL_REJECTED, technicalMessage)
     else -> DownloadError(DownloadErrorCode.UNEXPECTED_ERROR, technicalMessage)
+}
+
+/**
+ * 服务器以 401 或 403 拒绝了这个地址, 例如带时效的签名已经过期. 用同一个地址重试只会得到同样的响应.
+ */
+private fun Throwable.isUrlRejected(): Boolean {
+    val status = (this as? ClientRequestException)?.response?.status
+    return status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden
 }
 
 /**

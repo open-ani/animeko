@@ -35,6 +35,7 @@ import me.him188.ani.app.ui.lang.cache_details_download_state
 import me.him188.ani.app.ui.lang.cache_details_engine_not_running
 import me.him188.ani.app.ui.lang.cache_details_error
 import me.him188.ani.app.ui.lang.cache_details_error_unplayable
+import me.him188.ani.app.ui.lang.cache_details_error_url_rejected
 import me.him188.ani.app.ui.lang.cache_details_http_state_canceled
 import me.him188.ani.app.ui.lang.cache_details_http_state_initializing
 import me.him188.ani.app.ui.lang.cache_details_http_state_merging
@@ -158,6 +159,7 @@ internal fun LazyGridScope.downloaderDetailsItems(details: DownloaderDetails, un
                                 stringResource(
                                     when (error.code) {
                                         DownloadErrorCode.UNPLAYABLE_OUTPUT -> Lang.cache_details_error_unplayable
+                                        DownloadErrorCode.URL_REJECTED -> Lang.cache_details_error_url_rejected
                                         DownloadErrorCode.NO_MEDIA_LIST,
                                         DownloadErrorCode.UNEXPECTED_ERROR -> Lang.cache_details_error
                                     },

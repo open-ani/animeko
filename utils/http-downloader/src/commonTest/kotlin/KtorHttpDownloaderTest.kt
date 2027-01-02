@@ -263,6 +263,52 @@ class KtorHttpDownloaderTest {
                             }
                         }
 
+                        // 签名在第一个分片下完后过期: 之后的分片请求返回 401.
+                        "https://example.com/expiring.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            if (rangeHeader == "bytes=0-0" || rangeHeader == "bytes=0-${SEGMENT_SIZE - 1}") {
+                                handleMp4(rangeHeader)
+                            } else {
+                                respond("sign expired", HttpStatusCode.Unauthorized)
+                            }
+                        }
+
+                        // 数据源重新给出的同一个文件的地址.
+                        "https://example.com/refreshed.mp4" -> {
+                            val rangeHeader = request.headers[HttpHeaders.Range]
+                            countRangeAttempt(urlString, rangeHeader)
+                            handleMp4(rangeHeader)
+                        }
+
+                        // 第一个分片之后的分片地址的签名已过期.
+                        "https://example.com/expiring.m3u8" -> {
+                            respond(
+                                content = MEDIA_PLAYLIST
+                                    .replace("segment2.ts", "expired-segment2.ts")
+                                    .replace("segment3.ts", "expired-segment3.ts"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        // 同样的分片, 换了新签名的地址.
+                        "https://example.com/refreshed.m3u8" -> {
+                            respond(
+                                content = MEDIA_PLAYLIST.replace(".ts", ".ts?sign=new"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
+                        // 分片时长不同: 不是同一个视频.
+                        "https://example.com/refreshed-different.m3u8" -> {
+                            respond(
+                                content = MEDIA_PLAYLIST.replaceFirst("#EXTINF:4.0,", "#EXTINF:5.0,"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/vnd.apple.mpegurl"),
+                            )
+                        }
+
                         // 分片请求被拒绝访问: Range 探测成功, 分片请求返回 403.
                         "https://example.com/forbidden.mp4" -> {
                             val rangeHeader = request.headers[HttpHeaders.Range]
@@ -438,8 +484,11 @@ class KtorHttpDownloaderTest {
 
                         // Segment responses or unknown
                         else -> {
-                            if (urlString.startsWith("https://example.com/segment") && urlString.endsWith(".ts")) {
-                                val num = urlString.substringAfter("segment").substringBefore(".ts").toInt()
+                            val path = urlString.substringBefore('?')
+                            if (path.startsWith("https://example.com/expired-segment")) {
+                                respond("sign expired", HttpStatusCode.Unauthorized)
+                            } else if (path.startsWith("https://example.com/segment") && path.endsWith(".ts")) {
+                                val num = path.substringAfter("segment").substringBefore(".ts").toInt()
                                 respond(
                                     content = ByteArray(1024 * num) { it.toByte() },
                                     status = HttpStatusCode.OK,
@@ -698,6 +747,7 @@ class KtorHttpDownloaderTest {
             attempts["https://example.com/expired-key.bin"],
             "An HLS key answered with 401 must be requested only once.",
         )
+        assertEquals(DownloadErrorCode.URL_REJECTED, state.error?.code)
         assertTrue(state.error?.technicalMessage.orEmpty().contains("401"), state.error.toString())
         assertFalse(fileSystem.exists(Path("$tempDir/expired-key.mp4")), "No output may be produced.")
     }
@@ -1454,6 +1504,7 @@ class KtorHttpDownloaderTest {
             "A segment answered with 401 must be requested only once.",
         )
         assertTrue(state.segments.none { it.isDownloaded }, state.segments.toString())
+        assertEquals(DownloadErrorCode.URL_REJECTED, state.error?.code)
         assertTrue(state.error?.technicalMessage.orEmpty().contains("401"), state.error.toString())
         assertFalse(fileSystem.exists(Path("$tempDir/expired-sign.mp4")), "No output may be produced.")
     }
@@ -1476,8 +1527,114 @@ class KtorHttpDownloaderTest {
             "A segment answered with 403 must be requested only once.",
         )
         assertTrue(state.segments.none { it.isDownloaded }, state.segments.toString())
+        assertEquals(DownloadErrorCode.URL_REJECTED, state.error?.code)
         assertTrue(state.error?.technicalMessage.orEmpty().contains("403"), state.error.toString())
         assertFalse(fileSystem.exists(Path("$tempDir/forbidden.mp4")), "No output may be produced.")
+    }
+
+    private suspend fun downloadUntilRejected(downloadId: DownloadId, url: String): DownloadState {
+        downloader.downloadWithId(downloadId, url, DownloadOptions(maxConcurrentSegments = 1))
+        downloader.joinDownload(downloadId)
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals(DownloadErrorCode.URL_REJECTED, state.error?.code)
+        return state
+    }
+
+    @Test
+    fun `replaceUrl - a new url of the same file keeps the downloaded segments`() = testScope.runTest {
+        val downloadId = DownloadId("expiring")
+        val rejected = downloadUntilRejected(downloadId, "https://example.com/expiring.mp4")
+        assertEquals(listOf(true, false), rejected.segments.map { it.isDownloaded })
+
+        val headers = mapOf("Referer" to "https://example.com/play")
+        assertTrue(downloader.replaceUrl(downloadId, "https://example.com/refreshed.mp4", headers))
+        val replaced = assertNotNull(downloader.getState(downloadId))
+        assertEquals("https://example.com/refreshed.mp4", replaced.url)
+        assertEquals(headers, replaced.requestHeaders)
+        assertEquals(listOf(true, false), replaced.segments.map { it.isDownloaded })
+        assertEquals(listOf("https://example.com/refreshed.mp4"), replaced.segments.map { it.url }.distinct())
+        assertEquals(DownloadStatus.FAILED, replaced.status)
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.COMPLETED, state.status)
+        assertNull(
+            rangeAttempts.value["https://example.com/refreshed.mp4#bytes=0-${SEGMENT_SIZE - 1}"],
+            "The downloaded segment must not be requested again.",
+        )
+        assertEquals(1, rangeAttempts.value["https://example.com/refreshed.mp4#$SECOND_SEGMENT_RANGE"])
+        assertEquals(MP4_FILE_SIZE, fileSystem.metadataOrNull(Path("$tempDir/${state.relativeOutputPath}"))?.size)
+    }
+
+    @Test
+    fun `replaceUrl - a new url of a different file discards the downloaded segments`() = testScope.runTest {
+        val downloadId = DownloadId("expiring-different")
+        val rejected = downloadUntilRejected(downloadId, "https://example.com/expiring.mp4")
+
+        // 不支持 Range 的地址无法确认是同一个文件.
+        assertTrue(downloader.replaceUrl(downloadId, "https://example.com/no-range-support.mp4", emptyMap()))
+        val replaced = assertNotNull(downloader.getState(downloadId))
+        assertEquals(emptyList(), replaced.segments)
+        assertEquals(0L, replaced.downloadedBytes)
+        assertFalse(fileSystem.exists(Path("$tempDir/${rejected.relativeSegmentCacheDir}")))
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        val state = assertNotNull(downloader.getState(downloadId))
+        assertEquals(DownloadStatus.COMPLETED, state.status)
+        assertEquals(1, state.segments.size)
+        assertEquals(MP4_FILE_SIZE, state.downloadedBytes)
+    }
+
+    @Test
+    fun `replaceUrl - an HLS playlist with the same segments keeps the downloaded segments`() = testScope.runTest {
+        val downloadId = DownloadId("expiring-hls")
+        val rejected = downloadUntilRejected(downloadId, "https://example.com/expiring.m3u8")
+        assertEquals(listOf(true, false, false), rejected.segments.map { it.isDownloaded })
+
+        assertTrue(downloader.replaceUrl(downloadId, "https://example.com/refreshed.m3u8", emptyMap()))
+        val replaced = assertNotNull(downloader.getState(downloadId))
+        assertEquals(listOf(true, false, false), replaced.segments.map { it.isDownloaded })
+        assertEquals(
+            (1..3).map { "https://example.com/segment$it.ts?sign=new" },
+            replaced.segments.map { it.url },
+        )
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        assertEquals(0, attempts.getValue("https://example.com/segment1.ts?sign=new"))
+        assertEquals(1, attempts.getValue("https://example.com/segment2.ts?sign=new"))
+        assertEquals(1, attempts.getValue("https://example.com/segment3.ts?sign=new"))
+    }
+
+    @Test
+    fun `replaceUrl - an HLS playlist with different segments discards the downloaded segments`() = testScope.runTest {
+        val downloadId = DownloadId("expiring-hls-different")
+        downloadUntilRejected(downloadId, "https://example.com/expiring.m3u8")
+
+        assertTrue(downloader.replaceUrl(downloadId, "https://example.com/refreshed-different.m3u8", emptyMap()))
+        assertEquals(emptyList(), downloader.getState(downloadId)?.segments)
+
+        assertTrue(downloader.resume(downloadId))
+        downloader.joinDownload(downloadId)
+        assertEquals(DownloadStatus.COMPLETED, downloader.getState(downloadId)?.status)
+        // 第一个分片从头再下一次.
+        assertEquals(2, attempts.getValue("https://example.com/segment1.ts"))
+    }
+
+    @Test
+    fun `replaceUrl - a running download keeps its url`() = testScope.runTest {
+        val downloadId = DownloadId("running")
+        downloader.downloadWithId(downloadId, "https://example.com/stalled.m3u8")
+        testScheduler.runCurrent()
+        assertEquals(DownloadStatus.DOWNLOADING, downloader.getState(downloadId)?.status)
+
+        assertFalse(downloader.replaceUrl(downloadId, "https://example.com/refreshed.m3u8", emptyMap()))
+        assertEquals("https://example.com/stalled.m3u8", downloader.getState(downloadId)?.url)
+        downloader.cancel(downloadId)
     }
 
     @Test
