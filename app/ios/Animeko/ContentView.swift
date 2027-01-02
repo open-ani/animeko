@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import AVFoundation
 import UIKit // Import UIKit for UIViewController specifics
 import application // Import your KMP shared module (ensure this is the correct name)
@@ -73,7 +74,56 @@ struct ContentView: View {
 	}
 }
 
+@available(iOS 16.0, *)
+private final class SubscriptionPasteView: UIView, UIEditMenuInteractionDelegate {
+    private let onPaste: (String?) -> Void
+    private lazy var editMenu = UIEditMenuInteraction(delegate: self)
+
+    init(onPaste: @escaping (String?) -> Void) {
+        self.onPaste = onPaste
+        super.init(frame: .zero)
+        addInteraction(editMenu)
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
+            UTType.plainText.identifier, UTType.url.identifier,
+        ])
+        let configuration = UIPasteControl.Configuration()
+        configuration.displayMode = .iconOnly
+        let control = UIPasteControl(configuration: configuration)
+        control.target = self
+        control.frame = bounds
+        control.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(control)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func paste(itemProviders: [NSItemProvider]) {
+        guard let provider = itemProviders.first else { return }
+        let type: NSItemProviderReading.Type = provider.canLoadObject(ofClass: NSString.self)
+            ? NSString.self : NSURL.self
+        provider.loadObject(ofClass: type) { [weak self] item, error in
+            let text = (item as? String) ?? (item as? URL)?.absoluteString
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                if error != nil {
+                    // 系统可能只允许通过输入框的编辑菜单粘贴，由用户确认。
+                    let point = CGPoint(x: self.bounds.midX, y: self.bounds.minY)
+                    self.editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+                } else {
+                    self.onPaste(text)
+                }
+            }
+        }
+    }
+}
+
 class SwiftBridgeImpl : ISwiftBridge {
+    func createSubscriptionPasteControl(onPaste: @escaping (String?) -> Void) -> UIView? {
+        guard #available(iOS 16.0, *) else { return nil }
+        return SubscriptionPasteView(onPaste: onPaste)
+    }
+
     func createEnhancedPlayerView(player: AVPlayer, onUnavailable: @escaping () -> Void) -> UIView {
         EnhancedPlayerView(player: player, onUnavailable: onUnavailable)
     }
