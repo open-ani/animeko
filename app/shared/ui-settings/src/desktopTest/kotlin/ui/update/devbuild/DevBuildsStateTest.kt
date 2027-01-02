@@ -33,6 +33,8 @@ import me.him188.ani.utils.io.readBytes
 import me.him188.ani.utils.io.resolve
 import me.him188.ani.utils.io.toFile
 import me.him188.ani.utils.platform.annotations.TestOnly
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -99,7 +101,7 @@ class DevBuildsStateTest {
      */
     private fun deltaGitHubMockClient(dmg: ByteArray, requests: MutableList<HttpRequestData>): HttpClient {
         val full = fullGitHubMockHandler("ani-macos-aarch64.dmg", dmg)
-        var resolved = 0
+        val resolved = AtomicInteger(0)
         return gitHubMockClient { request ->
             requests += request
             val path = request.url.encodedPath
@@ -122,7 +124,7 @@ class DevBuildsStateTest {
                     ]}""",
                 )
 
-                path.endsWith("/artifacts/20/zip") -> redirect("https://blob.example.com/package.zip?sig=${++resolved}")
+                path.endsWith("/artifacts/20/zip") -> redirect("https://blob.example.com/package.zip?sig=${resolved.incrementAndGet()}")
                 path.endsWith("/artifacts/21/zip") -> redirect("https://blob.example.com/package.zip.manifest.json?sig=1")
                 path.endsWith("/artifacts/22/zip") -> error("expired artifact must not be used")
                 else -> full(request)
@@ -264,7 +266,7 @@ class DevBuildsStateTest {
     fun `install assembles the package incrementally from the delta artifacts of the build run`() = runTest {
         withTempDir { saveDir ->
             val installer = FakeInstaller()
-            val requests = mutableListOf<HttpRequestData>()
+            val requests = CopyOnWriteArrayList<HttpRequestData>()
             val client = deltaGitHubMockClient(byteArrayOf(1), requests)
             val observed = mutableListOf<DevBuildInstallState>()
             lateinit var state: DevBuildsState
@@ -303,7 +305,7 @@ class DevBuildsStateTest {
         withTempDir { saveDir ->
             val dmg = ByteArray(1024) { (it % 3).toByte() }
             val installer = FakeInstaller()
-            val requests = mutableListOf<HttpRequestData>()
+            val requests = CopyOnWriteArrayList<HttpRequestData>()
             val assembler = deltaAssembler { _, _, packageUrl, _, _ ->
                 packageUrl()
                 throw IOException("Range not supported")
@@ -565,7 +567,7 @@ class DevBuildsStateTest {
         withTempDir { saveDir ->
             val dmg = ByteArray(1024) { (it % 5).toByte() }
             val installer = FakeInstaller()
-            val requests = mutableListOf<HttpRequestData>()
+            val requests = CopyOnWriteArrayList<HttpRequestData>()
             val client = gitHubMockClient { request ->
                 requests += request
                 when (request.url.host) {

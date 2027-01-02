@@ -98,12 +98,6 @@ internal class PikPakFileEntry(
     @Volatile
     private var generation = 0
 
-    // Whether this session put bytes into the current data file. Closing removes only those: a file
-    // this session never touched may be another episode's finished download, whatever the kept
-    // flag on disk says.
-    @Volatile
-    private var wroteThisSession = false
-
     @Volatile
     private var stream: Stream = newStream()
 
@@ -382,9 +376,10 @@ internal class PikPakFileEntry(
         prefetchRange.value = null
         resolveMutex.withLock {
             cloud.release()
-            if (kept || !wroteThisSession) {
-                stream.close()
-            } else {
+            // 先关闭 store 等待在途写入退出 ioMutex 并关闭句柄, 此时 hasWritten 已定型且不会再有新写入.
+            // 未标记保留且本会话确实写过盘的文件随之删除; 本会话未触碰的文件 (例如其他集数的已完成下载) 保留.
+            stream.close()
+            if (!kept && stream.store.hasWritten) {
                 try {
                     stream.delete()
                 } catch (e: Throwable) {
@@ -409,7 +404,6 @@ internal class PikPakFileEntry(
                 cloudReady = false
                 cloud.release()
                 old.delete()
-                wroteThisSession = false
                 stream = newStream()
             }
             kept = false
@@ -464,7 +458,6 @@ internal class PikPakFileEntry(
             size = length,
             parentCoroutineContext = storeContext,
             onHeld = { block ->
-                wroteThisSession = true
                 with(pieces) { pieces.createPieceByListIndexUnsafe(block).state = PieceState.FINISHED }
                 // Progress means whatever stopped the download has cleared
                 _error.value = null

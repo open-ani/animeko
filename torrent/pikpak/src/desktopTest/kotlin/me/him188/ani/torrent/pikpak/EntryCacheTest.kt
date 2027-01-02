@@ -94,7 +94,13 @@ class EntryCacheTest {
     fun `a cache download fetches the head and the index before the middle`() = runBlocking {
         val content = payload((PikPakFileEntry.HEADER_SIZE + PikPakFileEntry.FOOTER_SIZE + block * 16).toInt())
         val source = FakeRangeSource(content)
-        val entry = testEntry(SystemPaths.createTempDirectory("entry-order"), "01.mkv", content.size.toLong(), source)
+        val entry = testEntry(
+            SystemPaths.createTempDirectory("entry-order"),
+            "01.mkv",
+            content.size.toLong(),
+            source,
+            concurrency = 1,
+        )
         try {
             val handle = entry.createHandle()
             handle.resume(FilePriority.NORMAL)
@@ -105,8 +111,8 @@ class EntryCacheTest {
             val tailStart = content.size - PikPakFileEntry.FOOTER_SIZE
             val firstTail = starts.indexOfFirst { it >= tailStart }
             val firstMiddle = starts.indexOfFirst { it >= PikPakFileEntry.HEADER_SIZE && it < tailStart }
-            // Two workers start at once, so which of the first two requests is recorded first is a race
-            assertTrue(0L in starts.take(2), "the download did not start at the head: $starts")
+            // Single worker so recorded requests reflect the scheduled order without inter-worker races
+            assertEquals(0L, starts.first(), "the download did not start at the head: $starts")
             assertTrue(firstTail in 0 until firstMiddle, "the index came after the middle: $starts")
         } finally {
             entry.close()
