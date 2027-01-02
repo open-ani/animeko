@@ -61,6 +61,7 @@ import me.him188.ani.app.navigation.AniNavigator
 import me.him188.ani.app.navigation.BrowserNavigator
 import me.him188.ani.app.navigation.IosBrowserNavigator
 import me.him188.ani.app.navigation.LocalNavigator
+import me.him188.ani.app.platform.AniBuildConfigIos
 import me.him188.ani.app.platform.AniHostingUIViewController
 import me.him188.ani.app.platform.AppStartupTasks
 import me.him188.ani.app.platform.IosPermissionManager
@@ -70,6 +71,7 @@ import me.him188.ani.app.platform.LocalContext
 import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.platform.StartupTimeMonitor
 import me.him188.ani.app.platform.StepName
+import me.him188.ani.app.platform.create
 import me.him188.ani.app.platform.createAppRootCoroutineScope
 import me.him188.ani.app.platform.getCommonKoinModule
 import me.him188.ani.app.platform.rememberPlatformWindow
@@ -90,6 +92,9 @@ import me.him188.ani.app.ui.main.AniApp
 import me.him188.ani.app.ui.main.AniAppContent
 import me.him188.ani.app.videoplayer.player.AniAVKitMediampPlayerFactory
 import me.him188.ani.utils.analytics.Analytics
+import me.him188.ani.utils.analytics.AnalyticsConfig
+import me.him188.ani.utils.analytics.AnalyticsImpl
+import me.him188.ani.utils.analytics.AnalyticsSecrets
 import me.him188.ani.utils.httpdownloader.HttpDownloader
 import me.him188.ani.utils.io.SystemCacheDir
 import me.him188.ani.utils.io.SystemPath
@@ -189,22 +194,22 @@ fun startIosApp(): AniIosApplication {
         if (settings.isBugReportEnabled) {
             AppStartupTasks.initializeSentry(settings.deviceId)
         }
-//        if (settings.isAnalyticsEnabled) {
-//            AppStartupTasks.initializeAnalytics {
-//                AnalyticsImpl(
-//                    AnalyticsConfig.create(),
-//                    settings.deviceId,
-//                    userId = { userRepository.selfInfoFlow.first()?.id },
-//                    AnalyticsSecrets(
-//                        apiSecret = AniBuildConfigIos.firebaseGAApiSecret,
-//                        firebaseAppId = AniBuildConfigIos.firebaseGAAppId,
-//                    ),
-//                    scope.coroutineContext,
-//                ).apply {
-//                    init()
-//                }
-//            }
-//        }
+        if (settings.isAnalyticsEnabled) {
+            AppStartupTasks.initializeAnalytics {
+                AnalyticsImpl(
+                    config = AnalyticsConfig.create(),
+                    appInstanceId = settings.deviceId,
+                    userId = { userRepository.selfInfoFlow.first()?.id },
+                    secrets = AnalyticsSecrets(
+                        apiSecret = AniBuildConfigIos.firebaseGAApiSecret,
+                        firebaseAppId = AniBuildConfigIos.firebaseGAAppId,
+                    ),
+                    parentCoroutineContext = scope.coroutineContext,
+                ).apply {
+                    init()
+                }
+            }
+        }
     }
 
     koin.get<TorrentManager>() // start sharing, connect to DHT now
