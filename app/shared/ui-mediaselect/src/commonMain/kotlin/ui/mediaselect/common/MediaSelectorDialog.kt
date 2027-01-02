@@ -165,6 +165,7 @@ fun MediaSelectorDialog(
  * @param onModeChange 容器里的模式 chip. 宿主决定新模式留在容器还是回侧边栏.
  * @param onClose X: 宿主回到侧边栏.
  * @param onPlayed 选中播放后: 宿主把容器和侧边栏都关掉.
+ * @param onRequestLocalFile 模式 chip 菜单里的「使用本地视频文件」; null 时不显示. 选中文件后由宿主播放并关闭.
  */
 @Composable
 fun MediaSelectorDialogContent(
@@ -181,6 +182,7 @@ fun MediaSelectorDialogContent(
     onRestartSource: (instanceId: String) -> Unit,
     manualBrowseState: ManualBrowseState,
     modifier: Modifier = Modifier,
+    onRequestLocalFile: (() -> Unit)? = null,
 ) {
     val closeSelectorText = stringResource(Lang.subject_episode_close_selector)
     val closeButton: @Composable () -> Unit = {
@@ -193,7 +195,12 @@ fun MediaSelectorDialogContent(
         TopAppBar(
             title = { Text(topBarTitle) },
             actions = {
-                MediaSelectorModeChip(mode, onModeChange, showBt = sourceResults.btSources.isNotEmpty())
+                MediaSelectorModeChip(
+                    mode,
+                    onModeChange,
+                    showBt = sourceResults.btSources.isNotEmpty(),
+                    onRequestLocalFile = onRequestLocalFile,
+                )
                 closeButton()
             },
             windowInsets = WindowInsets.Zero,

@@ -138,9 +138,10 @@
 - 将本地视频文件拖入窗口（仅桌面端）：`EpisodeVideoDropHandler`（`app/shared/src/commonMain/.../ui/subject/episode/`）
   是播放页的 `WindowDropHandler`，由 `EpisodeScreenContent` 通过 `WindowDropHandlerEffect` 注册到主窗口的
   `WindowDropHost`，只在播放页处于组合中时生效。
-- 自动匹配页的「使用本地视频文件」按钮：宿主用 `rememberLocalVideoFilePicker(...)` 打开系统文件选择器，
-  选中文件后立即播放并关闭所在容器。按钮出现在播放页的数据源选择器里：播放器的选源侧边栏，
-  以及详情标签的数据源卡片面板。批量下载弹窗不显示该按钮。
+- 「使用本地视频文件」，在顶栏的模式菜单里与自动匹配页的源列表之后：宿主用 `rememberLocalVideoFilePicker(...)` 打开系统文件选择器，
+  选中文件后立即播放并关闭所在容器。它出现在播放页的数据源选择器里：播放器的选源侧边栏与全屏容器，
+  以及详情标签的数据源卡片面板。批量下载弹窗不显示它。选择文件期间暂停本机的播放，取消后恢复，
+  见 `LocalVideoFilePickerHost`。
 
 文件选择器的实现：
 
@@ -149,7 +150,7 @@
   和 `application/octet-stream`（系统不认识的视频格式）。
   选择器返回的 `content://` Uri 以 `LocalVideoFile.Document` 回调，播放器通过 ContentResolver 直接读取，
   不复制文件到应用缓存。
-- iOS：`LocalVideoFilePicker.ios.kt` 返回 `null`，自动匹配页不显示按钮。
+- iOS：`LocalVideoFilePicker.ios.kt` 返回 `null`，模式菜单与自动匹配页都不显示此项。
 
 两个入口得到 `LocalVideoFile` 后走同一条路：
 

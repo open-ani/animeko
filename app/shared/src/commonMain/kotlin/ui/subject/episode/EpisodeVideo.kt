@@ -917,14 +917,16 @@ private fun EpisodeVideoTopBarActions(
                 },
                 leadingIcon = { Icon(Icons.Outlined.Analytics, null) },
             )
-            DropdownMenuItem(
-                text = { Text(externalLinksText) },
-                onClick = {
-                    showMoreDropdown = false
-                    showShareDropdown = true
-                },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
-            )
+            if (!shareData.isEmpty) {
+                DropdownMenuItem(
+                    text = { Text(externalLinksText) },
+                    onClick = {
+                        showMoreDropdown = false
+                        showShareDropdown = true
+                    },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(cacheText) },
                 onClick = {

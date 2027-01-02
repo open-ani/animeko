@@ -33,15 +33,13 @@ private val VIDEO_MIME_TYPES = arrayOf("video/*", "application/octet-stream")
  * 系统文件选择器返回 `content://` URI, 直接交给播放器读取, 不复制文件.
  */
 @Composable
-actual fun rememberLocalVideoFilePicker(onPicked: (LocalVideoFile) -> Unit): (() -> Unit)? {
+actual fun rememberLocalVideoFilePicker(onResult: (LocalVideoFile?) -> Unit): (() -> Unit)? {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val unavailableText = stringResource(Lang.media_selector_local_file_picker_unavailable)
-    val onPickedUpdated by rememberUpdatedState(onPicked)
+    val onResultUpdated by rememberUpdatedState(onResult)
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            onPickedUpdated(LocalVideoFile.Document(uri.toString(), queryDisplayName(context, uri)))
-        }
+        onResultUpdated(uri?.let { LocalVideoFile.Document(it.toString(), queryDisplayName(context, it)) })
     }
     return {
         try {
@@ -49,6 +47,7 @@ actual fun rememberLocalVideoFilePicker(onPicked: (LocalVideoFile) -> Unit): (()
         } catch (_: ActivityNotFoundException) {
             // 部分精简系统没有文件选择器
             toaster.toast(unavailableText)
+            onResultUpdated(null)
         }
     }
 }
