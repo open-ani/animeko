@@ -86,6 +86,7 @@ import kotlinx.coroutines.launch
 import me.him188.ani.app.data.models.preference.DarkMode
 import me.him188.ani.app.data.models.preference.VideoScaffoldConfig
 import me.him188.ani.app.domain.comment.CommentContext
+import me.him188.ani.app.domain.media.fetch.isFinal
 import me.him188.ani.app.domain.media.player.data.suppliedFramePreview
 import me.him188.ani.app.domain.media.selector.SelectTrigger
 import me.him188.ani.app.navigation.CommentThreadTarget
@@ -162,11 +163,13 @@ import me.him188.ani.app.ui.lang.episode_send_danmaku
 import me.him188.ani.app.ui.lang.foundation_richtext_external_app_link_warning_prefix
 import me.him188.ani.app.ui.lang.foundation_richtext_open_failed_prefix
 import me.him188.ani.app.ui.lang.subject_details_tab_details
+import me.him188.ani.app.ui.mediafetch.MediaSourceResultListPresentation
 import me.him188.ani.app.ui.mediaselect.MediaSelectorMode
 import me.him188.ani.app.ui.mediaselect.common.MediaSelectorDialog
 import me.him188.ani.app.ui.mediaselect.common.MediaSelectorDialogContent
 import me.him188.ani.app.ui.mediaselect.common.MediaSelectorDialogLayout
 import me.him188.ani.app.ui.mediaselect.needsContainer
+import me.him188.ani.app.ui.mediaselect.summary.MediaSelectorSummary
 import me.him188.ani.app.ui.richtext.RichTextDefaults
 import me.him188.ani.app.ui.subject.episode.cast.CastSheet
 import me.him188.ani.app.ui.subject.episode.cast.EpisodeCastState
@@ -1100,6 +1103,18 @@ private fun rememberEpisodeFullscreenState(vm: EpisodeViewModel): PlayerFullscre
     )
 }
 
+/**
+ * 在线源仍在查询、尚未选中资源时, 是否已找到可用 BT 资源且暂无可用在线资源.
+ */
+internal fun hasOnlyBtCandidatesWhileSearching(
+    sources: MediaSourceResultListPresentation,
+    hasSelected: Boolean,
+): Boolean =
+    !hasSelected &&
+        sources.btSources.any { it.totalCount > 0 } &&
+        sources.webSources.none { it.totalCount > 0 } &&
+        sources.webSources.any { !it.state.isFinal }
+
 @Composable
 private fun EpisodeVideo(
     vm: EpisodeViewModel,
@@ -1197,6 +1212,12 @@ private fun EpisodeVideo(
         danmakuEnabled = page.danmakuEnabled,
         onToggleDanmaku = { vm.setDanmakuEnabled(!page.danmakuEnabled) },
         videoLoadingStateFlow = vm.videoStatisticsFlow.map { it.videoLoadingState },
+        autoSelectEnded = page.autoSelectEnded,
+        onlyBtAvailable = hasOnlyBtCandidatesWhileSearching(
+            page.mediaSourceResultListPresentation,
+            hasSelected = page.mediaSelectorSummary is MediaSelectorSummary.Selected,
+        ),
+        autoSelectTimerKey = page.mediaSelectorState,
         fullscreenState = fullscreenState,
         alwaysOnTop = window.isAlwaysOnTop,
         onToggleAlwaysOnTop = {

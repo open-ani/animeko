@@ -1631,6 +1631,8 @@
     <string name="subject_episode_statistics_error_message">錯誤資訊</string>
     <string name="subject_episode_video_loading_player_error">播放失敗, 請更換數據源</string>
     <string name="subject_episode_video_loading_auto_selecting">正在自動選擇數據源，請稍候</string>
+    <string name="subject_episode_video_loading_auto_select_ended">沒有找到可以自動播放的資源，請手動選擇數據源</string>
+    <string name="subject_episode_video_loading_only_bt_available">暫時只找到 BT 資源，可以現在手動選擇，或繼續等待線上資源</string>
     <string name="subject_episode_video_loading_resolving_source">正在解析資源連結\n通常幾秒內完成，否則請切換數據源</string>
     <string name="subject_episode_video_loading_decoding_data">資源解析成功, 正在準備影片</string>
     <string name="subject_episode_video_loading_decoding_data_slow">影片伺服器回應較慢, 仍在等待, 也可嘗試切換數據源</string>

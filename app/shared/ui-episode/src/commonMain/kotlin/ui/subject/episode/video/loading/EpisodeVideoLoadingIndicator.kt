@@ -31,6 +31,7 @@ import me.him188.ani.app.domain.player.downloadSpeedFlow
 import me.him188.ani.app.ui.foundation.ProvideCompositionLocalsForPreview
 import me.him188.ani.app.ui.foundation.TextWithBorder
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.subject_episode_video_loading_auto_select_ended
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_auto_selecting
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_buffering
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_buffering_bt_no_speed_try_switch
@@ -50,12 +51,14 @@ import me.him188.ani.app.ui.lang.subject_episode_video_loading_decoding_cloud
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_decoding_data
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_decoding_data_slow
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_failed_prefix
+import me.him188.ani.app.ui.lang.subject_episode_video_loading_only_bt_available
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_player_error
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_resolving_source
 import me.him188.ani.app.videoplayer.ui.VideoLoadingIndicator
 import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.datasources.api.topic.FileSize.Companion.Unspecified
 import me.him188.ani.datasources.api.topic.FileSize.Companion.bytes
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.MediampPlayer
@@ -68,6 +71,12 @@ fun EpisodeVideoLoadingIndicator(
     videoLoadingState: VideoLoadingState,
     optimizeForFullscreen: Boolean,
     modifier: Modifier = Modifier,
+    /** 全部数据源已查询完成且尚未选中任何资源. */
+    autoSelectEnded: Boolean = false,
+    /** 仍在查询在线数据源期间, 暂无可用在线资源但已有可用 BT 资源. */
+    onlyBtAvailable: Boolean = false,
+    /** 自动选源计时起点标识, 切集或重建查询会话时变化以重置 15 秒提示计时. */
+    autoSelectTimerKey: Any = Unit,
 ) {
     val state by playerState.state.collectAsStateWithLifecycle()
 
@@ -82,6 +91,9 @@ fun EpisodeVideoLoadingIndicator(
             optimizeForFullscreen = optimizeForFullscreen,
             playerError = state.mediaStatus is MediaStatus.Error,
             castDeviceUnreachable = state.errorOrNull?.isCastDeviceUnreachable == true,
+            autoSelectEnded = autoSelectEnded,
+            onlyBtAvailable = onlyBtAvailable,
+            autoSelectTimerKey = autoSelectTimerKey,
             modifier = modifier,
         )
     }
@@ -89,6 +101,17 @@ fun EpisodeVideoLoadingIndicator(
 
 fun shouldShowVideoLoadingIndicator(state: VideoLoadingState, buffering: Boolean, playerError: Boolean): Boolean =
     buffering || playerError || state !is VideoLoadingState.Succeed
+
+internal val ONLY_BT_HINT_DELAY = 15.seconds
+
+internal fun initialVideoLoadingMessage(
+    autoSelectEnded: Boolean,
+    showOnlyBtHint: Boolean = false,
+): StringResource = when {
+    autoSelectEnded -> Lang.subject_episode_video_loading_auto_select_ended
+    showOnlyBtHint -> Lang.subject_episode_video_loading_only_bt_available
+    else -> Lang.subject_episode_video_loading_auto_selecting
+}
 
 @Composable
 fun EpisodeVideoLoadingIndicator(
@@ -100,9 +123,14 @@ fun EpisodeVideoLoadingIndicator(
     textStyle: TextStyle = MaterialTheme.typography.labelLarge,
     /** [playerError] 是投屏设备在播放中掉线造成的. */
     castDeviceUnreachable: Boolean = false,
+    /** 全部数据源已查询完成且尚未选中任何资源. */
+    autoSelectEnded: Boolean = false,
+    /** 仍在查询在线数据源期间, 暂无可用在线资源但已有可用 BT 资源. */
+    onlyBtAvailable: Boolean = false,
+    /** 自动选源计时起点标识, 切集或重建查询会话时变化以重置 15 秒提示计时. */
+    autoSelectTimerKey: Any = Unit,
 ) {
     val playerErrorText = stringResource(Lang.subject_episode_video_loading_player_error)
-    val autoSelectingText = stringResource(Lang.subject_episode_video_loading_auto_selecting)
     val resolvingSourceText = stringResource(Lang.subject_episode_video_loading_resolving_source)
     val decodingDataText = stringResource(Lang.subject_episode_video_loading_decoding_data)
     val decodingDataSlowText = stringResource(Lang.subject_episode_video_loading_decoding_data_slow)
@@ -137,7 +165,22 @@ fun EpisodeVideoLoadingIndicator(
             }
             when (state) {
                 VideoLoadingState.Initial -> {
-                    TextWithBorder(autoSelectingText)
+                    var waitedForWeb by remember(autoSelectTimerKey, autoSelectEnded) { mutableStateOf(false) }
+                    if (!autoSelectEnded) {
+                        LaunchedEffect(autoSelectTimerKey, autoSelectEnded) {
+                            delay(ONLY_BT_HINT_DELAY)
+                            waitedForWeb = true
+                        }
+                    }
+                    TextWithBorder(
+                        stringResource(
+                            initialVideoLoadingMessage(
+                                autoSelectEnded = autoSelectEnded,
+                                showOnlyBtHint = waitedForWeb && onlyBtAvailable,
+                            ),
+                        ),
+                        textAlign = TextAlign.Center,
+                    )
                 }
 
                 VideoLoadingState.ResolvingSource -> {

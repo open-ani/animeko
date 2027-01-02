@@ -1628,6 +1628,8 @@
     <string name="subject_episode_statistics_error_message">Error message</string>
     <string name="subject_episode_video_loading_player_error">Playback failed. Please switch resources</string>
     <string name="subject_episode_video_loading_auto_selecting">Automatically selecting a resource. Please wait</string>
+    <string name="subject_episode_video_loading_auto_select_ended">No resource found for automatic playback. Please select a resource manually</string>
+    <string name="subject_episode_video_loading_only_bt_available">Only BT resources found so far. You can select one manually now, or keep waiting for online sources</string>
     <string name="subject_episode_video_loading_resolving_source">Resolving resource link\nThis usually finishes in a few seconds. Otherwise, try switching resources</string>
     <string name="subject_episode_video_loading_decoding_data">Resource resolved. Preparing video</string>
     <string name="subject_episode_video_loading_decoding_data_slow">The video server is slow to respond. Still waiting, or try switching resources</string>

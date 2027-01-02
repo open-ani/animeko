@@ -236,6 +236,9 @@ internal fun EpisodeVideoImpl(
     onToggleDanmaku: () -> Unit,
     videoLoadingStateFlow: Flow<VideoLoadingState>,
     fullscreenState: PlayerFullscreenState,
+    autoSelectEnded: Boolean = false,
+    onlyBtAvailable: Boolean = false,
+    autoSelectTimerKey: Any = Unit,
     alwaysOnTop: Boolean = false,
     onToggleAlwaysOnTop: (() -> Unit)? = null,
     danmakuEditor: @Composable() (RowScope.() -> Unit),
@@ -475,6 +478,9 @@ internal fun EpisodeVideoImpl(
                         playerState,
                         videoLoadingState,
                         optimizeForFullscreen = expanded, // TODO: 这对 PC 其实可能不太好
+                        autoSelectEnded = autoSelectEnded,
+                        onlyBtAvailable = onlyBtAvailable,
+                        autoSelectTimerKey = autoSelectTimerKey,
                     )
                     val debugViewModel = rememberDebugSettingsViewModel()
                     @OptIn(TestOnly::class)

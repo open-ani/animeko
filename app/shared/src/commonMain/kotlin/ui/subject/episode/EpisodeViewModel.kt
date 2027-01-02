@@ -257,6 +257,7 @@ import org.openani.mediamp.MediampPlayerFactory
 import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.features.chapters
 import org.openani.mediamp.metadata.Chapter
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -268,6 +269,16 @@ private fun opEdAutoSkipSampleIntervalMillis(playbackSpeed: Float): Long {
     val effectiveSpeed = playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
     return (OP_ED_AUTO_SKIP_BASE_SAMPLE_INTERVAL_MILLIS / effectiveSpeed).toLong().coerceAtLeast(1L)
 }
+
+/** 延迟发出 `false`, 避免全部数据源刚完成、自动选源随即写回选中结果的瞬间闪现无结果提示. */
+internal fun Flow<Boolean>.holdLoadingEnded(delayDuration: Duration = 1.seconds): Flow<Boolean> =
+    distinctUntilChanged()
+        .transformLatest { loading ->
+            if (!loading) delay(delayDuration)
+            emit(loading)
+        }
+        .onStart { emit(true) }
+        .distinctUntilChanged()
 
 
 @Stable
@@ -297,6 +308,8 @@ data class EpisodePageState(
     val matchingDanmakuUiState: MatchingDanmakuUiState?,
     val fetchRequest: MediaFetchRequest?,
     val shareData: MediaShareData,
+    /** 全部数据源已查询完成且尚未选中任何资源. */
+    val autoSelectEnded: Boolean = false,
 )
 
 /**
@@ -1207,6 +1220,10 @@ open class EpisodeViewModel(
         ).presentationFlow
             .shareIn(this, SharingStarted.Lazily, replay = 1)
 
+        val mediaSourceLoadingFlow = episodeSession.mediaSourceLoadingFlow
+            .holdLoadingEnded()
+            .shareIn(this, started = SharingStarted.Lazily, replay = 1)
+
         val mediaSelectorSummaryStateProducer = MediaSelectorSummaryStateProducer(
             episodeSession.fetchSelectFlow.mapNotNull { it?.mediaSelector }
                 .flatMapLatest { it.selectedMaybeExcludedMedia }
@@ -1214,6 +1231,7 @@ open class EpisodeViewModel(
             filteredSourceResults,
             getMediaSelectorSettings(),
             getMediaSourceInstances.getAsMediaSourceInfoWithId(),
+            mediaSourceLoadingFlow = mediaSourceLoadingFlow,
         ).flow.stateIn(
             this,
             started = SharingStarted.Lazily,
@@ -1222,6 +1240,9 @@ open class EpisodeViewModel(
 
         val selectedMediaFlow =
             episodeSession.fetchSelectFlow.flatMapLatest { it?.mediaSelector?.selected ?: flowOfNull() }
+        val autoSelectEndedFlow = combine(mediaSourceLoadingFlow, selectedMediaFlow) { loading, selected ->
+            !loading && selected == null
+        }.distinctUntilChanged()
         return me.him188.ani.utils.coroutines.flows.combine(
             selfInfoFlow,
             episodeSession.infoBundleFlow.distinctUntilChanged().onStart { emit(null) },
@@ -1268,7 +1289,8 @@ open class EpisodeViewModel(
             combine(selectedMediaFlow, player.mediaData) { selectedMedia, mediaData ->
                 MediaShareData.from(selectedMedia, mediaData)
             },
-        ) { authState, subjectEpisodeBundle, subjectLoadError, fetchSelect, danmakuStatistics, danmakuEnabled, danmakuConfig, mediaSelectorState, mediaSourceResultsPresentation, mediaSelectorSummary, initialMediaSelectorMode, matchingDanmaku, shareData ->
+            autoSelectEndedFlow,
+        ) { authState, subjectEpisodeBundle, subjectLoadError, fetchSelect, danmakuStatistics, danmakuEnabled, danmakuConfig, mediaSelectorState, mediaSourceResultsPresentation, mediaSelectorSummary, initialMediaSelectorMode, matchingDanmaku, shareData, autoSelectEnded ->
 
             val (subject, episode) = if (subjectEpisodeBundle == null) {
                 SubjectPresentation.Placeholder to EpisodePresentation.Placeholder
@@ -1329,6 +1351,7 @@ open class EpisodeViewModel(
                     subjectEpisodeBundle?.episodeInfo?.let { request.withCurrentEpisode(it) } ?: request
                 },
                 shareData = shareData,
+                autoSelectEnded = autoSelectEnded,
             )
         }
     }

@@ -392,14 +392,14 @@ internal fun TvEpisodeScreen(
             val playerState = uiState.playerState
             val playerError = playerState.mediaStatus is MediaStatus.Error
             val sourceError = uiState.sources.error
-            val noResults =
-                !uiState.sources.loading && uiState.sources.groups.none { group -> group.items.any { it.excludedReason == null } } && selectedMedia == null
+            val autoSelectEnded = !uiState.sources.loading && selectedMedia == null
             if (shouldShowVideoLoadingIndicator(loading, playerState.isBuffering, playerError)) {
                 EpisodeVideoLoadingIndicator(
                     state = loading,
                     speedProvider = { FileSize.Unspecified },
                     optimizeForFullscreen = true,
                     playerError = playerError,
+                    autoSelectEnded = autoSelectEnded,
                     modifier = Modifier
                         .align(Alignment.Center)
                         .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
@@ -408,7 +408,7 @@ internal fun TvEpisodeScreen(
                     textStyle = MaterialTheme.typography.bodyLarge,
                 )
             }
-            if (loadingState is VideoLoadingState.Failed || playerError || sourceError != null || noResults) {
+            if (loadingState is VideoLoadingState.Failed || playerError || sourceError != null || (loading == VideoLoadingState.Initial && autoSelectEnded)) {
                 Column(
                     Modifier
                         .align(Alignment.Center)
