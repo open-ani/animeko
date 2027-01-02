@@ -18,7 +18,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.io.files.Path
-import me.him188.ani.app.domain.media.DroppedFileMedia
+import me.him188.ani.app.domain.media.LocalFileMedia
 import me.him188.ani.app.domain.media.fetch.MediaFetchSession
 import me.him188.ani.app.domain.media.selector.testFramework.FetchMediaSelectorTestSuite
 import me.him188.ani.app.domain.media.selector.testFramework.collectEvents
@@ -221,7 +221,7 @@ class PlayerLoadErrorHandlerReplacementTest {
         }
         sources.webA.complete(media(kind = WEB, subjectName = initApi.subjectName))
         testScope().runCurrent()
-        val dropped = DroppedFileMedia.create(Path("/videos/episode-01.mkv").inSystem)
+        val dropped = LocalFileMedia.create(Path("/videos/episode-01.mkv").inSystem)
         selector.selectTemporarily(dropped)
         val handler = handler()
 
