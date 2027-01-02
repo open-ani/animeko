@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -154,7 +155,7 @@ fun <T> AniListDetailPaneScaffold(
             val threePaneScaffoldScope = this
             ListDetailAnimatedPane(
                 Modifier
-                    .widthIn(min = minListPaneWidth)
+                    .requiredWidthIn(min = minListPaneWidth)
                     .preferredWidth(listPanePreferredWidth),
                 useSharedTransition,
             ) {
@@ -239,7 +240,7 @@ fun <T> AniListDetailPaneScaffold(
         detailPane = {
             val threePaneScaffoldScope = this
             ListDetailAnimatedPane(
-                Modifier.widthIn(min = minDetailPaneWidth),
+                Modifier.requiredWidthIn(min = minDetailPaneWidth),
                 useSharedTransition = useSharedTransition,
             ) {
                 Card(

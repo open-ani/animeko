@@ -27,9 +27,3 @@ actual fun VideoPlayer(
         else -> error("Unsupported desktop MediampPlayer: ${backend::class.qualifiedName}")
     }
 }
-
-@Composable
-actual fun rememberNativeVideoAspectRatio(player: MediampPlayer): Float? = null
-
-@Composable
-actual fun rememberNativePlaybackBuffering(player: MediampPlayer): Boolean? = null

@@ -17,9 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
-import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.layout.currentWindowAdaptiveInfo1
-import me.him188.ani.utils.platform.isIos
 import me.him188.ani.app.ui.foundation.layout.isHeightCompact
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastExpanded
 import me.him188.ani.app.ui.foundation.layout.isWidthAtLeastMedium
@@ -38,10 +36,6 @@ object SubjectGridDefaults {
     @Composable
     fun coverLayoutParameters(windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfo1()): SubjectGridLayoutParams {
         val windowSizeClass = windowAdaptiveInfo.windowSizeClass
-        val ios = LocalPlatform.current.isIos()
-        // Adaptive cells use actual grid width after the side dock. Keep covers legible
-        // without tablet-only oversized cards on the inner display.
-        val iosCardMinSize = if (windowSizeClass.isWidthAtLeastMedium) 116.dp else 100.dp
 
         val arrangement = when {
             windowSizeClass.isWidthAtLeastExpanded -> Arrangement.spacedBy(16.dp)
@@ -50,7 +44,6 @@ object SubjectGridDefaults {
         }
         return SubjectGridLayoutParams(
             gridCells = when {
-                ios -> GridCells.Adaptive(minSize = iosCardMinSize)
                 windowSizeClass.isWidthCompact || windowSizeClass.isHeightCompact -> GridCells.Adaptive(minSize = 100.dp)
 
                 windowSizeClass.isWidthAtLeastBreakpoint(1200) -> {

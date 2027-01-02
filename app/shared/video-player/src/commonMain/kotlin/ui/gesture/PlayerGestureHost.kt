@@ -22,7 +22,6 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -82,7 +81,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import me.him188.ani.app.tools.rememberUiMonoTasker
 import me.him188.ani.app.ui.foundation.LocalPlatform
-import me.him188.ani.utils.platform.isIos
 import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.foundation.effects.ComposeKey
 import me.him188.ani.app.ui.foundation.effects.onPointerEventMultiplatform
@@ -97,7 +95,6 @@ import me.him188.ani.app.ui.lang.video_player_release_to_cancel
 import me.him188.ani.app.utils.fixToString
 import me.him188.ani.app.utils.formatSpeedValue
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
-import me.him188.ani.app.videoplayer.ui.LocalVideoPictureCenterOffset
 import me.him188.ani.app.videoplayer.ui.PlaybackSpeedControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerControllerState
 import me.him188.ani.app.videoplayer.ui.PlayerFullscreenState
@@ -333,7 +330,7 @@ fun GestureIndicator(
     ) {
         currentPresentation ?: return@AniAnimatedVisibility
         Surface(
-            Modifier.alpha(0.8f).testTag("DuoGestureIndicator"),
+            Modifier.alpha(0.8f),
             color = colors.surface,
             shape = shape,
             shadowElevation = 1.dp,
@@ -607,14 +604,11 @@ fun PlayerGestureHost(
     // draggable 收不到本次手势的后续事件 —— 从鼠标切到手指的第一次滑动只能切换 family (且会被
     // 判成一次点击), 抬手再滑才进入 seek. 这是门控换来的代价.
     val swipeGesturesEnabled = family == GestureFamily.TOUCH
-    val centeredIndicator = isFullscreen && LocalPlatform.current.isIos()
-    val pictureCenterOffset = LocalVideoPictureCenterOffset.current
-    BoxWithConstraints(Modifier.trackActiveInputSource(inputSourceState)
-        .ifThen(centeredIndicator) { fillMaxSize() }) {
+    BoxWithConstraints(Modifier.trackActiveInputSource(inputSourceState)) {
         Row(
-            Modifier.align(if (centeredIndicator) Alignment.Center else Alignment.TopCenter)
-                .ifThen(centeredIndicator) { absoluteOffset(y = pictureCenterOffset) }
-                .ifThen(!centeredIndicator) { systemGesturesPadding().padding(top = 16.dp) },
+            Modifier.align(Alignment.TopCenter)
+                .systemGesturesPadding()
+                .padding(top = 16.dp),
         ) {
             GestureIndicator(indicatorState, swipeSeekerState = seekerState)
         }

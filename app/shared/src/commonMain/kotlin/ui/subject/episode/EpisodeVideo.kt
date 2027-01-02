@@ -51,7 +51,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -134,7 +133,6 @@ import me.him188.ani.app.ui.subject.episode.video.sidesheet.MediaSelectorSheet
 import me.him188.ani.app.ui.subject.episode.video.sidesheet.rememberTestEpisodeSelectorState
 import me.him188.ani.app.ui.subject.episode.video.topbar.EpisodePlayerTitle
 import me.him188.ani.app.ui.watchtogether.LocalWatchTogetherPlayerController
-import me.him188.ani.app.videoplayer.ui.rememberNativeVideoAspectRatio
 import me.him188.ani.app.videoplayer.ui.ControllerVisibility
 import me.him188.ani.app.videoplayer.ui.MutablePlayerFullscreenState
 import me.him188.ani.app.videoplayer.ui.NoOpVideoAspectRatio
@@ -190,7 +188,6 @@ import me.him188.ani.utils.platform.isDesktop
 import me.him188.ani.utils.platform.isIos
 import me.him188.ani.utils.platform.isMobile
 import org.jetbrains.compose.resources.stringResource
-import org.openani.mediamp.features.AspectRatioMode
 import org.openani.mediamp.MediampPlayer
 import org.openani.mediamp.features.audioTracks
 import org.openani.mediamp.features.subtitleTracks
@@ -339,32 +336,8 @@ internal fun EpisodeVideoImpl(
                 onToggleAlwaysOnTop = onToggleAlwaysOnTop,
             )
         }
-        val properties by playerState.mediaProperties.collectAsStateWithLifecycle(null)
-        val fitAspectRatio = if (
-            LocalPlatform.current.isIos() && !isInPictureInPicture && !isCasting &&
-            (videoAspectRatioControllerState?.currentMode ?: AspectRatioMode.FIT) == AspectRatioMode.FIT
-        ) {
-            val width = properties?.videoWidth ?: 0
-            val height = properties?.videoHeight ?: 0
-            if (width > 0 && height > 0) width.toFloat() / height.toFloat()
-            else rememberNativeVideoAspectRatio(playerState) ?: (16f / 9f)
-        } else null
-        val outerCameraClearance = if (LocalPlatform.current.isIos() && fullscreenState.isFullscreen) {
-            with(LocalDensity.current) {
-                val size = LocalWindowInfo.current.containerSize
-                val w = size.width.toDp()
-                val h = size.height.toDp()
-                if (isDuoFullscreenLandscape(w, h) && h < 540.dp) {
-                    // Duo 外屏横屏的 UIKit 原生栏从距顶部 82pt 处开始；保留稳定的摄像头黑边。
-                    82.dp
-                } else 0.dp
-            }
-        } else 0.dp
         VideoScaffold(
             expanded = expanded,
-            letterboxAspectRatio = fitAspectRatio,
-            reserveLetterboxControlBands = !(LocalPlatform.current.isIos() && fullscreenState.isFullscreen),
-            minimumVideoTop = outerCameraClearance,
             layout = scaffoldLayout,
             modifier = modifier
                 .ifThen(videoOnly) { fillMaxSize() }
@@ -806,8 +779,7 @@ private fun EpisodeVideoTopBarActions(
         }
     }
 
-    val iosCondensedToolbar = LocalPlatform.current.isIos() && expanded
-    if (showCast && !iosCondensedToolbar) {
+    if (showCast) {
         val castText = stringResource(Lang.video_player_cast)
         PlayerTooltip(castText) {
             IconButton(
@@ -824,7 +796,7 @@ private fun EpisodeVideoTopBarActions(
     }
 
     if (expanded) {
-        if (videoEnhancement != null && !iosCondensedToolbar) {
+        if (videoEnhancement != null) {
             Box {
                 val mode by videoEnhancement.mode.collectAsState()
                 PlayerTooltip(videoEnhancementTitleText) {
@@ -893,15 +865,7 @@ private fun EpisodeVideoTopBarActions(
                 leadingIcon = { Icon(Icons.Rounded.Groups, null) },
                 modifier = Modifier.testTag(TAG_WATCH_TOGETHER_MENU_ITEM),
             )
-            if (iosCondensedToolbar && showCast) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Lang.video_player_cast)) },
-                    onClick = { showMoreDropdown = false; sheetsController.navigateTo(EpisodeVideoSideSheetPage.CAST) },
-                    leadingIcon = { Icon(Icons.Rounded.Cast, null) },
-                    modifier = Modifier.testTag(TAG_SHOW_CAST),
-                )
-            }
-            if ((!expanded || iosCondensedToolbar) && videoEnhancement != null) {
+            if (!expanded && videoEnhancement != null) {
                 val mode by videoEnhancement.mode.collectAsState()
                 DropdownMenuItem(
                     text = { Text(videoEnhancementTitleText) },
@@ -973,7 +937,7 @@ private fun EpisodeVideoTopBarActions(
             showShareDropdown,
             onDismissRequest = { showShareDropdown = false },
         )
-        if (videoEnhancement != null && (!expanded || iosCondensedToolbar)) {
+        if (videoEnhancement != null && !expanded) {
             VideoEnhancementDropdown(
                 videoEnhancement,
                 showVideoEnhancementDropdown,

@@ -53,7 +53,6 @@ import me.him188.ani.app.ui.lang.subject_episode_video_loading_failed_prefix
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_player_error
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_resolving_source
 import me.him188.ani.app.videoplayer.ui.VideoLoadingIndicator
-import me.him188.ani.app.videoplayer.ui.rememberNativePlaybackBuffering
 import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.datasources.api.topic.FileSize.Companion.Unspecified
 import me.him188.ani.datasources.api.topic.FileSize.Companion.bytes
@@ -76,8 +75,7 @@ fun EpisodeVideoLoadingIndicator(
         playerState.downloadSpeedFlow()
     }.collectAsStateWithLifecycle(FileSize.Unspecified)
 
-    val nativeBuffering = rememberNativePlaybackBuffering(playerState)
-    if (shouldShowVideoLoadingIndicator(videoLoadingState, nativeBuffering ?: state.isBuffering, state.mediaStatus is MediaStatus.Error)) {
+    if (shouldShowVideoLoadingIndicator(videoLoadingState, state.isBuffering, state.mediaStatus is MediaStatus.Error)) {
         EpisodeVideoLoadingIndicator(
             videoLoadingState,
             speedProvider = { speed },

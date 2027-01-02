@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
@@ -78,7 +77,6 @@ import me.him188.ani.app.ui.external.placeholder.placeholder
 import me.him188.ani.app.ui.foundation.AniImageLoadSuccess
 import me.him188.ani.app.ui.foundation.AsyncImage
 import me.him188.ani.app.ui.foundation.LocalSubjectAppearanceSettings
-import me.him188.ani.app.ui.foundation.LocalPlatform
 import me.him188.ani.app.ui.foundation.animation.AniAnimatedVisibility
 import me.him188.ani.app.ui.foundation.ifThen
 import me.him188.ani.app.ui.foundation.text.ProvideContentColor
@@ -122,7 +120,6 @@ import me.him188.ani.app.ui.subject.episode.list.EpisodeListItem
 import me.him188.ani.app.ui.subject.renderSubjectSeason
 import me.him188.ani.app.ui.user.SelfInfoUiState
 import org.jetbrains.compose.resources.stringResource
-import me.him188.ani.utils.platform.isIos
 
 /**
  * 桌面双栏/三栏条目详情页 (对应 Figma 定稿双栏 1505:335 / 三栏 1515:336).
@@ -155,10 +152,6 @@ internal fun SubjectDetailsMultiColumnPage(
     val episodes = uiState.episodeListUiState.mainEpisodes
     // "当前/下一集": 第一集未看(非 DONE/DROPPED)者, 用于选集高亮与初始分页页.
     val currentEpisodeId = remember(episodes) { episodes.firstOrNull { !it.isDoneOrDropped }?.episodeId }
-    val independentPanes = LocalPlatform.current.isIos()
-    val sidebarScroll = rememberScrollState()
-    val mainScroll = rememberScrollState()
-    val railScroll = rememberScrollState()
 
     val exposedCharacters = state.exposedCharactersPager.collectAsLazyPagingItemsWithLifecycle()
     val allCharacters = state.charactersPager.collectAsLazyPagingItemsWithLifecycle()
@@ -178,8 +171,6 @@ internal fun SubjectDetailsMultiColumnPage(
         navigationIcon,
         onClickOpenExternal,
         topBarTitle = info.preferredDisplayName(LocalSubjectAppearanceSettings.current.useOriginalTitle),
-        scrollState = mainScroll,
-        independentPanes = independentPanes,
         backgroundOverlay = {
             val surfaceColor = MaterialTheme.colorScheme.surface
             val colors = remember(backgroundPalette) {
@@ -209,16 +200,14 @@ internal fun SubjectDetailsMultiColumnPage(
             onClickLogin = onClickLogin,
             itemSpacing = layoutParams.sidebarItemSpacing,
             onCoverImageSuccess = onCoverImageSuccess,
-            modifier = Modifier.width(layoutParams.sidebarWidth)
-                .ifThen(independentPanes) { fillMaxHeight().verticalScroll(sidebarScroll).testTag("DuoDetailsSidebar") },
+            modifier = Modifier.width(layoutParams.sidebarWidth),
             onClickCover = onClickCover,
         )
 
         // 中栏内容流. 区块序 (定稿): 标题 → 评分 → 简介 → 选集 → 角色
         // → (双栏: 制作人员) → 关联作品 → (双栏: 评价预览)
         Column(
-            Modifier.weight(1f)
-                .ifThen(independentPanes) { fillMaxHeight().verticalScroll(mainScroll).testTag("DuoDetailsMain") },
+            Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(layoutParams.sectionSpacing),
         ) {
             SubjectTitleBlock(info, uiState)
@@ -231,7 +220,6 @@ internal fun SubjectDetailsMultiColumnPage(
             PagedEpisodesGrid(
                 episodes = episodes,
                 currentEpisodeId = currentEpisodeId,
-                scrollInsteadOfPaging = independentPanes,
                 onEpisodeClick = { onPlay(it.episodeId) },
                 onEpisodeLongClick = onEpisodeLongClick,
                 header = { pager ->
@@ -273,8 +261,7 @@ internal fun SubjectDetailsMultiColumnPage(
         // 右栏 (仅三栏): 评分卡 / 热门评价卡 / 制作人员卡
         if (layoutParams.showRail) {
             Column(
-                Modifier.width(layoutParams.railWidth)
-                    .ifThen(independentPanes) { fillMaxHeight().verticalScroll(railScroll) },
+                Modifier.width(layoutParams.railWidth),
                 verticalArrangement = Arrangement.spacedBy(layoutParams.railItemSpacing),
             ) {
                 RailCard {
@@ -320,7 +307,6 @@ private fun MultiColumnScaffold(
     onClickOpenExternal: () -> Unit = {},
     topBarTitle: String? = null,
     scrollState: ScrollState = rememberScrollState(),
-    independentPanes: Boolean = false,
     backgroundOverlay: @Composable (PaddingValues) -> Unit = {},
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -377,13 +363,11 @@ private fun MultiColumnScaffold(
             Modifier
                 .fillMaxSize()
                 .padding(scaffoldPadding)
-                .ifThen(!independentPanes) { verticalScroll(scrollState) },
+                .verticalScroll(scrollState),
         ) {
             Row(
                 // 留白放在滚动容器内, 随内容一起滚出
-                Modifier
-                    .ifThen(independentPanes) { fillMaxSize() }
-                    .padding(
+                Modifier.padding(
                     start = layoutParams.contentHorizontalPadding,
                     end = layoutParams.contentHorizontalPadding,
                     top = layoutParams.contentTopPadding,

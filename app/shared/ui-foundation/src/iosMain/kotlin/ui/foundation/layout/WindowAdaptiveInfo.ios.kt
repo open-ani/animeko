@@ -13,9 +13,12 @@ package me.him188.ani.app.ui.foundation.layout
 
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.window.core.layout.WindowSizeClass
+import me.him188.ani.app.platform.DuoSystemBarLayout
 
 /**
  * Calculates and returns [WindowAdaptiveInfo] of the provided context. It's a convenient function
@@ -30,9 +33,16 @@ actual fun currentWindowAdaptiveInfo1(): WindowAdaptiveInfo {
     val nativeInfo = androidx.compose.material3.adaptive.currentWindowAdaptiveInfo()
     val size = LocalWindowInfo.current.containerSize
     if (size.width <= 0 || size.height <= 0) return nativeInfo
+    val geometry by DuoSystemBarLayout.geometry.collectAsState()
+    val innerViewport by DuoSystemBarLayout.innerViewport.collectAsState()
     return with(LocalDensity.current) {
+        val width = size.width.toDp().value
+        val height = size.height.toDp().value
+        if (!innerViewport && geometry?.matches(width.toDouble(), height.toDouble()) != true) {
+            return@with nativeInfo
+        }
         WindowAdaptiveInfo(
-            WindowSizeClass.compute(size.width.toDp().value, size.height.toDp().value),
+            WindowSizeClass.compute(width, height),
             nativeInfo.windowPosture,
         )
     }

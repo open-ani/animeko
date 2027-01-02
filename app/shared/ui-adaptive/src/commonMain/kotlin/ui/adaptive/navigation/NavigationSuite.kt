@@ -82,7 +82,6 @@ fun AniNavigationSuite(
     navigationRailHeader: @Composable (NavigationRailItemScope.() -> Unit)? = null, // Ani added
     navigationRailFooter: @Composable (NavigationRailItemScope.() -> Unit)? = null, // Ani added
     navigationRailItemSpacing: Dp = 0.dp, // Ani added
-    navigationRailAtEnd: Boolean = false,
     iconOnlyRail: Boolean = false,
     content: NavigationSuiteScope.() -> Unit
 ) {
@@ -147,58 +146,15 @@ fun AniNavigationSuite(
         }
 
         NavigationSuiteType.NavigationRail -> {
-            val nativeBar = LocalDuoNativeBarGeometry.current
-            @Composable
-            fun RenderRailItems() {
-                scope.itemList.forEach { item ->
-                    if (iconOnlyRail) {
-                        IconButton(
-                            onClick = withDoubleClick(onClick = item.onClick, item.onDoubleClick),
-                            modifier = item.modifier.then(Modifier.padding(bottom = navigationRailItemSpacing))
-                                .size(48.dp).semantics { selected = item.selected },
-                            enabled = item.enabled,
-                            interactionSource = item.interactionSource,
-                            colors = IconButtonDefaults.iconButtonColors(
-                                contentColor = if (item.selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        ) {
-                            Box(
-                                Modifier.size(36.dp).background(
-                                    if (item.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
-                                    CircleShape,
-                                ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                NavigationItemIcon(icon = item.icon, badge = item.badge)
-                            }
-                        }
-                    } else NavigationRailItem(
-                        modifier = item.modifier.then(Modifier.padding(bottom = navigationRailItemSpacing))
-                            .then(if (nativeBar != null) Modifier.width(48.dp) else Modifier),
-                        selected = item.selected,
-                        onClick = withDoubleClick(onClick = item.onClick, item.onDoubleClick),
-                        icon = { NavigationItemIcon(icon = item.icon, badge = item.badge) },
-                        enabled = item.enabled,
-                        label = item.label,
-                        alwaysShowLabel = item.alwaysShowLabel,
-                        colors = item.colors?.navigationRailItemColors
-                            ?: defaultItemColors.navigationRailItemColors,
-                        interactionSource = item.interactionSource,
-                    )
-                }
-
-            }
-
-            NavigationRail(
-                modifier = modifier.then(if (nativeBar != null) Modifier.testTag("DuoNativeDock") else Modifier),
-                containerColor = colors.navigationRailContainerColor,
-                contentColor = colors.navigationRailContentColor,
-                windowInsets = if (nativeBar != null) WindowInsets(0.dp)
-                    else if (navigationRailAtEnd) AniWindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical)
-                    else AniWindowInsets.forNavigationRail(),
-                header = {
-                    if (iconOnlyRail) {
+            if (iconOnlyRail) {
+                val nativeBar = LocalDuoNativeBarGeometry.current
+                NavigationRail(
+                    modifier = modifier.then(if (nativeBar != null) Modifier.testTag("DuoNativeDock") else Modifier),
+                    containerColor = colors.navigationRailContainerColor,
+                    contentColor = colors.navigationRailContentColor,
+                    windowInsets = if (nativeBar != null) WindowInsets(0.dp)
+                        else AniWindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical),
+                    header = {
                         DuoDockGlassGroup("DuoDockTools") {
                             val itemScope = remember(this) {
                                 NavigationRailItemScopeImpl(this, { defaultItemColors }, { navigationRailItemSpacing })
@@ -206,34 +162,76 @@ fun AniNavigationSuite(
                             navigationRailHeader?.invoke(itemScope)
                             navigationRailFooter?.invoke(itemScope)
                         }
-                    } else {
+                    },
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    DuoDockGlassGroup("DuoDockTabs") {
+                        scope.itemList.forEach { item ->
+                            IconButton(
+                                onClick = withDoubleClick(onClick = item.onClick, item.onDoubleClick),
+                                modifier = item.modifier.then(Modifier.padding(bottom = navigationRailItemSpacing))
+                                    .size(48.dp).semantics { selected = item.selected },
+                                enabled = item.enabled,
+                                interactionSource = item.interactionSource,
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    contentColor = if (item.selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            ) {
+                                Box(
+                                    Modifier.size(36.dp).background(
+                                        if (item.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                        CircleShape,
+                                    ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    NavigationItemIcon(icon = item.icon, badge = item.badge)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                NavigationRail(
+                    modifier = modifier,
+                    containerColor = colors.navigationRailContainerColor,
+                    contentColor = colors.navigationRailContentColor,
+                    windowInsets = AniWindowInsets.forNavigationRail(), // Ani added
+                    header = {
                         navigationRailHeader?.let { lambda ->
                             val itemScope = remember(this) {
-                                NavigationRailItemScopeImpl(this, { defaultItemColors }, { navigationRailItemSpacing })
+                                NavigationRailItemScopeImpl(
+                                    this,
+                                    { defaultItemColors }, { navigationRailItemSpacing },
+                                )
                             }
                             lambda(itemScope)
                         }
+                    },
+                ) {
+                    scope.itemList.forEach { item ->
+                        NavigationRailItem(
+                            modifier = item.modifier.then(Modifier.padding(bottom = navigationRailItemSpacing)),
+                            selected = item.selected,
+                            onClick = withDoubleClick(onClick = item.onClick, item.onDoubleClick),
+                            icon = { NavigationItemIcon(icon = item.icon, badge = item.badge) },
+                            enabled = item.enabled,
+                            label = item.label,
+                            alwaysShowLabel = item.alwaysShowLabel,
+                            colors = item.colors?.navigationRailItemColors
+                                ?: defaultItemColors.navigationRailItemColors,
+                            interactionSource = item.interactionSource,
+                        )
                     }
-                },
-            ) {
-                if (iconOnlyRail) {
+
                     Spacer(Modifier.weight(1f))
-                    DuoDockGlassGroup("DuoDockTabs") { RenderRailItems() }
-                } else {
-                    if (nativeBar != null) {
-                        navigationRailFooter?.let { footer ->
-                            val itemScope = remember(this) {
-                                NavigationRailItemScopeImpl(this, { defaultItemColors }, { navigationRailItemSpacing })
-                            }
-                            footer(itemScope)
-                        }
-                        Spacer(Modifier.weight(1f))
-                    }
-                    RenderRailItems()
-                    if (nativeBar == null) Spacer(Modifier.weight(1f))
-                    if (nativeBar == null && navigationRailFooter != null && (navigationRailAtEnd || currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium)) {
+
+                    if (navigationRailFooter != null && currentWindowAdaptiveInfo1().windowSizeClass.isHeightAtLeastMedium) {
                         val itemScope = remember(this) {
-                            NavigationRailItemScopeImpl(this, { defaultItemColors }, { navigationRailItemSpacing })
+                            NavigationRailItemScopeImpl(
+                                this,
+                                { defaultItemColors }, { navigationRailItemSpacing },
+                            )
                         }
                         navigationRailFooter(itemScope)
                     }

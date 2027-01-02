@@ -292,7 +292,6 @@ private fun MainScreenNavigationLayout(
         navigationSuite = {
             AniNavigationSuite(
                 layoutType = navigationLayoutType,
-                navigationRailAtEnd = iosEndDock,
                 iconOnlyRail = iosIconDock,
                 colors = NavigationSuiteDefaults.colors(
                     navigationDrawerContainerColor = AniThemeDefaults.navigationContainerColor,

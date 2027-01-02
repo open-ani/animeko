@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
@@ -68,8 +67,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -338,9 +335,6 @@ private fun EpisodeScreenContent(
         // Update system bar visibility whenever fullscreen state changes
         context.setSystemBarVisible(window, !vm.isFullscreen)
     }
-    DisposableEffect(window, context) {
-        onDispose { context.setSystemBarVisible(window, true) }
-    }
 
     // 只有在首次进入的时候需要设置
     LaunchedEffect(Unit) {
@@ -354,17 +348,8 @@ private fun EpisodeScreenContent(
 
     BoxWithConstraints(modifier) {
         val windowSizeClass = currentWindowAdaptiveInfo1().windowSizeClass
-        val innerDuo = LocalPlatform.current.isIos() && isDuoInnerScreen(maxWidth, maxHeight)
-        var enteredInnerFullscreen by rememberSaveable(vm.subjectId) { mutableStateOf(false) }
-        LaunchedEffect(innerDuo) {
-            if (innerDuo && !enteredInnerFullscreen) {
-                enteredInnerFullscreen = true
-                if (!vm.isFullscreen) fullscreenState.request(true)
-            }
-        }
 
         val showExpandedUI = when {
-            LocalPlatform.current.isIos() -> shouldShowIosExpandedUi(maxWidth, maxHeight)
             windowSizeClass.isWidthCompact && windowSizeClass.isHeightCompact -> false
             windowSizeClass.isWidthCompact && windowSizeClass.isHeightAtLeastMedium -> false
             windowSizeClass.isWidthAtLeastMedium && windowSizeClass.isHeightCompact -> true // #1279
@@ -605,7 +590,6 @@ private fun EpisodeScreenBody(
                 )
             }
         },
-        isIos = LocalPlatform.current.isIos(),
         modifier = modifier.then(
             if (mode == EpisodeScreenLayoutMode.COMPACT) {
                 Modifier.windowInsetsPadding(compactWindowInsets.only(WindowInsetsSides.Horizontal))
@@ -1077,18 +1061,7 @@ fun EpisodeScreenContentPhoneScaffold(
 @Composable
 private fun fullscreenVideoWindowInsets(default: WindowInsets): WindowInsets {
     return if (LocalPlatform.current.isIos()) {
-        val size = LocalWindowInfo.current.containerSize
-        val duoFullscreen = with(LocalDensity.current) {
-            isDuoFullscreenLandscape(size.width.toDp(), size.height.toDp())
-        }
-        // These insets protect OVERLAY controls only. The FIT video uses the whole display.
-        // The outer-panel camera may remain even after the status strip hides.
-        val outerLandscape = duoFullscreen && with(LocalDensity.current) {
-            minOf(size.width, size.height).toDp() < 540.dp
-        }
-        val edgePadding = if (outerLandscape) 72.dp else 12.dp
-        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
-            .union(WindowInsets(left = edgePadding, right = edgePadding))
+        WindowInsets.systemBars.only(WindowInsetsSides.Horizontal)
     } else {
         default
     }
@@ -1616,7 +1589,7 @@ private fun AutoPauseEffect(
     enabled: Boolean,
     pictureInPictureController: PictureInPictureController,
 ) {
-    var pausedVideo by rememberSaveable { mutableStateOf(false) } // live after configuration change
+    var pausedVideo by rememberSaveable { mutableStateOf(true) } // live after configuration change
     if (LocalIsPreviewing.current || !enabled) return
 
     val backgroundBehavior = viewModel.videoScaffoldConfig.backgroundBehavior

@@ -59,6 +59,9 @@ import me.him188.ani.app.ui.foundation.theme.isAppChromeFrostedGlassActive
  */
 val LocalDuoNativeBarGeometry = staticCompositionLocalOf<DuoSystemBarGeometry?> { null }
 
+/** True for content sharing its viewport with the Duo-specific vertical navigation rail. */
+val LocalDuoDockActive = staticCompositionLocalOf { false }
+
 @Composable
 fun currentDuoNativeBarGeometry(): DuoSystemBarGeometry? {
     val geometry by DuoSystemBarLayout.geometry.collectAsState()
@@ -107,7 +110,11 @@ fun AniNavigationSuiteLayout(
                     rail = layoutType == NavigationSuiteType.NavigationRail,
                     nativeBar = nativeBar,
                     navigationSuite = { navigationSuite() },
-                    content = { Box(Modifier.consumeWindowInsets(consumedInsets)) { content() } },
+                    content = {
+                        CompositionLocalProvider(LocalDuoDockActive provides (layoutType == NavigationSuiteType.NavigationRail)) {
+                            Box(Modifier.consumeWindowInsets(consumedInsets)) { content() }
+                        }
+                    },
                 )
             }
         } else if (overlayNavigationBar) {

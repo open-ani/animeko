@@ -10,6 +10,7 @@
 package me.him188.ani.app.ui.main
 
 import androidx.compose.ui.unit.dp
+import me.him188.ani.app.platform.DuoSystemBarGeometry
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -20,6 +21,16 @@ class DuoDockTest {
         assertTrue(shouldUseIosEndDock(594.dp, 466.dp))
         assertTrue(shouldUseIosEndDock(669.dp, 951.dp))
         assertTrue(shouldUseIosEndDock(867.dp, 669.dp))
+    }
+
+    @Test fun guideIsSpecificToCurrentViewport() {
+        val rightBar = DuoSystemBarGeometry(400.0, 120.0, 50.0, 450.0, 466.0, 678.0)
+        assertFalse(rightBar.onLeft)
+        assertTrue(rightBar.matches(466.0, 678.0))
+        assertFalse(rightBar.matches(678.0, 466.0))
+        assertFalse(rightBar.matches(440.0, 956.0))
+        assertFalse(rightBar.copy(width = 0.0).matches(466.0, 678.0))
+        assertTrue(rightBar.copy(x = 0.0).onLeft)
     }
 
     @Test fun veryNarrowOrShortSplitViewUsesBottomBar() {

@@ -12,7 +12,6 @@ struct ComposeView: UIViewControllerRepresentable {
 	
 	func makeUIViewController(context: Context) -> UIViewControllerType {
 		let containerController = MyUIViewController()
-		containerController.view.backgroundColor = .systemBackground
 		
 		// --- Embed KMP View Controller ---
 		let kmpViewController = AniIosKt.MainViewController(
@@ -55,13 +54,15 @@ struct ComposeView: UIViewControllerRepresentable {
 }
 
 class MyUIViewController : UIViewController {
+// The iOS 27.2/UIKit APIs require Xcode 27.2 (Swift 6.4.2) or later.
+#if compiler(>=6.4.2)
     private var duoBarGuide: UILayoutGuide?
     private var lastDuoBarFrame: CGRect = .null
     private var lastDuoBarViewport: CGSize = .zero
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if #available(iOS 27.2, *) {
+        if #available(iOS 27.2, *), UIDevice.current.userInterfaceIdiom == .phone {
             configureDuoBarGuide()
             registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (self: MyUIViewController, _) in
                 self.configureDuoBarGuide()
@@ -87,21 +88,23 @@ class MyUIViewController : UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if #available(iOS 27.2, *) {
-            // Inner portrait has a horizontal status bar, hence no vertical bar guide.
-            // Use the actual fold region when available; the phone-only size fallback
-            // covers a fully flattened display whose division region is inactive.
-            let bounds = view.bounds
-            let short = min(bounds.width, bounds.height)
-            let long = max(bounds.width, bounds.height)
-            let foldRegion = !view.reservedRegions(kind: .division, options: .includeInactive).isEmpty
-            let innerPhone = UIDevice.current.userInterfaceIdiom == .phone
-                && short >= 600 && long >= 840 && long < short * 1.65
-            DuoSystemBarLayout.shared.updateInnerViewport(active: foldRegion || innerPhone)
-        }
+        guard #available(iOS 27.2, *), UIDevice.current.userInterfaceIdiom == .phone else { return }
+        // Inner portrait has a horizontal status bar, hence no vertical bar guide.
+        // Use the actual fold region when available; the phone-only size fallback
+        // covers a fully flattened display whose division region is inactive.
+        let bounds = view.bounds
+        let short = min(bounds.width, bounds.height)
+        let long = max(bounds.width, bounds.height)
+        let foldRegion = !view.reservedRegions(kind: .division, options: .includeInactive).isEmpty
+        let innerPhone = short >= 600 && long >= 840 && long < short * 1.65
+        DuoSystemBarLayout.shared.updateInnerViewport(active: foldRegion || innerPhone)
         guard let guide = duoBarGuide else { return }
         let rect = guide.layoutFrame
-        guard rect.width > 0, rect.height > 0 else { return }
+        guard rect.width >= 44, rect.height >= 120 else {
+            lastDuoBarFrame = .null
+            DuoSystemBarLayout.shared.clear()
+            return
+        }
         if rect == lastDuoBarFrame && view.bounds.size == lastDuoBarViewport { return }
         lastDuoBarFrame = rect
         lastDuoBarViewport = view.bounds.size
@@ -111,7 +114,7 @@ class MyUIViewController : UIViewController {
             viewportWidth: Double(view.bounds.width), viewportHeight: Double(view.bounds.height)
         )
     }
-
+#endif
 	override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation {
 		return .slide
 	}
@@ -123,18 +126,10 @@ class MyUIViewController : UIViewController {
 
 struct ContentView: View {
 	let app: AniIosApplication
-    @State private var statusBarHidden = false
 	
 	var body: some View {
 		ComposeView(app: app)
 			.ignoresSafeArea(.all)
-            .statusBarHidden(statusBarHidden)
-            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AnimekoSystemBarsHidden"))) { _ in
-                statusBarHidden = true
-            }
-            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AnimekoSystemBarsVisible"))) { _ in
-                statusBarHidden = false
-            }
 		// .ignoresSafeArea(.keyboard)
 	}
 }
@@ -157,26 +152,6 @@ class SwiftBridgeImpl : ISwiftBridge {
 	}
 	
 	func setDeviceOrientation(uiViewController: UIViewController, fullscreen: Bool) {
-        if #available(iOS 27.2, *),
-           UIDevice.current.userInterfaceIdiom == .phone,
-           let window = uiViewController.view.window,
-           let scene = window.windowScene,
-           min(window.bounds.width, window.bounds.height) >= 400,
-           max(window.bounds.width, window.bounds.height) < 1.65 * min(window.bounds.width, window.bounds.height) {
-            AppDelegate.orientationLock = fullscreen ? .landscape : nil
-            window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-            let allowed = UIApplication.shared.supportedInterfaceOrientations(for: window)
-            scene.requestGeometryUpdate(UIWindowScene.GeometryPreferences.iOS(
-                interfaceOrientations: fullscreen ? .landscape : allowed
-            )) { error in
-                NSLog("Animeko scene rotation declined: %@", error.localizedDescription)
-            }
-            return
-        }
-        setLegacyDeviceOrientation(uiViewController: uiViewController, fullscreen: fullscreen)
-    }
-
-	private func setLegacyDeviceOrientation(uiViewController: UIViewController, fullscreen: Bool) {
 		// Get a UIWindowScene from the PlatformWindowMP if available
 		
 		let orientation = fullscreen ?
