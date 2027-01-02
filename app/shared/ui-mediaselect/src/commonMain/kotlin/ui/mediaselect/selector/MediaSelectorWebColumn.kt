@@ -154,7 +154,7 @@ fun MediaSelectorWebSourcesColumn(
 
         if (onRequestLocalFile != null || onRequestManualSearch != null) {
             Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     if (onRequestLocalFile != null) {
                         AutoMatchRescueButton(
                             text = stringResource(Lang.media_selector_use_local_file),
