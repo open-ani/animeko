@@ -1415,6 +1415,7 @@ private fun EpisodeVideo(
         contentWindowInsets = windowInsets,
         enableFoldableHoverMode = vm.videoScaffoldConfig.enableFoldableHoverMode,
         fastForwardSpeed = vm.videoScaffoldConfig.fastForwardSpeed,
+        doubleTapToSeek = vm.videoScaffoldConfig.doubleTapToSeek,
         pictureInPictureController = pictureInPictureController,
         isInPictureInPicture = isInPictureInPicture,
     )

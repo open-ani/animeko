@@ -105,6 +105,8 @@ import me.him188.ani.app.ui.lang.settings_player_auto_switch_media_on_error
 import me.him188.ani.app.utils.formatSpeedValue
 import me.him188.ani.app.ui.lang.settings_player_default_playback_speed
 import me.him188.ani.app.ui.lang.settings_player_default_playback_speed_description
+import me.him188.ani.app.ui.lang.settings_player_double_tap_to_seek
+import me.him188.ani.app.ui.lang.settings_player_double_tap_to_seek_description
 import me.him188.ani.app.ui.lang.settings_player_hls_ad_filter
 import me.him188.ani.app.ui.lang.settings_player_hls_ad_filter_all
 import me.him188.ani.app.ui.lang.settings_player_hls_ad_filter_all_description
@@ -628,6 +630,15 @@ fun SettingsScope.PlayerGroup(
                     videoScaffoldConfig.update(config.copy(autoFullscreenOnLandscapeMode = it))
                 },
                 title = { Text(stringResource(Lang.settings_player_auto_fullscreen_on_landscape)) },
+            )
+            HorizontalDividerItem()
+            SwitchItem(
+                checked = config.doubleTapToSeek,
+                onCheckedChange = {
+                    videoScaffoldConfig.update(config.copy(doubleTapToSeek = it))
+                },
+                title = { Text(stringResource(Lang.settings_player_double_tap_to_seek)) },
+                description = { Text(stringResource(Lang.settings_player_double_tap_to_seek_description)) },
             )
         }
         if (LocalPlatform.current.isAndroid()) {

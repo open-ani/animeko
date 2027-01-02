@@ -162,6 +162,7 @@ fun LockableVideoGestureHost(
     onTogglePauseResume: () -> Unit = {},
     onToggleDanmaku: () -> Unit = {},
     onTogglePlayerStats: () -> Unit = {},
+    doubleTapToSeek: Boolean = false,
     family: GestureFamily = gestureFamilyOf(
         LocalActiveInputSource.current.current,
         LocalPlatform.current.mouseFamily,
@@ -199,6 +200,7 @@ fun LockableVideoGestureHost(
             onTogglePauseResume = onTogglePauseResume,
             onToggleDanmaku = onToggleDanmaku,
             onTogglePlayerStats = onTogglePlayerStats,
+            doubleTapToSeek = doubleTapToSeek,
             family = family,
         )
     }

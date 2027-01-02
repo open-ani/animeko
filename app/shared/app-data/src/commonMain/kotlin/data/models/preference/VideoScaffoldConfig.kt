@@ -261,6 +261,13 @@ data class VideoScaffoldConfig @SerializationOnly constructor(
      */
     val castDanmaku: Boolean = false,
     /**
+     * 触摸操作时, 双击画面左侧三分之一快退、右侧三分之一快进, 中间暂停或继续播放.
+     * 为 `false` 时双击画面任意位置都是暂停或继续播放. 时长未知 (例如直播流) 时两侧也是暂停或继续播放.
+     *
+     * @since 6.6
+     */
+    val doubleTapToSeek: Boolean = false,
+    /**
      * 默认画质增强档位 ([VideoEnhancementTier.name]), 细化 [videoEnhancementDefaultMode]. `null` 表示由旧版本写入.
      *
      * 存为字符串而不是枚举: 旧版本会忽略这个键, 以后新增的档位在本版本读出时回退到 [videoEnhancementDefaultMode],

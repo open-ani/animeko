@@ -36,6 +36,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isRoot
@@ -252,6 +253,7 @@ class EpisodeVideoControllerTest {
         danmakuHost: @Composable () -> Unit = {},
         sidebarVisible: Boolean = true,
         onToggleSidebar: (Boolean) -> Unit = {},
+        doubleTapToSeek: Boolean = false,
     ) {
         ProvideCompositionLocalsForPreview(darkMode = DarkMode.DARK) {
             val actualWatchTogetherPlayerController = watchTogetherPlayerController
@@ -389,6 +391,7 @@ class EpisodeVideoControllerTest {
                     onClickCache = {},
                     modifier = Modifier.testTag("PLAYER"),
                     isInPictureInPicture = isInPictureInPicture,
+                    doubleTapToSeek = doubleTapToSeek,
                 )
             }
         }
@@ -1253,6 +1256,74 @@ class EpisodeVideoControllerTest {
         runOnIdle {
             assertEquals(1f, playbackSpeed.value)
             assertEquals(listOf(2f, 2.5f, 1f), committedPlaybackSpeeds)
+        }
+    }
+
+    private fun AniComposeUiTest.runDoubleTapTest(
+        doubleTapToSeek: Boolean,
+        block: AniComposeUiTest.(TestMediampPlayer) -> Unit,
+    ) {
+        lateinit var playerState: TestMediampPlayer
+        setContent {
+            CompositionLocalProvider(LocalPlatform provides Platform.Android(Arch.ARMV8A)) {
+                Player(
+                    GestureFamily.TOUCH,
+                    onPlayerStateCreated = { playerState = it },
+                    doubleTapToSeek = doubleTapToSeek,
+                )
+            }
+        }
+        waitForIdle()
+        runOnIdle {
+            // Media is loaded paused by Player; start from 20s so both directions can seek.
+            assertEquals(MediaStatus.Ready, playerState.state.value.mediaStatus)
+            playerState.injectPosition(20_000L)
+        }
+        waitForIdle()
+        block(playerState)
+    }
+
+    private fun AniComposeUiTest.doubleTapVideoAt(horizontalFraction: Float) {
+        // Player commands run on the machine's dispatcher thread (the compose UI thread).
+        runOnIdle {
+            videoGestureHost.performTouchInput {
+                doubleClick(Offset(width * horizontalFraction, height / 2f))
+            }
+        }
+        waitForIdle()
+    }
+
+    @Test
+    fun `touch - double tap to seek - sides seek and middle toggles playback`() = runAniComposeUiTest {
+        runDoubleTapTest(doubleTapToSeek = true) { playerState ->
+            doubleTapVideoAt(0.9f)
+            runOnIdle {
+                assertEquals(30_000L, playerState.currentPositionMillis.value)
+                assertFalse(playerState.state.value.playWhenReady)
+            }
+
+            doubleTapVideoAt(0.1f)
+            runOnIdle {
+                assertEquals(20_000L, playerState.currentPositionMillis.value)
+                assertFalse(playerState.state.value.playWhenReady)
+            }
+
+            doubleTapVideoAt(0.5f)
+            runOnIdle {
+                assertEquals(20_000L, playerState.currentPositionMillis.value)
+                assertTrue(playerState.state.value.playWhenReady)
+            }
+        }
+    }
+
+    @Test
+    fun `touch - double tap to seek disabled - sides toggle playback`() = runAniComposeUiTest {
+        runDoubleTapTest(doubleTapToSeek = false) { playerState ->
+            doubleTapVideoAt(0.9f)
+            runOnIdle {
+                assertEquals(20_000L, playerState.currentPositionMillis.value)
+                assertTrue(playerState.state.value.playWhenReady)
+            }
         }
     }
 

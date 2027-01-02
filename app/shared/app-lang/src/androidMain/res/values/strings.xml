@@ -424,6 +424,8 @@
     <string name="settings_player_auto_mark_done">Automatically mark as watched after 90% viewed</string>
     <string name="settings_player_hide_selector_on_select">Automatically close the pop-up after selecting a data source</string>
     <string name="settings_player_auto_fullscreen_on_landscape">Automatically go fullscreen on screen rotation</string>
+    <string name="settings_player_double_tap_to_seek">Double-tap sides to seek</string>
+    <string name="settings_player_double_tap_to_seek_description">Double-tap the left third of the video to rewind 10 seconds and the right third to fast-forward 10 seconds; double-tap the middle to pause or resume</string>
     <string name="settings_player_foldable_hover_mode">Foldable hover mode</string>
     <string name="settings_player_foldable_hover_mode_description">Split the video and controls when the device is half-folded</string>
     <string name="settings_player_auto_play_next">Auto-play next episode</string>
