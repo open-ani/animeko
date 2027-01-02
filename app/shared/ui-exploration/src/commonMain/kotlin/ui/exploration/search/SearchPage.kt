@@ -142,11 +142,10 @@ fun SearchPage(
         }
     }
 
-    BackHandler(navigator.canNavigateBack()) {
-        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            navigator.navigateBack()
-        }
-    }
+    val detailSelected = state.hasSelectedItem &&
+            navigator.currentDestination?.pane == ListDetailPaneScaffoldRole.Detail
+    val clearSelection = { onIntent(SearchPageIntent.ClearSelection) }
+    BackHandler(enabled = detailSelected && !navigator.canNavigateBack(), onBack = clearSelection)
 
     SearchPageListDetailScaffold(
         navigator = navigator,
@@ -329,15 +328,8 @@ fun SearchPage(
         },
         modifier = modifier,
         navigationIcon = {
-            if (
-                navigator.currentDestination?.pane == ListDetailPaneScaffoldRole.Detail &&
-                state.hasSelectedItem
-            ) {
-                BackNavigationIconButton(
-                    onNavigateBack = {
-                        onIntent(SearchPageIntent.ClearSelection)
-                    },
-                )
+            if (detailSelected) {
+                BackNavigationIconButton(onNavigateBack = clearSelection)
             } else {
                 navigationIcon()
             }
