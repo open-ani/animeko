@@ -88,6 +88,16 @@ interface HttpDownloader : AutoCloseable {
     suspend fun resume(downloadId: DownloadId): Boolean
 
     /**
+     * 把暂停或失败的任务换到 [url] 下载, 例如带时效签名的地址过期 ([DownloadErrorCode.URL_REJECTED]) 后,
+     * 数据源重新给出的地址. [headers] 替换原来的请求头.
+     *
+     * 新地址指向同一个文件时保留已下载的分片: MP4 与 MKV 要求文件长度相同, HLS 要求分片数与各分片时长相同.
+     * 否则已下载的分片不能和新文件拼在一起, 丢弃它们从头下载.
+     * 任务保持暂停或失败, 之后调用 [resume] 继续. 任务不存在、正在下载或已经结束时返回 `false`. 不支持的实现始终返回 `false`.
+     */
+    suspend fun replaceUrl(downloadId: DownloadId, url: String, headers: Map<String, String>): Boolean = false
+
+    /**
      * Gets all currently active download IDs.
      */
     suspend fun getActiveDownloadIds(): List<DownloadId>
@@ -151,6 +161,12 @@ enum class DownloadErrorCode {
      * 而失败的任务在每次应用启动时都会被恢复.
      */
     UNPLAYABLE_OUTPUT,
+
+    /**
+     * 服务器拒绝了下载地址 (401 或 403), 例如带时效的签名已经过期. 同一个地址重试只会得到同样的响应,
+     * 要由数据源重新给出地址, 见 [HttpDownloader.replaceUrl].
+     */
+    URL_REJECTED,
 }
 
 @Serializable

@@ -10,12 +10,18 @@
 package me.him188.ani.app.domain.media.cache.engine
 
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -41,6 +47,7 @@ import me.him188.ani.datasources.api.topic.FileSize
 import me.him188.ani.datasources.api.topic.FileSize.Companion.bytes
 import me.him188.ani.datasources.api.topic.ResourceLocation
 import me.him188.ani.utils.coroutines.IO_
+import me.him188.ani.utils.httpdownloader.DownloadErrorCode
 import me.him188.ani.utils.httpdownloader.DownloadId
 import me.him188.ani.utils.httpdownloader.DownloadOptions
 import me.him188.ani.utils.httpdownloader.DownloadProgress
@@ -62,7 +69,11 @@ import me.him188.ani.utils.logging.logger
 import me.him188.ani.utils.logging.warn
 import org.openani.mediamp.source.SeekableInputMediaData
 import org.openani.mediamp.source.UriMediaData
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class HttpMediaCacheEngine(
     private val downloader: HttpDownloader,
@@ -70,8 +81,15 @@ class HttpMediaCacheEngine(
     private val mediaResolver: MediaResolver,
     private val mediaSourceId: String,
     private val dao: HttpCacheDownloadStateDao,
+    /**
+     * 下载地址被拒绝后, 第 n 次让数据源重新给出地址之前的等待. 连续这么多次之后仍被拒绝就停下, 等用户手动继续.
+     */
+    private val urlRefreshDelays: List<Duration> = DEFAULT_URL_REFRESH_DELAYS,
 ) : MediaCacheEngine {
     override val engineKey: MediaCacheEngineKey = MediaCacheEngineKey.WebM3u
+
+    // 重新解析要打开网页或请求接口. 一次只解析一个任务: 同时过期的一批任务一起请求会被源站限流.
+    private val urlRefreshLock = Mutex()
 
     override val stats: Flow<MediaStats> = run {
         // 计入正在下载的分片已收到的字节, 速度随传输连续变化, 不随整个分片完成才跳变.
@@ -122,11 +140,15 @@ class HttpMediaCacheEngine(
         val downloadId = restoredHttpDownloadId(origin, metadata)
 
         // 注意, getState 一般不会返回 null, 除非 downloader 的 persistent datastore 出问题了 (例如文件损坏).
-        if (downloader.getState(downloadId) != null) {
-            downloader.resume(downloadId) // ignore result.
+        val existing = downloader.getState(downloadId)
+        if (existing != null) {
+            // 地址被拒绝的任务用原地址恢复只会再被拒绝, 由 HttpMediaCache 重新解析地址后继续.
+            if (existing.error?.code != DownloadErrorCode.URL_REJECTED) {
+                downloader.resume(downloadId) // ignore result.
+            }
             // Task already exists
             logger.info { "Resumed download $downloadId" }
-            return HttpMediaCache(origin, downloadId, metadata)
+            return HttpMediaCache(origin, downloadId, metadata, parentContext)
         }
 
         val persistentState = dao.getById(downloadId) ?: kotlin.run {
@@ -140,7 +162,7 @@ class HttpMediaCacheEngine(
             persistentState.url,
             options = DownloadOptions(headers = persistentState.requestHeaders),
         )
-        return HttpMediaCache(origin, downloadId, metadata)
+        return HttpMediaCache(origin, downloadId, metadata, parentContext)
     }
 
     override suspend fun createCache(
@@ -171,6 +193,7 @@ class HttpMediaCacheEngine(
                     origin,
                     downloadId,
                     metadata,
+                    parentContext,
                 )
             }
         }
@@ -226,7 +249,45 @@ class HttpMediaCacheEngine(
         override val origin: Media,
         internal val downloadId: DownloadId,
         override val metadata: MediaCacheMetadata,
+        parentContext: CoroutineContext,
     ) : MediaCache {
+        /**
+         * 地址被拒绝后连续重新解析的次数. 下载有进展时清零.
+         */
+        @Volatile
+        private var urlRefreshAttempts = 0
+
+        // 关闭或删除时取消. 解析给出的资源也在这里清理.
+        private val cacheScope = CoroutineScope(parentContext + Job(parentContext[Job]))
+
+        // 下载地址被拒绝时 (例如带时效的签名过期), 等一会儿让数据源重新给出地址继续下载.
+        private fun watchRejectedUrl() = cacheScope.launch {
+            // 已完成的任务不会再被拒绝, 不用一直监听它的进度.
+            if (downloader.getState(downloadId)?.status == DownloadStatus.COMPLETED) return@launch
+            var segmentsAtLastRefresh = -1
+            while (true) {
+                // 任务被删除后进度不再更新, 流结束时停下.
+                val rejected = downloader.getProgressFlow(downloadId).firstOrNull { it.isUrlRejected() } ?: break
+                if (rejected.downloadedSegments > segmentsAtLastRefresh) urlRefreshAttempts = 0
+                val wait = urlRefreshDelays.getOrNull(urlRefreshAttempts)
+                if (wait == null) {
+                    logger.warn { "The URL of $downloadId is still rejected after $urlRefreshAttempts refreshes, giving up" }
+                    // 等用户手动继续.
+                    downloader.getProgressFlow(downloadId).firstOrNull { !it.isUrlRejected() } ?: break
+                    continue
+                }
+                delay(wait)
+                urlRefreshAttempts++
+                segmentsAtLastRefresh = rejected.downloadedSegments
+                // 成功时任务已经开始下载; 失败时任务仍是被拒绝的状态, 下一轮按下一个等待时间再试.
+                refreshUrl()
+            }
+        }
+
+        init {
+            watchRejectedUrl()
+        }
+
         override val state: Flow<MediaCacheState> =
             downloader.getProgressFlow(downloadId).map { it.status.toMediaCacheState() }
 
@@ -332,18 +393,49 @@ class HttpMediaCacheEngine(
             if (isDeleted.value) return
             closeMutex.withLock {
                 if (isDeleted.value) return
+                cacheScope.cancel()
                 downloader.cancel(downloadId)
             }
         }
 
         override suspend fun resume() {
+            // 地址被拒绝时立即重新解析, 并重新计数. 解析可能很久, 恢复记录时要调用这里, 不等结果.
+            if (downloader.getState(downloadId)?.error?.code == DownloadErrorCode.URL_REJECTED) {
+                urlRefreshAttempts = 0
+                cacheScope.launch { refreshUrl() }
+                return
+            }
             downloader.resume(downloadId)
+        }
+
+        /**
+         * 让数据源重新给出这个资源的地址, 换上后继续下载. 任务已经不是地址被拒绝的失败状态时不做.
+         */
+        private suspend fun refreshUrl() = urlRefreshLock.withLock {
+            if (downloader.getState(downloadId)?.error?.code != DownloadErrorCode.URL_REJECTED) return@withLock
+            logger.info { "The URL of $downloadId was rejected, resolving a new one" }
+            try {
+                val mediaData = mediaResolver.resolve(origin, metadata.toEpisodeMetadata()).open(cacheScope)
+                if (mediaData !is UriMediaData) {
+                    logger.warn { "The resolver gave ${mediaData::class.simpleName} for $downloadId, which cannot be downloaded" }
+                    return@withLock
+                }
+                if (downloader.replaceUrl(downloadId, mediaData.uri, mediaData.headers)) {
+                    downloader.resume(downloadId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 任务仍是地址被拒绝的状态, 按下一个等待时间再试.
+                logger.warn(e) { "Failed to refresh the URL of $downloadId" }
+            }
         }
 
         override suspend fun closeAndDeleteFiles() {
             if (isDeleted.value) return
             closeMutex.withLock {
                 if (isDeleted.value) return
+                cacheScope.cancel()
                 val removed = downloader.remove(downloadId)
                 if (!removed) {
                     dao.getById(downloadId)?.let { state ->
@@ -380,6 +472,13 @@ class HttpMediaCacheEngine(
 }
 
 private val PATH_AFFECTING_CHARS_REGEX = Regex("[\\\\/:*?\"<>|]")
+
+private val DEFAULT_URL_REFRESH_DELAYS = listOf(0.seconds, 1.minutes, 5.minutes)
+
+private fun MediaCacheMetadata.toEpisodeMetadata() = EpisodeMetadata(title = episodeName, ep = episodeEp, sort = episodeSort)
+
+private fun DownloadProgress.isUrlRejected() =
+    status == DownloadStatus.FAILED && error?.code == DownloadErrorCode.URL_REJECTED
 
 // Legacy id derived from mediaId only. Rows written before httpDownloadId are keyed by it, so both
 // the restore fallback and the PikPak migration derive it the same way. Any change orphans those rows.
