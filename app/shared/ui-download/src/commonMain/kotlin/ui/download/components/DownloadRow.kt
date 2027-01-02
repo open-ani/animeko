@@ -53,6 +53,7 @@ import me.him188.ani.app.ui.lang.cache_episode_download_failed
 import me.him188.ani.app.ui.lang.cache_episode_pause_download
 import me.him188.ani.app.ui.lang.cache_episode_resume_download
 import me.him188.ani.app.ui.lang.cache_episode_status_paused
+import me.him188.ani.app.ui.lang.cache_episode_status_queued
 import me.him188.ani.app.ui.lang.cache_episode_watched_progress
 import me.him188.ani.app.ui.lang.cache_filter_status_finished
 import me.him188.ani.app.ui.lang.cache_management_episode_label
@@ -89,6 +90,10 @@ fun DownloadRow(
     onDelete: () -> Unit,
     onViewDetail: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /**
+     * "优先下载": 把这一集移到下载队列最前. 为 `null` 时菜单中没有这一项.
+     */
+    onMoveToFront: (() -> Unit)? = null,
     showSubjectTitle: Boolean = false,
     // 设计稿: 手机上行通栏无圆角 (选中高亮铺满全宽), 宽屏详情栏内为圆角.
     shape: Shape = MaterialTheme.shapes.medium,
@@ -198,6 +203,12 @@ fun DownloadRow(
                                         showMenu = false
                                     }
                                 },
+                                onMoveToFront = onMoveToFront?.let {
+                                    {
+                                        it()
+                                        showMenu = false
+                                    }
+                                },
                                 onDelete = { showConfirmDelete = true },
                             )
                         }
@@ -224,6 +235,8 @@ fun DownloadRow(
                         val statusText = when {
                             episode.isFailed -> stringResource(Lang.cache_episode_download_failed)
                             episode.isPaused -> stringResource(Lang.cache_episode_status_paused)
+                            episode.queuePosition != null ->
+                                stringResource(Lang.cache_episode_status_queued, episode.queuePosition)
                             else -> episode.speedText
                         }
                         statusText?.let {

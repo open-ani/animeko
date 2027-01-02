@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -120,6 +121,8 @@ class HttpMediaCacheEngine(
 
         logger.info { "Restarting cache '${origin.mediaId}'" }
         val downloadId = restoredHttpDownloadId(origin, metadata)
+        // 先按创建时间排好队再开始; 用户调整过的顺序由 MediaDownloadManager 随后设置.
+        downloader.setPriority(downloadId, metadata.creationTime)
 
         // 注意, getState 一般不会返回 null, 除非 downloader 的 persistent datastore 出问题了 (例如文件损坏).
         if (downloader.getState(downloadId) != null) {
@@ -160,6 +163,7 @@ class HttpMediaCacheEngine(
 
             is UriMediaData -> {
                 val downloadId = httpDownloadId(origin, metadata)
+                downloader.setPriority(downloadId, metadata.creationTime)
                 val options = DownloadOptions(headers = mediaData.headers)
                 val state = downloader.downloadWithId(
                     downloadId = downloadId,
@@ -339,6 +343,13 @@ class HttpMediaCacheEngine(
         override suspend fun resume() {
             downloader.resume(downloadId)
         }
+
+        override suspend fun setQueueOrder(order: Long) {
+            downloader.setPriority(downloadId, order)
+        }
+
+        override val queuePosition: Flow<Int?> =
+            downloader.queuePositions.map { it[downloadId] }.distinctUntilChanged()
 
         override suspend fun closeAndDeleteFiles() {
             if (isDeleted.value) return
