@@ -131,6 +131,7 @@ import me.him188.ani.app.domain.player.extension.MarkAsWatchedExtension
 import me.him188.ani.app.domain.player.extension.MediaFetchAnalyticsExtension
 import me.him188.ani.app.domain.player.extension.ObserveWebMediaSourcePreferenceExtension
 import me.him188.ani.app.domain.player.extension.PlaybackSpeedExtension
+import me.him188.ani.app.domain.player.extension.PrioritizePlayingDownloadExtension
 import me.him188.ani.app.domain.player.extension.RememberPlayProgressExtension
 import me.him188.ani.app.domain.player.extension.RememberSubtitlePreferenceExtension
 import me.him188.ani.app.domain.player.extension.SaveMediaPreferenceExtension
@@ -444,6 +445,7 @@ open class EpisodeViewModel(
             WatchTogetherPlayerExtension,
             MarkAsWatchedExtension,
             CacheOnBtPlayExtension,
+            PrioritizePlayingDownloadExtension,
             SwitchNextEpisodeExtension.Factory(
                 getNextEpisode = { currentEpisodeId ->
                     val subject = subjectCollectionFlow.first()

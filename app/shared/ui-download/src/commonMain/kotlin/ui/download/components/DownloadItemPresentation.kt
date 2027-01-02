@@ -45,6 +45,7 @@ internal fun DownloadSnapshot.toDownloadItem(
         },
         mediaSourceId = mediaSourceId,
         isBusy = isBusy,
+        queuePosition = queuePosition,
     )
 }
 

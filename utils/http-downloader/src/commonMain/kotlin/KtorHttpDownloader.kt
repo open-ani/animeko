@@ -20,6 +20,7 @@ import io.ktor.client.statement.HttpStatement
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.collections.immutable.PersistentMap
@@ -114,6 +115,10 @@ open class KtorHttpDownloader(
     parentScope: CoroutineScope,
     private val ioDispatcher: CoroutineContext = Dispatchers.IO_,
     maxConcurrentRequests: Int = 64,
+    /**
+     * 分片按任务的优先级排队的参数. 见 [SegmentRequestScheduler].
+     */
+    segmentSchedulerOptions: SegmentSchedulerOptions = SegmentSchedulerOptions(),
     private val mediaFileVerifier: MediaFileVerifier = FfmpegMediaFileVerifier(fileSystem, ioDispatcher),
     /**
      * 正在下载的分片两次上报已收到字节数的最小间隔.
@@ -125,6 +130,15 @@ open class KtorHttpDownloader(
 
     // 同一下载器的所有任务共用额度. 单文件的分片并发限制无法约束批量恢复时的连接数和阻塞读取数.
     private val requestSlots = Semaphore(maxConcurrentRequests)
+
+    // 分片按任务的优先级排队, 测速确认前面的任务不会变慢才放后面的任务进来. 播放列表、密钥和 Range 探测很小, 不参与排队.
+    private val segmentScheduler = SegmentRequestScheduler(scope, segmentSchedulerOptions)
+
+    override val queuePositions: Flow<Map<DownloadId, Int>> get() = segmentScheduler.queuePositions
+
+    override suspend fun setPriority(downloadId: DownloadId, priority: Long) {
+        segmentScheduler.setPriority(downloadId, priority)
+    }
 
     private val _progressFlow = MutableSharedFlow<DownloadProgress>(
         replay = 1,
@@ -645,6 +659,7 @@ open class KtorHttpDownloader(
         }
 
         clearSegmentFailure(downloadId)
+        segmentScheduler.removePriority(downloadId)
         deleteDownloadArtifacts(removedState)
         onRemoveDownload(downloadId)
         return true
@@ -1179,8 +1194,14 @@ open class KtorHttpDownloader(
                                 recordSegmentFailure(downloadId, seg.index, attempt, options.maxRetriesPerSegment, error)
                             },
                         ) {
-                            downloadSingleSegment(seg, requestOptions) { received, expected ->
-                                setSegmentTransfer(downloadId, seg.index, SegmentTransfer(received, expected))
+                            // 名额只在请求期间占用, 重试的退避等待不占用.
+                            segmentScheduler.withSlot(seg.url.hostOrEmpty(), downloadId) {
+                                var reported = 0L
+                                downloadSingleSegment(seg, requestOptions) { received, expected ->
+                                    segmentScheduler.addReceivedBytes(downloadId, received - reported)
+                                    reported = received
+                                    setSegmentTransfer(downloadId, seg.index, SegmentTransfer(received, expected))
+                                }.also { size -> segmentScheduler.addReceivedBytes(downloadId, size - reported) }
                             }
                         }
                         markSegmentDownloaded(downloadId, seg.index, newSize)
@@ -1619,3 +1640,12 @@ private fun SegmentInfo.localPlaylistPath(): String =
 
 private fun String.stablePathId(): String =
     hashCode().toUInt().toString(16)
+
+/**
+ * 分片按 host 排队. 地址无法解析时归入同一组.
+ */
+private fun String.hostOrEmpty(): String = try {
+    Url(this).host
+} catch (_: Exception) {
+    ""
+}

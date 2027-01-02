@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -108,6 +109,7 @@ import me.him188.ani.app.ui.foundation.theme.appChromeHazeSource
 import me.him188.ani.app.ui.foundation.widgets.BackNavigationIconButton
 import me.him188.ani.app.ui.foundation.widgets.LocalToaster
 import me.him188.ani.app.ui.lang.Lang
+import me.him188.ani.app.ui.lang.cache_episode_move_to_front
 import me.him188.ani.app.ui.lang.cache_episode_pause_download
 import me.him188.ani.app.ui.lang.cache_episode_resume_download
 import me.him188.ani.app.ui.lang.cache_management_delete_cache_confirmation
@@ -793,6 +795,7 @@ internal fun DownloadActionDropdown(
     onPause: () -> Unit,
     onDelete: () -> Unit,
     onViewDetail: (() -> Unit)? = null,
+    onMoveToFront: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset.Zero,
 ) {
@@ -803,6 +806,7 @@ internal fun DownloadActionDropdown(
     val invalidCacheInfoText = stringResource(Lang.cache_management_invalid_cache_info)
     val streamingNotSupportedText = stringResource(Lang.cache_management_streaming_not_supported)
     val moreInfoText = stringResource(Lang.cache_management_more_info)
+    val moveToFrontText = stringResource(Lang.cache_episode_move_to_front)
     DropdownMenu(
         expanded = show,
         onDismissRequest = onDismiss,
@@ -831,6 +835,16 @@ internal fun DownloadActionDropdown(
                     },
                 )
             }
+        }
+        if (onMoveToFront != null && !episode.isFinished && !episode.isFailed) {
+            DropdownMenuItem(
+                text = { Text(moveToFrontText) },
+                leadingIcon = { Icon(Icons.Rounded.VerticalAlignTop, null) },
+                onClick = {
+                    onMoveToFront()
+                    onDismiss()
+                },
+            )
         }
         if (!episode.isFailed) {
             DropdownMenuItem(

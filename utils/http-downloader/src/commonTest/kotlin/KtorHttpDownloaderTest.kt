@@ -41,6 +41,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.Source
@@ -1795,6 +1796,8 @@ class KtorHttpDownloaderTest {
             parentScope = backgroundScope,
             ioDispatcher = testDispatcher,
             maxConcurrentRequests = 12,
+            // 所有文件在同一 host 上, 让所有任务同时下载、放开每个任务的限制, 只测总的请求上限.
+            segmentSchedulerOptions = SegmentSchedulerOptions(maxRequestsPerDownload = 64, initialWindow = 64),
         )
         try {
             repeat(40) { index ->
@@ -1807,20 +1810,156 @@ class KtorHttpDownloaderTest {
             assertEquals(40, probes)
             assertEquals(12, bodies)
 
-            // 取消正在读取和排队中的分片后, 所有许可都能复用. 单个文件仍然有自己的并发限制.
+            // 取消正在读取和排队中的分片后, 所有许可都能复用. 单个文件的 4 个分片同时开始.
             val paused = batch.pauseAll()
             testScheduler.runCurrent()
             assertEquals(40, paused.size)
             bodies = 0
             assertTrue(batch.resume(paused.first()))
             testScheduler.runCurrent()
-            assertEquals(3, bodies)
+            assertEquals(4, bodies)
             paused.drop(1).forEach { assertTrue(batch.resume(it)) }
             testScheduler.runCurrent()
             assertEquals(12, bodies)
         } finally {
             releaseProbes.complete(Unit)
             batch.closeSuspend()
+            client.close()
+        }
+    }
+
+    /**
+     * 每个 mp4 文件 4 个分片. 分片正文在测试写入之前一直未到, 分片一直占用名额. [bodies] 按请求顺序记录分片请求的路径.
+     */
+    private class QueueTestServer {
+        val bodies = mutableListOf<String>()
+        val channels = mutableMapOf<String, MutableList<ByteChannel>>()
+
+        fun client(dispatcher: TestDispatcher) = HttpClient(MockEngine) {
+            engine {
+                this.dispatcher = dispatcher
+                addHandler { request ->
+                    if (request.headers[HttpHeaders.Range] == "bytes=0-0") {
+                        respond(
+                            byteArrayOf(0), HttpStatusCode.PartialContent,
+                            headersOf(HttpHeaders.ContentRange, "bytes 0-0/${4 * SEGMENT_SIZE}"),
+                        )
+                    } else {
+                        val path = request.url.encodedPath
+                        bodies += path
+                        val body = ByteChannel()
+                        channels.getOrPut(path) { mutableListOf() } += body
+                        respond(body, HttpStatusCode.PartialContent)
+                    }
+                }
+            }
+        }
+
+        fun count(path: String) = bodies.count { it == path }
+    }
+
+    private fun TestScope.queueTestDownloader(client: HttpClient) = KtorHttpDownloader(
+        client = client.asScopedHttpClient(),
+        fileSystem = fileSystem,
+        baseSaveDir = Path(tempDir),
+        parentScope = backgroundScope,
+        ioDispatcher = testDispatcher,
+        // 每收到一块数据都报告, 测速不受真实时间影响.
+        receivedBytesReportInterval = Duration.ZERO,
+    )
+
+    @Test
+    fun `segments of the download with the smallest priority get the connections first`() = testScope.runTest {
+        val server = QueueTestServer()
+        val client = server.client(testDispatcher)
+        val downloader = queueTestDownloader(client)
+        try {
+            val first = DownloadId("first")
+            val second = DownloadId("second")
+            downloader.setPriority(first, 1)
+            downloader.setPriority(second, 2)
+            launch { downloader.downloadWithId(second, "https://example.com/second.mp4") }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/second.mp4"))
+
+            // 后加的任务优先级更高, 立即开始; second 已经开始的请求不打断.
+            launch { downloader.downloadWithId(first, "https://example.com/first.mp4") }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/first.mp4"))
+
+            // second 下完一个分片后不再分到名额.
+            server.channels.getValue("/second.mp4").first().run {
+                writeByteArray(ByteArray(SEGMENT_SIZE.toInt()))
+                flushAndClose()
+            }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/second.mp4"))
+            assertEquals(emptyMap(), downloader.queuePositions.first())
+        } finally {
+            downloader.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `the next download starts once the first one is measured to leave capacity`() = testScope.runTest {
+        val server = QueueTestServer()
+        val client = server.client(testDispatcher)
+        val downloader = queueTestDownloader(client)
+        try {
+            val ids = listOf("a", "b").map { DownloadId(it) }
+            ids.forEachIndexed { index, id ->
+                downloader.setPriority(id, index.toLong())
+                launch { downloader.downloadWithId(id, "https://example.com/${id.value}.mp4") }
+                testScheduler.runCurrent()
+            }
+            assertEquals(listOf("/a.mp4", "/a.mp4", "/a.mp4"), server.bodies)
+            assertEquals(mapOf(ids[1] to 1), downloader.queuePositions.first())
+
+            // a 一直收不到数据, 放 b 进来不会让 a 变慢.
+            advanceTimeBy(SegmentSchedulerOptions().sampleInterval)
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/b.mp4"))
+            assertEquals(emptyMap(), downloader.queuePositions.first())
+        } finally {
+            downloader.closeSuspend()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `the next download goes back to the queue when the first one slows down`() = testScope.runTest {
+        val server = QueueTestServer()
+        val client = server.client(testDispatcher)
+        val downloader = queueTestDownloader(client)
+        val interval = SegmentSchedulerOptions().sampleInterval
+        try {
+            val ids = listOf("a", "b").map { DownloadId(it) }
+            ids.forEachIndexed { index, id ->
+                downloader.setPriority(id, index.toLong())
+                launch { downloader.downloadWithId(id, "https://example.com/${id.value}.mp4") }
+                testScheduler.runCurrent()
+            }
+            // 第一个测速间隔内 a 收到数据, 之后放 b 进来.
+            server.channels.getValue("/a.mp4").forEach {
+                it.writeByteArray(ByteArray(64 * 1024))
+                it.flush()
+            }
+            advanceTimeBy(interval)
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/b.mp4"))
+
+            // 第二个间隔内 a 什么都没收到: b 退回队列. b 下完一个分片后不再分到名额.
+            advanceTimeBy(interval)
+            testScheduler.runCurrent()
+            server.channels.getValue("/b.mp4").first().run {
+                writeByteArray(ByteArray(SEGMENT_SIZE.toInt()))
+                flushAndClose()
+            }
+            testScheduler.runCurrent()
+            assertEquals(3, server.count("/b.mp4"))
+        } finally {
+            downloader.closeSuspend()
             client.close()
         }
     }
