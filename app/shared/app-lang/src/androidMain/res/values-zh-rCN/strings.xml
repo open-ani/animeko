@@ -1668,6 +1668,8 @@
     <string name="subject_episode_statistics_error_message">错误信息</string>
     <string name="subject_episode_video_loading_player_error">播放失败, 请更换数据源</string>
     <string name="subject_episode_video_loading_auto_selecting">正在自动选择数据源，请稍候</string>
+    <string name="subject_episode_video_loading_auto_select_ended">没有找到可以自动播放的资源，请手动选择数据源</string>
+    <string name="subject_episode_video_loading_only_bt_available">暂时只找到 BT 资源，可以现在手动选择，或继续等待在线资源</string>
     <string name="subject_episode_video_loading_resolving_source">正在解析资源链接\n通常几秒内完成，否则请切换数据源</string>
     <string name="subject_episode_video_loading_decoding_data">资源解析成功, 正在准备视频</string>
     <string name="subject_episode_video_loading_decoding_data_slow">视频服务器响应较慢, 仍在等待, 也可尝试切换数据源</string>

@@ -97,6 +97,7 @@ import org.openani.mediamp.features.VideoAspectRatio
 import org.openani.mediamp.features.subtitleTracks
 import org.openani.mediamp.source.MediaData
 import org.openani.mediamp.togglePlayWhenReady
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * 将共享播放状态映射为 TV 展示状态，并将遥控器 Intent 接入共享播放操作。
@@ -328,6 +329,14 @@ class TvEpisodeViewModel(
         combine(episodeStripFlow, currentEpisodeIdFlow, selectedMedia) { episodes, episodeId, selected ->
             Selection(episodes, episodeId, selected)
         }
+    private val settledSourceSelection = combine(
+        sourceSelection,
+        sourceSelection.map { it.loading }.distinctUntilChanged().transformLatest { loading ->
+            if (!loading) delay(1.seconds)
+            emit(loading)
+        },
+    ) { sources, loading -> sources.copy(loading = loading) }
+
     val uiState = combine(
         titleFlow,
         player.state,
@@ -355,7 +364,7 @@ class TvEpisodeViewModel(
         .combine(panelState) { state, panel -> state.copy(panel = panel) }
         .combine(positionFlow) { state, position -> state.copy(positionMillis = position) }
         .combine(cacheProgressInfoFlow) { state, cache -> state.copy(cacheProgress = cache) }
-        .combine(sourceSelection) { state, sources -> state.copy(sources = sources) }
+        .combine(settledSourceSelection) { state, sources -> state.copy(sources = sources) }
         .combine(playerOptions) { state, options -> state.copy(options = options) }
         .combine(danmakuMatch) { state, matching -> state.copy(danmakuMatch = matching) }
         .stateIn(

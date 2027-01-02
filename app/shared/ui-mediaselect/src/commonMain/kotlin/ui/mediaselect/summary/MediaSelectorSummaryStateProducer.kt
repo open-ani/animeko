@@ -12,10 +12,9 @@ package me.him188.ani.app.ui.mediaselect.summary
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.transformLatest
 import me.him188.ani.app.data.models.preference.MediaSelectorSettings
 import me.him188.ani.app.domain.media.LocalFileMedia
 import me.him188.ani.app.domain.media.fetch.MediaSourceFetchResult
@@ -43,6 +42,7 @@ class MediaSelectorSummaryStateProducer(
     mediaSourceResultsFlow: Flow<List<MediaSourceFetchResult>>,
     mediaSelectorSettingsFlow: Flow<MediaSelectorSettings>,
     mediaSources: Flow<List<MediaSourceInfoWithId>>,
+    mediaSourceLoadingFlow: Flow<Boolean>,
     /**
      * 选中的是用户在播放页指定的本地文件 ([LocalFileMedia]) 时展示的来源名称.
      */
@@ -51,6 +51,9 @@ class MediaSelectorSummaryStateProducer(
     private val sourceSummariesFlow = combine(mediaSourceResultsFlow, mediaSources) { results, sources ->
         tupleOf(results, sources)
     }.flatMapLatest { (results, sourcesSorted) ->
+        if (results.isEmpty()) {
+            return@flatMapLatest flowOf(emptyList())
+        }
         combine(
             results.map { result ->
                 result.state.map { it is MediaSourceFetchState.Completed }.distinctUntilChanged()
@@ -78,46 +81,42 @@ class MediaSelectorSummaryStateProducer(
         sourceSummariesFlow,
         mediaSelectorSettingsFlow,
         mediaSources,
-    ) { sourceSummaries, mediaSelectorSettings, mediaSourceInstancesSorted ->
-        tupleOf(sourceSummaries, mediaSelectorSettings, mediaSourceInstancesSorted)
-    }.transformLatest { (sourceSummaries, mediaSelectorSettings, mediaSourceInstances) ->
-        emitAll(
-            selectedMaybeExcludedMediaFlow.map { selected ->
-                when {
-                    selected != null -> {
-                        MediaSelectorSummary.Selected(
-                            mediaSourceInstances.find { it.mediaSourceId == selected.original.mediaSourceId }
-                                ?.info
-                                ?.toSummary()
-                                ?: MediaSelectorSourceSummary(
-                                    sourceName = if (LocalFileMedia.isLocalFile(selected.original)) {
-                                        localFileSourceName()
-                                    } else {
-                                        selected.original.mediaSourceId
-                                    },
-                                    sourceIconUrl = "",
-                                ),
-                            selected.original.originalTitle,
-                            isPerfectMatch = selected.isPerfectMatch(),
-                        )
-                    }
+        mediaSourceLoadingFlow,
+        selectedMaybeExcludedMediaFlow,
+    ) { sourceSummaries, mediaSelectorSettings, mediaSourceInstances, mediaSourceLoading, selected ->
+        when {
+            selected != null -> {
+                MediaSelectorSummary.Selected(
+                    mediaSourceInstances.find { it.mediaSourceId == selected.original.mediaSourceId }
+                        ?.info
+                        ?.toSummary()
+                        ?: MediaSelectorSourceSummary(
+                            sourceName = if (LocalFileMedia.isLocalFile(selected.original)) {
+                                localFileSourceName()
+                            } else {
+                                selected.original.mediaSourceId
+                            },
+                            sourceIconUrl = "",
+                        ),
+                    selected.original.originalTitle,
+                    isPerfectMatch = selected.isPerfectMatch(),
+                )
+            }
 
-                    mediaSelectorSettings.preferKind == MediaSourceKind.WEB -> {
-                        MediaSelectorSummary.AutoSelecting(
-                            sources = sourceSummaries,
-                            estimate = if (mediaSelectorSettings.fastSelectWebKind) mediaSelectorSettings.fastSelectWebLowTierToleranceDuration
-                            else 10.seconds,
-                        )
-                    }
+            mediaSelectorSettings.preferKind == MediaSourceKind.WEB && mediaSourceLoading -> {
+                MediaSelectorSummary.AutoSelecting(
+                    sources = sourceSummaries,
+                    estimate = if (mediaSelectorSettings.fastSelectWebKind) mediaSelectorSettings.fastSelectWebLowTierToleranceDuration
+                    else 10.seconds,
+                )
+            }
 
-                    else -> {
-                        MediaSelectorSummary.RequiresManualSelection(
-                            sources = sourceSummaries,
-                        )
-                    }
-                }
-            },
-        )
+            else -> {
+                MediaSelectorSummary.RequiresManualSelection(
+                    sources = sourceSummaries,
+                )
+            }
+        }
     }.distinctUntilChanged()
 }
 

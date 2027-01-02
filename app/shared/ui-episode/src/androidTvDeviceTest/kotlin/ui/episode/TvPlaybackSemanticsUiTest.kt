@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import me.him188.ani.app.domain.media.TestMediaList
 import me.him188.ani.app.domain.media.fetch.MediaSourceFetchState
 import me.him188.ani.app.domain.media.player.ChunkState
 import me.him188.ani.app.domain.media.player.MediaCacheProgressInfo
@@ -56,6 +57,7 @@ import me.him188.ani.app.ui.framework.AniComposeUiTest
 import me.him188.ani.app.ui.framework.runAniComposeUiTest
 import me.him188.ani.app.ui.lang.Lang
 import me.him188.ani.app.ui.lang.media_source_results_failed
+import me.him188.ani.app.ui.lang.subject_episode_video_loading_auto_select_ended
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_auto_selecting
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_buffering
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_cause_network_error
@@ -64,6 +66,7 @@ import me.him188.ani.app.ui.lang.subject_episode_video_loading_player_error
 import me.him188.ani.app.ui.lang.subject_episode_video_loading_resolving_source
 import me.him188.ani.app.ui.lang.video_player_pause
 import me.him188.ani.app.ui.lang.video_player_play
+import me.him188.ani.app.ui.lang.video_player_select_another_source
 import me.him188.ani.app.ui.lang.watch_together_leave
 import me.him188.ani.app.ui.lang.watch_together_member_offline
 import me.him188.ani.app.ui.lang.watch_together_state_buffering
@@ -239,7 +242,18 @@ class TvPlaybackSemanticsUiTest {
         var state by mutableStateOf(TvEpisodeUiState())
         showPlayer { state }
         assertMessage(Lang.subject_episode_video_loading_auto_selecting)
-        runOnIdle { state = state.copy(loadingState = VideoLoadingState.ResolvingSource) }
+        runOnIdle { state = state.copy(sources = TvSourceSelectionState(loading = false)) }
+        assertMessage(Lang.subject_episode_video_loading_auto_select_ended)
+        onNodeWithText(playerTestString(Lang.video_player_select_another_source)).assertIsDisplayed()
+        runOnIdle { state = state.copy(sources = TvSourceSelectionState(loading = true)) }
+        assertMessage(Lang.subject_episode_video_loading_auto_selecting)
+        runOnIdle {
+            state = state.copy(
+                sources = TvSourceSelectionState(loading = false),
+                selectedMedia = TestMediaList.first(),
+                loadingState = VideoLoadingState.ResolvingSource,
+            )
+        }
         assertMessage(Lang.subject_episode_video_loading_resolving_source)
         runOnIdle { state = state.copy(loadingState = VideoLoadingState.DecodingData(null)) }
         assertMessage(Lang.subject_episode_video_loading_decoding_data)

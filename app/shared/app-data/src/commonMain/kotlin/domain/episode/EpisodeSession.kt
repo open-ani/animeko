@@ -111,15 +111,15 @@ class EpisodeSession(
     // TODO: 2025/1/4 test fetchSelectFlow changes only when infoBundleFlow's value equality changes 
 
     /**
-     * A cold flow that emits `true` when media sources are loading.
+     * 冷流: 剧集信息尚未就绪或仍有启用的数据源在查询时发出 `true`.
      *
-     * - When all media sources have completed, this flow emits `false`.
-     * - If there is an error when loading episode data, this flow emits `false`.
+     * - 全部数据源查询完成时发出 `false`.
+     * - 剧集信息加载失败时发出 `false`.
      */
     val mediaSourceLoadingFlow = fetchSelectFlow
         .transformLatest { bundle ->
             if (bundle == null) {
-                emit(false)
+                emitAll(infoLoadErrorStateFlow.map { it == null })
                 return@transformLatest
             }
             emitAll(
