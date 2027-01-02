@@ -39,6 +39,13 @@ private const val EPISODE_LIST_ORDER = """
         ELSE 8
     END, sortNumber ASC, sort ASC"""
 
+/** 与 [EPISODE_LIST_ORDER] 等价的内存排序器, 供 `@Relation` 查询在内存中排序剧集. */
+internal val EPISODE_COLLECTION_ORDER: Comparator<EpisodeCollectionEntity> = compareBy(
+    { it.episodeType?.ordinal ?: EpisodeType.entries.size },
+    { it.sortNumber },
+    { it.sort.toString() },
+)
+
 @Entity(
     tableName = "episode_collection",
     foreignKeys = [
@@ -187,6 +194,32 @@ interface EpisodeCollectionDao {
     suspend fun upsert(item: List<EpisodeCollectionEntity>) {
         upsertEntities(item)
         reapplyPendingCollectionTypes()
+    }
+
+    @Upsert
+    suspend fun upsertSubject(item: SubjectCollectionEntity)
+
+    @Query("""SELECT episodeId FROM episode_collection WHERE subjectId = :subjectId""")
+    suspend fun getEpisodeIdsBySubjectId(subjectId: Int): List<Int>
+
+    /**
+     * 在同一事务中保存条目与其剧集, 重新套用本地未同步的看过状态, 并删除服务端已移除的旧剧集.
+     * 条目必须先写入, 因为 `episode_collection.subjectId` 有指向 `subject_collection.subjectId` 的外键约束.
+     */
+    @Transaction
+    suspend fun upsertSubjectWithEpisodes(
+        subject: SubjectCollectionEntity,
+        episodes: List<EpisodeCollectionEntity>,
+    ) {
+        upsertSubject(subject)
+        val oldIds = getEpisodeIdsBySubjectId(subject.subjectId).toMutableList()
+        upsert(episodes)
+        for (episode in episodes) {
+            oldIds.remove(episode.episodeId)
+        }
+        if (oldIds.isNotEmpty()) {
+            deleteAllByEpisodeIds(subject.subjectId, oldIds)
+        }
     }
 
     @Query(

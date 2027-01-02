@@ -278,6 +278,10 @@ interface SubjectCollectionDao {
     @Query("""SELECT * FROM subject_collection WHERE subjectId = :subjectId""")
     fun findById(subjectId: Int): Flow<SubjectCollectionEntity?>
 
+    @Transaction
+    @Query("""SELECT * FROM subject_collection WHERE subjectId = :subjectId""")
+    fun findWithEpisodesById(subjectId: Int): Flow<SubjectCollectionAndEpisodes?>
+
     @Query("""SELECT * FROM subject_collection WHERE subjectId = :subjectId""")
     suspend fun getById(subjectId: Int): SubjectCollectionEntity?
 
