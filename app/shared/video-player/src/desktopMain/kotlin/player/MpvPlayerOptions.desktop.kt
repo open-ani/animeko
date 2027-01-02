@@ -28,6 +28,24 @@ actual fun MediampPlayer.isMpv(): Boolean {
     return this is MpvMediampPlayer
 }
 
+const val MPV_HTTP_PROXY_OPTION: String = "http-proxy"
+
+/**
+ * 设置 mpv 访问网络用的 HTTP 代理, 从下一次打开资源起生效.
+ *
+ * @param proxy `http://[user:password@]host:port`, 用户名和密码要经过 URL 编码. `null` 表示直连.
+ */
+fun MediampPlayer.setMpvHttpProxy(proxy: String?) {
+    if (this !is MpvMediampPlayer) return
+    val applied = try {
+        (impl as? MPVHandle ?: return).option(MPV_HTTP_PROXY_OPTION, proxy.orEmpty())
+    } catch (e: Throwable) {
+        logger.error(e) { "Failed to set the mpv proxy" }
+        return
+    }
+    if (!applied) logger.warn { "mpv rejected the proxy" }
+}
+
 actual fun MediampPlayer.applyMpvOptions(options: Map<String, String>) {
     if (options.isEmpty()) return // 不要仅仅为了应用空配置而触发 mpv 实例的懒创建
     if (this !is MpvMediampPlayer) return

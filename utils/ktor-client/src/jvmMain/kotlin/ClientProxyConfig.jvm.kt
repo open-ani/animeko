@@ -13,6 +13,7 @@ import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngineConfig
 import io.ktor.client.engine.okhttp.OkHttpConfig
 import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
@@ -52,6 +53,17 @@ actual fun HttpClientConfig<*>.proxy(config: ClientProxyConfig?) {
             }
         }
     }
+}
+
+/**
+ * [url] 是否命中 [ClientProxyConfig.bypassHosts], 即不使用代理.
+ */
+fun ClientProxyConfig.bypassesProxy(url: String): Boolean {
+    if (bypassHosts.isEmpty()) return false
+    // 媒体地址里可能有 java.net.URI 不接受的字符, 而规则只看主机和端口
+    val uri = Url(url).let { URI(it.protocol.name, null, it.host, it.port, null, null, null) }
+    return BypassProxySelector(ClientProxyConfigValidator.parseProxy(this.url), bypassHosts)
+        .select(uri) == listOf(Proxy.NO_PROXY)
 }
 
 internal class BypassProxySelector(

@@ -41,6 +41,7 @@ import me.him188.ani.app.domain.mediasource.web.captcha.CaptchaBrowserFactory
 import me.him188.ani.app.domain.mediasource.web.captcha.DesktopCaptchaBrowserFactory
 import me.him188.ani.app.domain.mediasource.web.captcha.ImageCaptchaRecognizer
 import me.him188.ani.app.domain.mediasource.web.captcha.WebSessionManager
+import me.him188.ani.app.domain.player.PlaybackProxyConfigurator
 import me.him188.ani.app.domain.torrent.DefaultTorrentManager
 import me.him188.ani.app.domain.torrent.TorrentEngine
 import me.him188.ani.app.domain.torrent.TorrentManager
@@ -54,6 +55,7 @@ import me.him188.ani.app.platform.GrantedPermissionManager
 import me.him188.ani.app.platform.PermissionManager
 import me.him188.ani.app.platform.files
 import me.him188.ani.app.platform.torrentMediaResolvers
+import me.him188.ani.app.player.MpvPlaybackProxyConfigurator
 import me.him188.ani.app.tools.update.DesktopUpdateInstaller
 import me.him188.ani.app.tools.update.UpdateInstaller
 import me.him188.ani.app.videoplayer.player.AniMpvMediampPlayerFactory
@@ -139,6 +141,7 @@ fun getDesktopModules(getContext: () -> DesktopContext, scope: CoroutineScope) =
         MediampPlayerSurfaceProviderLoader.register(MpvMediampPlayerSurfaceProvider())
         MediampPlayerFactoryLoader.first()
     }
+    single<PlaybackProxyConfigurator> { MpvPlaybackProxyConfigurator(get(), get<SettingsRepository>().playerKernelConfig.flow) }
     single<BrowserNavigator> { DesktopBrowserNavigator() }
     single<CaptchaBrowserFactory> { DesktopCaptchaBrowserFactory() }
     single<ImageCaptchaRecognizer> { DesktopOnnxImageCaptchaRecognizer() }
